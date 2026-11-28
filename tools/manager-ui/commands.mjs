@@ -69,7 +69,8 @@ export const COMMANDS = {
     args: [{ name: 'kind', kind: 'choice', choices: TOKEN_KINDS, required: true }],
     offFlag: true, flags: ['apply', 'dryRun'] },
   'set-freellmapi': { group: 'Secrets', label: 'Set FreeLLMAPI', secret: 'unified API key',
-    args: [{ name: 'root URL', kind: 'text', required: true }], offFlag: true, flags: ['apply', 'dryRun'] },
+    args: [{ name: 'root URL', kind: 'text', required: true }], offFlag: true, offAsPositional: true,
+    flags: ['apply', 'dryRun'] },
   'set-api-key': { group: 'Secrets', label: 'Router API key',
     args: [{ name: 'mode', kind: 'choice', choices: ['--generate', '--off'], required: true }],
     flags: ['apply', 'dryRun'] },
@@ -129,6 +130,10 @@ export function buildArgv(request) {
   let program = name;
   const argv = [];
   spec.args.forEach((argSpec, i) => {
+    if (spec.offAsPositional && request.off === true) {
+      argv.push('--off');
+      return;
+    }
     const label = argSpec.name;
     const raw = args[i] ?? '';
     if (typeof raw !== 'string') throw new BadRequest(`${label}: must be a string`);
@@ -156,7 +161,7 @@ export function buildArgv(request) {
   if (spec.secret) {
     if (request.off === true) {
       if (!spec.offFlag) throw new BadRequest(`${name} has no --off`);
-      argv.push('--off');
+      if (!spec.offAsPositional) argv.push('--off');
     } else {
       const secret = request.secret;
       if (typeof secret !== 'string' || secret === '') throw new BadRequest(`the ${spec.secret} is required`);

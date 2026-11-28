@@ -103,6 +103,7 @@ function gather() {
   if (options.type === 'auto') delete options.type;
   const body = { command: current.name, args, options };
   if ($('#off')?.checked) body.off = true;
+  if (current.name === 'set-freellmapi' && body.off) body.args[0] = '';
   if (current.secret && !body.off) body.secret = $('#secret').value;
   return body;
 }
@@ -110,6 +111,7 @@ function gather() {
 // Approximate command line, for the reader (the server builds the real one).
 function preview() {
   if (!current) return;
+  if (current.name === 'set-freellmapi') $('#arg0').disabled = !!$('#off')?.checked;
   const b = gather();
   let name = current.name;
   const parts = [];
@@ -149,7 +151,16 @@ function setRunning(on) {
   for (const b of document.querySelectorAll('[data-quick]')) b.disabled = on;
 }
 
-async function run(body, title) {
+function run(body, title) {
+  return stream(title, () => fetch('/api/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-OSR-UI': '1' },
+    body: JSON.stringify(body),
+  }));
+}
+
+// Fetch an NDJSON stream (a new run, or an interrupted job) into the output pane.
+async function stream(title, request) {
   if (running) return;
   setRunning(true);
   out.replaceChildren();
@@ -157,11 +168,7 @@ async function run(body, title) {
   status('running', 'run');
   const t0 = performance.now();
   try {
-    const res = await fetch('/api/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-OSR-UI': '1' },
-      body: JSON.stringify(body),
-    });
+    const res = await request();
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       write(`${err.error}\n`, 'err');
@@ -181,14 +188,21 @@ async function run(body, title) {
         buf = buf.slice(nl + 1);
         if (!line) continue;
         const m = JSON.parse(line);
-        if (m.type === 'start') write(`$ manage-model-servers ${m.command}\n`, 'sys');
+        if (m.type === 'start') {
+          write(`$ manage-model-servers ${m.command}\n`, 'sys');
+          if (m.interrupted) write(`[started ${new Date(m.started).toLocaleString()}, before the UI restarted]\n`, 'sys');
+        }
         else if (m.type === 'out') write(m.data);
         else if (m.type === 'err') write(m.data, 'err');
         else if (m.type === 'exit') exit = m;
       }
     }
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    if (exit && exit.code === 0) status(`done · ${secs}s`, 'ok');
+    if (exit?.interrupted) {
+      // The time spent following says nothing about how long the job ran.
+      if (exit.code == null) status('ended · exit status unknown', 'bad');
+      else status(exit.code === 0 ? 'finished (exit 0)' : `failed (exit ${exit.code})`, exit.code === 0 ? 'ok' : 'bad');
+    } else if (exit && exit.code === 0) status(`done · ${secs}s`, 'ok');
     else if (exit) status(`failed (${exit.code ?? exit.signal}) · ${secs}s`, 'bad');
     else status('connection lost', 'bad');
   } catch (e) {
@@ -197,7 +211,41 @@ async function run(body, title) {
   } finally {
     setRunning(false);
     if (current?.secret && $('#secret')) $('#secret').value = '';
+    refreshJobs().catch(() => {});
   }
+}
+
+// --- jobs that outlived a UI restart ----------------------------------------------
+let jobs = [];
+async function refreshJobs() {
+  const res = await fetch('/api/jobs', { cache: 'no-store' });
+  if (!res.ok) return;
+  const data = await res.json();
+  jobs = data.jobs;
+  $('#busy').textContent = data.busy ? `"${data.busy}" is running on the server` : '';
+  const box = $('#jobs');
+  box.replaceChildren();
+  box.hidden = jobs.length === 0;
+  for (const j of jobs) {
+    const state = j.running ? 'still running' : j.code == null ? 'ended, exit status unknown'
+      : j.code === 0 ? 'finished (exit 0)' : `failed (exit ${j.code})`;
+    const show = el('button', { type: 'button', textContent: j.running ? 'Follow output' : 'Show output' });
+    show.addEventListener('click', () => followJob(j));
+    const dismiss = el('button', { type: 'button', className: 'ghost', textContent: 'Dismiss', disabled: j.running });
+    dismiss.addEventListener('click', async () => {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(j.id)}/dismiss`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OSR-UI': '1' }, body: '{}' });
+      if (!r.ok) write(`${(await r.json().catch(() => ({}))).error || `HTTP ${r.status}`}\n`, 'err');
+      refreshJobs().catch(() => {});
+    });
+    box.append(el('div', { className: 'job' },
+      el('div', { className: 'what' }, 'Running when the UI restarted: ', el('code', { textContent: j.command }),
+        ` · started ${new Date(j.started).toLocaleString()} · `, el('strong', { textContent: state })),
+      show, dismiss));
+  }
+}
+function followJob(j) {
+  return stream(`Interrupted: ${j.command}`, () => fetch(`/api/jobs/${encodeURIComponent(j.id)}`, { cache: 'no-store' }));
 }
 
 $('#form').addEventListener('submit', (ev) => {
@@ -219,5 +267,9 @@ for (const b of document.querySelectorAll('[data-quick]')) {
 $('#clear').addEventListener('click', () => { out.replaceChildren(); status(''); });
 
 loadCatalog()
-  .then(() => run({ command: 'status', args: [], options: {} }, 'Status (live probe)'))
+  .then(() => refreshJobs())
+  .then(() => {
+    const live = jobs.find((j) => j.running);
+    return live ? followJob(live) : run({ command: 'status', args: [], options: {} }, 'Status (live probe)');
+  })
   .catch((e) => { write(`${e.message}\n`, 'err'); status('error', 'bad'); });

@@ -3,7 +3,7 @@
 //
 // Runs inside the router CT as root (manage-model-servers needs root: the
 // config repo, secrets.env and the service restarts are root-only), listens on
-// HTTP port 80 and runs whitelisted commands with execFile (never a shell),
+// HTTP port 80 and runs whitelisted commands with spawn (never a shell),
 // streaming their output back to the browser as NDJSON.
 //
 // No dependencies beyond Node.js itself (tested on Node.js 26).
@@ -14,10 +14,13 @@
 //   AUTH_FILE=/etc/osr-manager-ui/password   one line: the admin password
 //   UI_USER=admin
 //   JOB_TIMEOUT_SECONDS=1800                 apply can take several minutes
+//   JOB_DIR=/var/lib/osr-manager-ui/jobs     private job output files
+//   KEEP_INTERRUPTED=20                      interrupted jobs kept for review
 
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync,
+  readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { join, dirname, extname } from 'node:path';
@@ -32,7 +35,63 @@ const MMS_BIN = process.env.MMS_BIN || '/usr/local/bin/manage-model-servers';
 const AUTH_FILE = process.env.AUTH_FILE || '/etc/osr-manager-ui/password';
 const UI_USER = process.env.UI_USER || 'admin';
 const JOB_TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_SECONDS || 1800) * 1000;
+const JOB_DIR = process.env.JOB_DIR || '/var/lib/osr-manager-ui/jobs';
+const KEEP_INTERRUPTED = Number(process.env.KEEP_INTERRUPTED || 20);
 const MAX_BODY = 64 * 1024;
+const WINDOWS = process.platform === 'win32';
+
+// Each job gets a private directory: meta.json (redacted command, pid and its
+// start time), out and err (the script's stdout and stderr, as files, so a
+// UI restart never leaves the script writing to a dead pipe) and exit (its
+// exit code, written by a small sh wrapper). A finished job's directory is
+// removed. One left behind belongs to a job that outlived a UI restart: it is
+// kept and shown in the page, while it runs and after, until dismissed.
+mkdirSync(JOB_DIR, { recursive: true, mode: 0o700 });
+chmodSync(JOB_DIR, 0o700);
+
+// The wrapper's script text is constant; the program and its arguments are
+// positional parameters ("$0" "$@"), never parsed as shell code.
+const WRAPPER = 'code=0; "$0" "$@" || code=$?; '
+  + 'printf "%s\\n" "$code" > "$OSR_JOB_DIR/exit.tmp" && mv -f "$OSR_JOB_DIR/exit.tmp" "$OSR_JOB_DIR/exit"; '
+  + 'exit "$code"';
+
+// /proc/<pid>/stat: field 3 is the state, field 22 the start time (in clock
+// ticks since boot). Comparing the start time catches a recycled pid.
+function procStat(pid) {
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop().split(' ');
+    return { state: fields[0], start: fields[19] };
+  } catch { return null; }
+}
+function alive(meta) {
+  if (!Number.isInteger(meta.pid) || meta.pid <= 0) return false;
+  try { process.kill(meta.pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
+  if (WINDOWS || !existsSync('/proc')) return true;
+  const st = procStat(meta.pid);
+  return !!st && st.state !== 'Z' && (!meta.pidStart || st.start === meta.pidStart);
+}
+function readExit(dir) {
+  try {
+    const code = Number(readFileSync(join(dir, 'exit'), 'utf8').trim());
+    return Number.isInteger(code) ? code : null;
+  } catch { return null; }
+}
+
+const interrupted = new Map();   // id -> { id, dir, meta, running, code }
+for (const entry of readdirSync(JOB_DIR, { withFileTypes: true })) {
+  if (!entry.isDirectory() || !entry.name.startsWith('job-')) continue;
+  const dir = join(JOB_DIR, entry.name);
+  let meta = null;
+  try { meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')); } catch { /* never started */ }
+  if (!meta) { rmSync(dir, { recursive: true, force: true }); continue; }
+  const running = alive(meta);
+  interrupted.set(entry.name, { id: entry.name, dir, meta, running, code: running ? null : readExit(dir) });
+}
+// Keep the newest finished ones; a running job is always kept.
+[...interrupted.values()].filter((j) => !j.running)
+  .sort((a, b) => b.meta.started - a.meta.started)
+  .slice(KEEP_INTERRUPTED)
+  .forEach((j) => { rmSync(j.dir, { recursive: true, force: true }); interrupted.delete(j.id); });
 
 const sha = (s) => createHash('sha256').update(s).digest();
 
@@ -114,32 +173,107 @@ function readBody(req) {
 
 // --- running the script ----------------------------------------------------------
 let writeJob = null;   // one writing command at a time (the script also locks)
+let writeNote = '';
+
+// An interrupted writing job that is still running holds the write slot.
+const adopted = [...interrupted.values()].find((j) => j.running && !j.meta.readOnly);
+if (adopted) {
+  writeJob = adopted.meta.program;
+  writeNote = ' (started before the UI restarted)';
+}
+const watcher = setInterval(() => {
+  for (const job of interrupted.values()) {
+    if (!job.running || alive(job.meta)) continue;
+    job.running = false;
+    job.code = readExit(job.dir);
+    console.log(`${new Date().toISOString()} interrupted job ${job.id} ended: exit ${job.code ?? 'unknown'}`);
+    if (job === adopted) { writeJob = null; writeNote = ''; }
+  }
+}, 1000);
+watcher.unref();
+
+// Follow a job's out/err files, emitting new text. fds are opened by the
+// caller (read/write for a job we start, read-only for an interrupted one).
+function tailer(logs, emit) {
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  return (final = false) => {
+    for (const log of logs) {
+      const size = fstatSync(log.fd).size;
+      while (log.pos < size) {
+        const count = readSync(log.fd, chunk, 0, Math.min(chunk.length, size - log.pos), log.pos);
+        if (!count) break;
+        log.pos += count;
+        const data = log.decoder.decode(chunk.subarray(0, count), { stream: true });
+        if (data) emit({ type: log.type, data });
+      }
+      if (final) {
+        const data = log.decoder.decode();
+        if (data) emit({ type: log.type, data });
+      }
+    }
+  };
+}
+function openLogs(dir, flags) {
+  const logs = [];
+  try {
+    for (const type of ['out', 'err']) {
+      logs.push({ type, fd: openSync(join(dir, type), flags, 0o600), pos: 0, decoder: new TextDecoder() });
+    }
+  } catch (e) {
+    for (const log of logs) closeSync(log.fd);
+    throw e;
+  }
+  return logs;
+}
+function streamHead(res) {
+  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'X-Accel-Buffering': 'no' });
+  return (obj) => { if (!res.destroyed && !res.writableEnded) res.write(`${JSON.stringify(obj)}\n`); };
+}
+// The command line as logged and as kept on disk: a webhook URL is a secret.
+const redact = (argv) => (argv[0] === 'set-webhook' ? 'set-webhook [arguments redacted]' : argv.join(' '));
 
 function run(res, { argv, stdin, readOnly }, ip) {
   if (!readOnly && writeJob) {
-    return send(res, 409, { error: `"${writeJob}" is still running; wait for it to finish` });
+    return send(res, 409, { error: `"${writeJob}" is still running${writeNote}; wait for it to finish` });
   }
   const shown = argv.join(' ');
-  console.log(`${new Date().toISOString()} ${ip} run: ${shown}${stdin ? ' (secret on stdin)' : ''}`);
-  if (!readOnly) writeJob = argv[0];
+  console.log(`${new Date().toISOString()} ${ip} run: ${redact(argv)}${stdin ? ' (secret on stdin)' : ''}`);
+  const jobPath = mkdtempSync(join(JOB_DIR, 'job-'));
+  let logs;
+  try { logs = openLogs(jobPath, 'w+'); } catch (e) { rmSync(jobPath, { recursive: true, force: true }); throw e; }
+  if (!readOnly) { writeJob = argv[0]; writeNote = ''; }
 
-  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/x-ndjson; charset=utf-8',
-    'X-Accel-Buffering': 'no' });
-  const emit = (obj) => { if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`); };
-  emit({ type: 'start', command: shown, started: Date.now() });
+  const emit = streamHead(res);
+  const started = Date.now();
+  emit({ type: 'start', command: shown, started });
 
-  const child = spawn(MMS_BIN, argv, {
-    stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    env: { ...process.env, CONFIG_LOCK_WAIT: process.env.CONFIG_LOCK_WAIT || '5', TERM: 'dumb', NO_COLOR: '1' },
+  // Own process group (not on Windows), so a timeout stops the script and
+  // whatever it started, not just the wrapper.
+  const [file, args] = WINDOWS ? [MMS_BIN, argv] : ['/bin/sh', ['-c', WRAPPER, MMS_BIN, ...argv]];
+  const child = spawn(file, args, {
+    stdio: [stdin ? 'pipe' : 'ignore', logs[0].fd, logs[1].fd],
+    detached: !WINDOWS,
+    env: { ...process.env, OSR_JOB_DIR: jobPath, CONFIG_LOCK_WAIT: process.env.CONFIG_LOCK_WAIT || '5',
+      TERM: 'dumb', NO_COLOR: '1' },
   });
+  if (child.pid) {
+    const meta = { command: redact(argv), program: argv[0], readOnly: !!readOnly, started,
+      pid: child.pid, pidStart: WINDOWS ? null : procStat(child.pid)?.start ?? null };
+    writeFileSync(join(jobPath, 'meta.tmp'), JSON.stringify(meta), { mode: 0o600 });
+    renameSync(join(jobPath, 'meta.tmp'), join(jobPath, 'meta.json'));
+  }
   if (stdin) { child.stdin.on('error', () => {}); child.stdin.end(stdin); }
-  child.stdout.on('data', (d) => emit({ type: 'out', data: d.toString('utf8') }));
-  child.stderr.on('data', (d) => emit({ type: 'err', data: d.toString('utf8') }));
+  const drain = tailer(logs, emit);
+  const poller = setInterval(drain, 100);
 
+  const stop = (sig) => {
+    try { if (WINDOWS) child.kill(sig); else process.kill(-child.pid, sig); } catch { /* already gone */ }
+  };
   const timer = setTimeout(() => {
     emit({ type: 'err', data: `\n[manager-ui] timed out after ${JOB_TIMEOUT_MS / 1000}s; stopping it\n` });
-    child.kill('SIGTERM');
-    setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
+    stop('SIGTERM');
+    setTimeout(() => stop('SIGKILL'), 10_000).unref();
   }, JOB_TIMEOUT_MS);
 
   let finished = false;
@@ -147,7 +281,11 @@ function run(res, { argv, stdin, readOnly }, ip) {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
-    if (!readOnly) writeJob = null;
+    clearInterval(poller);
+    drain(true);
+    for (const log of logs) closeSync(log.fd);
+    rmSync(jobPath, { recursive: true, force: true });
+    if (!readOnly) { writeJob = null; writeNote = ''; }
     if (error) emit({ type: 'err', data: `[manager-ui] could not run ${MMS_BIN}: ${error.message}\n` });
     emit({ type: 'exit', code, signal });
     res.end();
@@ -156,7 +294,52 @@ function run(res, { argv, stdin, readOnly }, ip) {
   child.on('error', (e) => finish(127, null, e));
   child.on('close', (code, signal) => finish(code, signal));
   // A closed browser tab does not stop the command: half-applied config is
-  // worse than a finished run nobody watched. Its output still goes to the log.
+  // worse than a finished run nobody watched.
+}
+
+// --- interrupted jobs ---------------------------------------------------------------
+function jobSummary(job) {
+  return { id: job.id, command: job.meta.command, started: job.meta.started,
+    readOnly: !!job.meta.readOnly, running: job.running, code: job.code };
+}
+
+// Replay an interrupted job's output, then follow it until it ends.
+function follow(req, res, job) {
+  const logs = openLogs(job.dir, 'r');
+  const emit = streamHead(res);
+  emit({ type: 'start', command: job.meta.command, started: job.meta.started, interrupted: true });
+  const drain = tailer(logs, emit);
+  drain();
+  let closed = false;
+  const done = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(poller);
+    for (const log of logs) closeSync(log.fd);
+  };
+  const poller = setInterval(() => {
+    drain();
+    if (job.running) return;
+    drain(true);
+    emit({ type: 'exit', code: job.code, signal: null, interrupted: true });
+    done();
+    res.end();
+  }, job.running ? 250 : 0);
+  res.on('close', done);
+}
+
+function csrfOk(req) {
+  // CSRF: browsers send Basic credentials to any site's form post. A JSON
+  // body with a custom header needs a CORS preflight, which is never
+  // answered, and a foreign Origin is refused outright.
+  if (req.headers['x-osr-ui'] !== '1' || !(req.headers['content-type'] || '').startsWith('application/json')) {
+    return 'missing X-OSR-UI header or JSON content type';
+  }
+  const origin = req.headers.origin;
+  try {
+    if (origin && new URL(origin).host !== req.headers.host) return 'cross-origin request refused';
+  } catch { return 'bad Origin header'; }
+  return null;
 }
 
 // --- the server ------------------------------------------------------------------
@@ -176,16 +359,28 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/commands') {
       return send(res, 200, { commands: catalog(), busy: writeJob });
     }
+    if (req.method === 'GET' && url.pathname === '/api/jobs') {
+      return send(res, 200, { jobs: [...interrupted.values()].map(jobSummary), busy: writeJob });
+    }
+    const jm = /^\/api\/jobs\/(job-[A-Za-z0-9_-]+)(\/dismiss)?$/.exec(url.pathname);
+    if (jm) {
+      const job = interrupted.get(jm[1]);
+      if (!job) return send(res, 404, { error: 'no such job' });
+      if (!jm[2] && req.method === 'GET') return follow(req, res, job);
+      if (jm[2] && req.method === 'POST') {
+        const refused = csrfOk(req);
+        if (refused) return send(res, 403, { error: refused });
+        if (job.running) return send(res, 409, { error: 'it is still running' });
+        rmSync(job.dir, { recursive: true, force: true });
+        interrupted.delete(job.id);
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: 'method not allowed' });
+    }
     if (url.pathname === '/api/run') {
       if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
-      // CSRF: browsers send Basic credentials to any site's form post. A JSON
-      // body with a custom header needs a CORS preflight, which is never
-      // answered, and a foreign Origin is refused outright.
-      if (req.headers['x-osr-ui'] !== '1' || !(req.headers['content-type'] || '').startsWith('application/json')) {
-        return send(res, 403, { error: 'missing X-OSR-UI header or JSON content type' });
-      }
-      const origin = req.headers.origin;
-      if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'cross-origin request refused' });
+      const refused = csrfOk(req);
+      if (refused) return send(res, 403, { error: refused });
       let body;
       try { body = JSON.parse(await readBody(req)); } catch (e) {
         throw e instanceof BadRequest ? e : new BadRequest('body is not valid JSON');
