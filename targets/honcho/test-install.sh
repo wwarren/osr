@@ -276,7 +276,7 @@ guest() {
     HONCHO_GATEWAY_GROUP="$gateway_group" FAKE_UNITS="$tmp/ct/units" \
     HONCHO_EMBEDDING_DIR="$tmp/ct/embedding" HONCHO_EMBEDDING_FILE_URL=https://models.test/model.gguf \
     HONCHO_EMBEDDING_FILE_SHA256="$model_sha" \
-    HONCHO_HEALTH_TRIES=2 ROUTER_URL="$router" \
+    HONCHO_HEALTH_TRIES=2 HONCHO_MODEL_WAIT_SECONDS=0 ROUTER_URL="$router" \
     "$@" bash "$script" 2>&1
 }
 calls() { cat "$FAKE_LOG"; }
@@ -630,6 +630,8 @@ assert_ok "an existing install is left running" test -e "$fake/active-honcho-api
 rm -f "$fake/embed-dims"
 out=$(guest HONCHO_MODEL=large) && rc=0 || rc=$?
 assert_ne "a model the router does not list is refused" 0 "$rc"
+assert_contains "naming the models Honcho could use instead" "Honcho can use: fast-model" "$out"
+assert_contains "and how to choose one" "HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure" "$out"
 
 describe honcho_local_embedding
 fresh

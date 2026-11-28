@@ -442,7 +442,12 @@ A reconfigure changes only what it is given: `HONCHO_REF`, `HONCHO_MODEL`,
 `HONCHO_STRUCTURED_OUTPUT_MODE` and the `HONCHO_BUN_*` pins persist in
 `/etc/honcho-target/settings.env` and budgets in `budgets.env` (the run prints
 what it kept), so a repair never falls back to a default. Set a variable empty
-to return it to its default. A CT that never set `HONCHO_REF` follows the pin
+to return it to its default. A kept `HONCHO_MODEL` the router no longer lists
+(its host is down, or the model was removed or renamed) makes the run ask the
+router to poll its servers again and wait up to 3 minutes for it
+(`HONCHO_MODEL_WAIT_SECONDS`); then it stops before anything in the CT changes,
+naming the models Honcho can use. Rerun with `HONCHO_MODEL` set to one of them
+or a tier such as `fast`. A CT that never set `HONCHO_REF` follows the pin
 and is upgraded on the first reconfigure after it moves. Agent firewall
 allowances are kept unless `HONCHO_CLIENT_IPS` is set, which replaces the list
 (include every agent). Then run the agents' provisioners with `HONCHO_URL` and

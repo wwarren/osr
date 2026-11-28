@@ -56,7 +56,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                                         "server_status": {server: {"up": True}},
                                         "models": models})
             if self.path == "/v1/models":
-                return self.reply(200, {"data": [{"id": "fast"}, {"id": "tool-model"}]})
+                ids = ["fast"] + ([] if state.get("hidden", 0) else ["tool-model"])
+                return self.reply(200, {"data": [{"id": i} for i in ids]})
         self.reply(404, {"error": "unexpected GET"})
 
     def do_POST(self):
@@ -66,6 +67,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if state["kind"] == "router":
             if self.headers.get("Authorization") != "Bearer router-key":
                 return self.reply(401, {"error": "router key required"})
+            if self.path == "/routing/refresh?probe=false":
+                # A host that comes up after N polls.
+                state["hidden"] = max(0, state.get("hidden", 0) - 1)
+                return self.reply(200, {"models": []})
             if self.path == "/routing/explain":
                 server = "strata+" + state["model_host"]
                 return self.reply(200, {"candidates": [{"model": "tool-model", "server": server}]})
@@ -216,6 +221,35 @@ class ProxyTest(unittest.TestCase):
         self.model_state["json_reply"] = "Sure! Here it is: ready"
         with self.assertRaisesRegex(ValueError, "HONCHO_STRUCTURED_OUTPUT_MODE=json_object"):
             proxy.probe(str(self.directory))
+
+    def test_a_model_the_router_lists_late_is_waited_for(self):
+        self.write_settings(HONCHO_MODEL="Tool-Model")
+        self.router_state["hidden"] = 2
+        clock = [0.0]
+        dispatcher = proxy.HonchoDispatcher(proxy.settings(str(self.directory)), "router-key", {})
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            proxy.wait_for_model(dispatcher, "Tool-Model", wait=60, poll=10,
+                                 sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+        self.assertEqual(2, self.router_state["paths"].count("/routing/refresh?probe=false"))
+        self.assertIn("does not list 'Tool-Model' yet", stderr.getvalue())
+
+    def test_a_model_the_router_never_lists_names_the_choices(self):
+        self.router_state["hidden"] = 99
+        self.router_state["other"] = True
+        clock = [0.0]
+        dispatcher = proxy.HonchoDispatcher(proxy.settings(str(self.directory)), "router-key", {})
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(ValueError) as caught:
+                proxy.wait_for_model(dispatcher, "gone-model", wait=30, poll=10,
+                                     sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+        message = str(caught.exception)
+        self.assertIn("does not advertise Honcho model 'gone-model'", message)
+        self.assertIn("waited 30 s", message)
+        self.assertIn("Honcho can use: other-model, tool-model", message)
+        self.assertNotIn("embed-model", message)
+        self.assertIn("HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure", message)
+        self.assertEqual(3, self.router_state["paths"].count("/routing/refresh?probe=false"))
 
     def test_settings_need_no_embedding_values(self):
         config = proxy.settings(str(self.directory))

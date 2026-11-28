@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import time
 from urllib.error import HTTPError, URLError
 
 import direct_dispatch as direct
@@ -51,6 +52,58 @@ def no_model_error(min_context):
         "your model server gives the model (it is 131072 when unset), or serve a tool-capable model "
         "that reports its context (Ollama, the llama.cpp bridge with tools in "
         "MODEL_CAPABILITIES, or LM Studio)")
+
+
+# A model the router does not list yet may be on a host that is still starting
+# (an upgrade restarts the router and model targets just before Honcho): the
+# probe asks the router to poll its servers again and waits this long.
+MODEL_WAIT_SECONDS = int(os.environ.get("HONCHO_MODEL_WAIT_SECONDS") or 180)
+MODEL_POLL_SECONDS = 10
+
+
+def listed(models, name):
+    """NAME as the router lists it (case-insensitively, as routing matches), else None."""
+    lower = name.lower()
+    return next((m for m in models if m.lower() == lower), None)
+
+
+def missing_model_error(dispatcher, model, waited):
+    try:
+        inventory = dispatcher.inventory()
+        usable = sorted({e["name"] for e in inventory.get("models", [])
+                         if isinstance(e, dict) and isinstance(e.get("name"), str) and dispatcher.usable(e)})
+    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+        usable = []
+    choices = ("; models it lists that Honcho can use: " + ", ".join(usable[:8])
+               + (" and %d more" % (len(usable) - 8) if len(usable) > 8 else "")) if usable else ""
+    return (f"router does not advertise Honcho model {model!r} at /v1/models (waited {waited} s for it){choices}. "
+            "The model is gone from the router's inventory or its host is down. Start that host, or choose "
+            "another model: a tier such as fast, or one listed above, e.g. "
+            "CT_ID=<Honcho CT> HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure "
+            "(an interactive --reconfigure lists the usable models)")
+
+
+def wait_for_model(dispatcher, model, wait=None, poll=None, sleep=time.sleep, clock=time.monotonic):
+    """Return once the router lists MODEL; ask it to poll its servers meanwhile."""
+    wait = MODEL_WAIT_SECONDS if wait is None else wait
+    poll = MODEL_POLL_SECONDS if poll is None else poll
+    deadline = clock() + wait
+    noted = False
+    while True:
+        if listed(dispatcher.router_models(), model):
+            return
+        if clock() >= deadline:
+            raise ValueError(missing_model_error(dispatcher, model, wait))
+        if not noted:
+            print(f"Honcho proxy: the router does not list {model!r} yet; asking it to poll its servers "
+                  f"again for up to {wait} s (a model host may still be starting).", file=sys.stderr)
+            noted = True
+        try:
+            direct.request_json(dispatcher.router_url + "/routing/refresh?probe=false",
+                                dispatcher.router_key, {}, timeout=60)
+        except (HTTPError, URLError, OSError, ValueError):
+            pass
+        sleep(poll)
 
 
 def settings(directory):
@@ -173,8 +226,7 @@ def probe(directory):
     dispatcher = HonchoDispatcher(config, router_key(directory),
                                   direct.read_env(os.path.join(directory, "backend-keys")))
     model = dispatcher.alias
-    if model not in dispatcher.router_models():
-        raise ValueError(f"router does not advertise Honcho model {model!r} at /v1/models")
+    wait_for_model(dispatcher, model)
     if config.get("HONCHO_SKIP_CHAT_PROBE") == "true":
         candidates = dispatcher.candidates({"model": model, "messages": []})
         if not candidates:
