@@ -10,12 +10,27 @@ From a full checkout on the Proxmox host, as root, after the router and the
 targets you want watched:
 
 ```bash
-TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst STORAGE=local-lvm \
-IP_CIDR=192.0.2.90/24 GATEWAY=192.0.2.1 \
+STORAGE=local-lvm IP_CIDR=192.0.2.90/24 GATEWAY=192.0.2.1 \
 bash tools/install-monitoring.sh --dry-run      # then without --dry-run
 ```
 
-On a terminal it asks for anything missing: the CT ID, template, storage and
+`tools/install-monitoring.sh` finds the LXC template first, in this order:
+
+1. `TEMPLATE`, if you set it.
+2. The newest Debian 13 amd64 standard template already downloaded on any
+   active template storage. On a terminal with several downloaded, you pick
+   one from a menu.
+3. Otherwise the newest `debian-13-standard` amd64 template that
+   `pveam available` offers. The script refreshes the index with
+   `pveam update` and downloads it with `pveam download` to `TEMPLATE_STORAGE`
+   (default: the template storage with the most free space). A terminal asks
+   before downloading.
+
+A dry run downloads nothing: it names the template it would download.
+`--template-only` finds or downloads the template, prints its reference and
+stops. `FIND_TEMPLATE=false` turns the finder off.
+
+On a terminal it then asks for anything missing: the CT ID, storage and
 address, the range allowed to open Grafana and ntfy, and the router CT. It
 then confirms a summary. At the end it prints the logins. To see them again:
 
@@ -191,7 +206,9 @@ install. It proves the path Grafana uses.
 | Setting | Default | Meaning |
 |---|---|---|
 | `CT_ID` | Cluster's next free ID | New CT's ID |
-| `TEMPLATE`, `STORAGE`, `IP_CIDR`, `GATEWAY` | Required to create | A Debian 13 amd64 template, storage and a static address |
+| `TEMPLATE` | Found or downloaded by `tools/install-monitoring.sh` | A Debian 13 amd64 template (`storage:vztmpl/name`). `provision-lxc.sh` run directly needs a downloaded one |
+| `TEMPLATE_STORAGE` | The template storage with the most free space | Where a missing template is downloaded |
+| `STORAGE`, `IP_CIDR`, `GATEWAY` | Required to create | Root disk storage and a static address |
 | `CORES`, `MEMORY_MB`, `ROOTFS_GB` | 2, 2048, 32 | Resources (at least 1024 MB and 8 GB) |
 | `BRIDGE`, `CT_HOSTNAME` | `vmbr0`, `monitoring` | Network and hostname |
 | `MONITORING_ACCESS_CIDR` | The CT's subnet | The one range allowed to reach Grafana (3000) and ntfy |

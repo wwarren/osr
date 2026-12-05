@@ -140,6 +140,88 @@ has '== Access =='; has 'Allowed range for Grafana and ntfy (a.b.c.d/nn) [192.0.
 has 'Grafana and ntfy from      192.0.2.0/24'
 pass "Enter takes the CT's own subnet as the access range"
 
+# --- 1c. tools/install-monitoring.sh: the LXC template finder ------------------------
+wrapper=$here/../../tools/install-monitoring.sh
+fbin=$tmp/finder-bin flog=$tmp/finder.log
+mkdir -p "$fbin" "$tmp/tpl"
+# Storages local (dir, 80 GiB free) and nas (nfs, 200 GiB free) hold templates.
+cat > "$fbin/pvesm" <<'EOF'
+#!/usr/bin/env bash
+printf 'Name  Type  Status  Total  Used  Available  %%\n'
+printf 'local dir active 100000000 16000000 83886080 16%%\n'
+printf 'nas   nfs active 300000000 90000000 209715200 30%%\n'
+EOF
+cat > "$fbin/pveam" <<EOF
+#!/usr/bin/env bash
+echo "pveam \$*" >> '$flog'
+case \$1 in
+  list) printf 'NAME SIZE\n'; cat '$tmp/tpl/'"\$2" 2>/dev/null ;;
+  available) printf 'system  debian-12-standard_12.7-1_amd64.tar.zst\nsystem  debian-13-standard_13.1-2_amd64.tar.zst\n'
+             printf 'system  debian-13-standard_13.2-1_amd64.tar.zst\nsystem  debian-13-standard_13.9-1_arm64.tar.zst\n'
+             [[ -z \${FAKE_NO_DEBIAN13:-} ]] || exit 0 ;;
+  update) ;;
+  download) [[ -z \${FAKE_DOWNLOAD_FAIL:-} ]] || exit 1
+            printf '%s:vztmpl/%s 120MB\n' "\$2" "\$3" >> '$tmp/tpl/'"\$2" ;;
+esac
+EOF
+chmod +x "$fbin/pvesm" "$fbin/pveam"
+finder() {  # finder ENV=... -- ARGS: the wrapper, unattended
+  local -a envs=()
+  while [[ $1 != -- ]]; do envs+=("$1"); shift; done
+  shift
+  : > "$flog"
+  out=$(env -i "PATH=$fbin:$PATH" NONINTERACTIVE=true "${envs[@]}" "$bash_bin" "$wrapper" "$@" 2>&1)
+}
+wcommon=(CT_ID=290 STORAGE=local-lvm IP_CIDR=192.0.2.90/24 GATEWAY=192.0.2.1 PVE_API_HOST=192.0.2.1 "PVE_ETC=$pve"
+         "PVE_LXC_DIR=$pve/nodes/pve1/lxc")
+
+printf 'local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst 120MB\nlocal:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst 123MB\n' > "$tmp/tpl/local"
+printf 'nas:vztmpl/debian-13-standard_13.2-1_amd64.tar.zst 124MB\nnas:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst 140MB\n' > "$tmp/tpl/nas"
+finder "${wcommon[@]}" -- --dry-run || fail 'wrapper dry run with downloaded templates failed'
+has 'Template: nas:vztmpl/debian-13-standard_13.2-1_amd64.tar.zst (already downloaded)'
+has '+ create monitoring CT 290 at 192.0.2.90/24'
+! grep -qE 'pveam (update|download|available)' "$flog" || fail 'the finder went past the downloaded templates'
+finder "${wcommon[@]}" -- --template-only || fail '--template-only failed'
+[[ ${out##*$'\n'} == nas:vztmpl/debian-13-standard_13.2-1_amd64.tar.zst ]] || fail "--template-only printed: $out"
+pass 'the finder takes the newest downloaded Debian 13 amd64 template from any template storage'
+
+finder "${wcommon[@]}" TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst -- --dry-run || fail 'preset TEMPLATE failed'
+lacks 'Template:'; [[ ! -s $flog ]] || fail 'pveam was asked although TEMPLATE was set'
+finder "${wcommon[@]}" FIND_TEMPLATE=false TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst -- --dry-run || fail 'FIND_TEMPLATE=false failed'
+[[ ! -s $flog ]] || fail 'pveam was asked with FIND_TEMPLATE=false'
+finder "${wcommon[@]}" -- --reconfigure --dry-run || fail 'wrapper reconfigure dry run failed'
+lacks 'Template:'; has '+ reconfigure monitoring CT 290'; [[ ! -s $flog ]] || fail 'the finder ran for --reconfigure'
+finder "${wcommon[@]}" -- --help || fail 'help failed'
+has 'Usage: bash targets/monitoring/provision-lxc.sh'
+pass 'a preset TEMPLATE, FIND_TEMPLATE=false, --reconfigure and --help skip the finder'
+
+rm -f "$tmp/tpl/local" "$tmp/tpl/nas"
+finder "${wcommon[@]}" -- --dry-run || fail 'dry run without templates failed'
+has 'Template: nas:vztmpl/debian-13-standard_13.2-1_amd64.tar.zst (not downloaded yet; a real run downloads it)'
+! grep -qE 'pveam (update|download)' "$flog" || fail 'a dry run updated or downloaded'
+finder "${wcommon[@]}" TEMPLATE_STORAGE=local -- --template-only || fail 'download failed'
+has 'Downloading debian-13-standard_13.2-1_amd64.tar.zst to local.'; has 'Template: local:vztmpl/debian-13-standard_13.2-1_amd64.tar.zst (downloaded)'
+grep -q 'pveam update' "$flog" && grep -q 'pveam download local debian-13-standard_13.2-1_amd64.tar.zst' "$flog" || fail 'not updated and downloaded'
+finder "${wcommon[@]}" -- --template-only || fail 'second run failed'
+has '(already downloaded)'; ! grep -q 'pveam download' "$flog" || fail 'downloaded twice'
+pass 'with none downloaded, the newest one pveam offers is downloaded to the storage with the most free space or TEMPLATE_STORAGE'
+
+rm -f "$tmp/tpl/local"
+if finder "${wcommon[@]}" TEMPLATE_STORAGE=local-lvm -- --template-only; then fail 'a storage without vztmpl was accepted'; fi
+has 'TEMPLATE_STORAGE=local-lvm is not an active storage for LXC templates. Candidates: local nas.'
+if finder "${wcommon[@]}" FAKE_DOWNLOAD_FAIL=1 -- --template-only; then fail 'a failed download was accepted'; fi
+has 'pveam download nas debian-13-standard_13.2-1_amd64.tar.zst failed.'
+cat > "$fbin/pveam-none" <<'EOF'
+#!/usr/bin/env bash
+case $1 in list) printf 'NAME SIZE\n' ;; available) printf 'system  debian-12-standard_12.7-1_amd64.tar.zst\n' ;; esac
+EOF
+chmod +x "$fbin/pveam-none"; cp "$fbin/pveam" "$fbin/pveam.real"; cp "$fbin/pveam-none" "$fbin/pveam"
+if finder "${wcommon[@]}" -- --template-only; then fail 'no Debian 13 template was accepted'; fi
+has 'pveam offers no debian-13-standard amd64 template'
+cp "$fbin/pveam.real" "$fbin/pveam"
+if finder "${wcommon[@]}" FIND_TEMPLATE=maybe -- --dry-run; then fail 'FIND_TEMPLATE=maybe accepted'; fi
+pass 'a storage without templates, a failed download and a missing Debian 13 template are refused'
+
 # --- 2. Whole runs (root) ----------------------------------------------------------------
 if (( EUID != 0 )); then
   printf 'SKIP monitoring provisioner runs (they need root for the fixture /etc/pve permissions)\n'
