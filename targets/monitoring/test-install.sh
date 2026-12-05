@@ -392,6 +392,50 @@ has 'Host gpu1 is not registered: nothing to do.'
 [[ $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$E/prometheus/hosts.json") == 0 ]] || fail 'host not removed'
 pass 'reconfigures keep the host list; hosts are removed by name'
 
+# The Proxmox VE exporter runs as a DynamicUser: its venv, built while the
+# installer's umask is 077, must still be readable and runnable by others.
+real_python=$(command -v python3)
+cat > "$tmp/fake-pip" <<'PIP'
+#!/usr/bin/env bash
+# Like pip: the script it installs gets the caller's umask.
+d=$(dirname "$0")
+printf '#!/bin/sh\nexit 0\n' > "$d/pve_exporter"
+chmod "$(printf %o $((0777 & ~0$(umask))))" "$d/pve_exporter"
+PIP
+cat > "$bin/python3" <<'PY3'
+#!/usr/bin/env bash
+if [[ $1 == -m && $2 == venv ]]; then
+  # Like venv: directories and files get the caller's umask.
+  mkdir -p "$3/bin" "$3/lib/python3.13/site-packages/pve_exporter"
+  printf 'x\n' > "$3/lib/python3.13/site-packages/pve_exporter/__init__.py"
+  cp FAKE_PIP "$3/bin/pip"
+  chmod "$(printf %o $((0777 & ~0$(umask))))" "$3/bin/pip"
+  exit 0
+fi
+exec REAL_PYTHON "$@"
+PY3
+sed -i "s|FAKE_PIP|$tmp/fake-pip|; s|REAL_PYTHON|$real_python|" "$bin/python3"
+chmod +x "$bin/python3"
+root=$tmp/root-pve
+printf '11111111-2222-3333-4444-555555555555\n' > "$deploy/secrets/pve-token"
+out=$(rt PVE_API_HOST=192.0.2.1 2>&1) || fail 'install with the Proxmox VE exporter failed'
+venv=$(readlink -f "$root/opt/monitoring-target/pve-exporter/venv")
+[[ $(stat -c %a "$venv/bin/pve_exporter") == 755 && $(stat -c %a "$venv") == 755 &&
+   $(stat -c %a "$venv/lib/python3.13/site-packages/pve_exporter/__init__.py") == 644 ]] ||
+  fail "the exporter's venv is not readable by its DynamicUser: $(stat -c '%a %n' "$venv/bin/pve_exporter" "$venv")"
+[[ -e $state/monitoring-pve-exporter ]] || fail 'the Proxmox VE exporter did not start'
+for f in prometheus blackbox_exporter; do
+  bin_file=$(find "$root/opt/monitoring-target/releases" -name "$f" -type f | head -n 1)
+  [[ $(stat -c %a "$bin_file") == 755 ]] || fail "$f is not runnable by its service user"
+done
+# A venv left root-only by an earlier version is repaired on the next run.
+chmod -R go-rwx "$venv"
+rm -f "$root/etc/monitoring-target/settings" "$root/etc/monitoring-target/input.sha256"
+out=$(rt PVE_API_HOST=192.0.2.1 2>&1) || fail 'rerun over a root-only venv failed'
+[[ $(stat -c %a "$venv/bin/pve_exporter") == 755 && $(stat -c %a "$venv") == 755 ]] || fail 'a root-only venv was not repaired'
+rm -f "$bin/python3" "$deploy/secrets/pve-token"
+pass "the Proxmox VE exporter's venv and the releases are readable and runnable by their service users"
+
 root=$tmp/root-fresh
 if out=$(rt FAKE_UNHEALTHY=:9090/-/ready 2>&1); then fail 'a first install with a dead Prometheus was accepted'; fi
 has 'Nothing was running before: the partial install is stopped and its files removed.'

@@ -109,6 +109,9 @@ unit=$(cat "$root/etc/systemd/system/osr-node-exporter.service")
   fail "unit: $unit"
 [[ $(<"$root/etc/osr-node-exporter/web.yml") == "basic_auth_users:"$'\n'"  prometheus: $HASH" ]] || fail 'web.yml'
 [[ $(readlink "$root/opt/osr-node-exporter/current") == releases/node_exporter-9.9.9.linux-amd64 ]] || fail 'release link'
+[[ $(stat -c %a "$root/opt/osr-node-exporter/releases/node_exporter-9.9.9.linux-amd64/node_exporter") == 755 &&
+   $(stat -c %a "$root/opt/osr-node-exporter/releases/node_exporter-9.9.9.linux-amd64") == 755 ]] ||
+  fail 'node_exporter is not runnable by its service user'
 [[ -e $state/osr-node-exporter.service ]] || fail 'not started'
 [[ ! -e $root/etc/systemd/system/osr-gpu-metrics.timer ]] || fail 'GPU timer without a GPU'
 pass 'install: pinned release, basic auth with the hash only, hardened unit on the address towards the monitoring CT'

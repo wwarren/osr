@@ -323,7 +323,8 @@ if [[ ! -x $R$OPT/releases/$dir/node_exporter ]]; then
     die "node_exporter $NODE_EXPORTER_VERSION does not have the pinned SHA-256 $NODE_EXPORTER_SHA256; nothing was installed from it."
   tar -xzf "$tmp/release.tar.gz" -C "$tmp" --no-same-owner
   [[ -x $tmp/$dir/node_exporter ]] || die "$url did not unpack to $dir/node_exporter."
-  chmod -R go-w "$tmp/$dir"; chmod 0755 "$tmp/$dir"
+  # This script runs under umask 077; node_exporter runs as its own user.
+  chmod -R u+rwX,go+rX,go-w -- "$tmp/$dir"
   mv -- "$tmp/$dir" "$R$OPT/releases/$dir"
   rm -rf -- "$tmp"
 fi

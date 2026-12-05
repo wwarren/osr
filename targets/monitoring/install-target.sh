@@ -823,8 +823,8 @@ fetch_release() {
     fi
     tar -xzf "$tmp/release.tar.gz" -C "$tmp" --no-same-owner
     [[ -d $tmp/$dir ]] || { rm -rf -- "$tmp"; die "$url did not unpack to $dir."; }
-    chmod -R go-w "$tmp/$dir"
-    chmod 0755 "$tmp/$dir"
+    # The services run as other users: everything readable, nothing writable.
+    chmod -R u+rwX,go+rX,go-w -- "$tmp/$dir"
     mv -- "$tmp/$dir" "$R$OPT/releases/$dir"
     rm -rf -- "$tmp"
   fi
@@ -848,10 +848,15 @@ if $pve_enabled; then
   if [[ ! -x $venv/bin/pve_exporter ]]; then
     status_line 'Proxmox VE exporter (hash-locked)'
     rm -rf -- "$venv"
-    python3 -m venv "$venv"
-    "$venv/bin/pip" install --quiet --no-cache-dir --require-hashes --no-deps -r "$here/requirements.lock"
+    # This script runs under umask 077; the exporter runs as a DynamicUser,
+    # which must be able to read and run the whole environment.
+    ( umask 022
+      python3 -m venv "$venv"
+      "$venv/bin/pip" install --quiet --no-cache-dir --require-hashes --no-deps -r "$here/requirements.lock" )
     "$venv/bin/pve_exporter" --help >/dev/null
   fi
+  # Also repairs an environment an earlier version built root-only.
+  chmod -R u+rwX,go+rX,go-w -- "$venv"
   ln -sfn -- "venv-$lock_sha" "$R$OPT/pve-exporter/venv.new"
   mv -Tf -- "$R$OPT/pve-exporter/venv.new" "$R$OPT/pve-exporter/venv"
 fi
