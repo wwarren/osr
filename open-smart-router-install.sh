@@ -2045,15 +2045,13 @@ prompt_target_parallel() {
   for name in $TARGETS; do
     var="$(target_parallel_var "$name")" || continue
     default="${!var:-1}"
-    prompt_until_valid "  ${name} concurrent requests (1 to 8)" "$var" "$default" valid_target_parallel || return 1
-    if [[ $name == basalt && ${!var} -gt 1 ]]; then
-      if [[ -n ${BASALT_KV:-} && $BASALT_KV != int8 ]]; then
-        echo '  Basalt parallel requests require BASALT_KV=int8. Change BASALT_KV or choose one request.' >&2
-        return 1
-      fi
-      BASALT_KV=int8
-      echo '    Basalt will use int8 KV for parallel requests.'
+    if [[ $name == basalt ]]; then
+      # Current Basalt (2026-12-03 on) takes --max-running, a cap: its KV pool
+      # gives each request the whole context and serves several by itself.
+      echo '    basalt: 1 leaves the number to Basalt (several at once from its KV pool,'
+      echo '    one with BASALT_KV_RESIDENT); a larger number caps it. Each request keeps the whole context.'
     fi
+    prompt_until_valid "  ${name} concurrent requests (1 to 8)" "$var" "$default" valid_target_parallel || return 1
   done
 }
 # A model target's context window is the most tokens one request can hold
@@ -2258,7 +2256,9 @@ prompt_target_contexts() {
     if [[ $name == llamacpp && $(llamacpp_slots) -gt 1 ]]; then
       echo "    llama.cpp shares CONTEXT_SIZE among its ${PARALLEL_SLOTS} slots: CONTEXT_SIZE=$(( value * $(llamacpp_slots) ))."
     fi
-    if [[ ( $name == basalt || $name == avalon ) && $(target_parallel_count "$name") -gt 1 ]]; then
+    # Basalt's slots each keep the whole context (its KV pool), so only
+    # Avalon divides the window among its slots.
+    if [[ $name == avalon && $(target_parallel_count "$name") -gt 1 ]]; then
       echo "    ${name} shares its ${value} tokens among $(target_parallel_count "$name") slots: about $(( value / $(target_parallel_count "$name") )) per request."
       value=$(( value / $(target_parallel_count "$name") ))
     fi

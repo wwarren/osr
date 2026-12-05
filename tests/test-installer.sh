@@ -1421,7 +1421,8 @@ TARGETS="basalt ollama"; unset BASALT_PARALLEL BASALT_KV OLLAMA_NUM_PARALLEL
 _out="$(mktemp)"
 prompt_target_parallel > "$_out" 2>&1 <<< $'4\n2\n'
 assert_eq "Basalt slot answer" 4 "$BASALT_PARALLEL"
-assert_eq "Basalt parallel selects int8 KV" int8 "$BASALT_KV"
+assert_eq "Basalt parallel leaves the KV format alone (current Basalt serves slots in any)" "" "${BASALT_KV:-}"
+assert_contains "and says a larger number caps Basalt" "a larger number caps it" "$(cat "$_out")"
 assert_eq "Ollama slot answer" 2 "$OLLAMA_NUM_PARALLEL"
 rm -f "$_out"
 unset BASALT_PARALLEL BASALT_KV OLLAMA_NUM_PARALLEL
@@ -1599,6 +1600,15 @@ assert_eq "Kindi defaults to auto" auto "$KINDI_CONTEXT"
 assert_contains "and says what auto is" "auto: Kindi's own size for the card" "$(cat "$_out")"
 assert_contains "Hermes is warned off a CPU Kindi" "Hermes will not use this server" "$(cat "$_out")"
 unset KINDI_CONTEXT KINDI_GPU_CARD
+TARGETS="basalt"; BASALT_PARALLEL=4; unset BASALT_CONTEXT
+prompt_target_contexts > "$_out" 2>&1 <<< $'131072\n'
+assert_eq "Basalt takes its window" 131072 "$BASALT_CONTEXT"
+assert_not_contains "Basalt's slots keep the whole window (KV pool), not a share" "shares its" "$(cat "$_out")"
+unset BASALT_PARALLEL BASALT_CONTEXT
+TARGETS="avalon"; AVALON_GPU_CARD=""; AVALON_PARALLEL=2; unset AVALON_CONTEXT
+prompt_target_contexts > "$_out" 2>&1 <<< $'131072\n'
+assert_contains "Avalon still divides its window among slots" "avalon shares its 131072 tokens among 2 slots" "$(cat "$_out")"
+unset AVALON_PARALLEL AVALON_CONTEXT AVALON_GPU_CARD
 TARGETS="llamacpp deepseek-harness"; LLAMACPP_GPU_CARD=0000:01:00.0; PARALLEL_SLOTS=2; unset LLAMACPP_CONTEXT CONTEXT_SIZE
 prompt_target_contexts > "$_out" 2>&1 <<< $'\n\n'
 assert_eq "llama.cpp asks per request" 65536 "$LLAMACPP_CONTEXT"

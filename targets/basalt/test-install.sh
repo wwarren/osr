@@ -17,6 +17,7 @@ trap cleanup EXIT
 # network command replaced. A failed curl must leave an incomplete .part file.
 source <(sed -n '/^download_model() {/,/^}/p' "$target")
 source <(sed -n '/^generate_run_script() {/,/^}/p' "$target")
+source <(sed -n '/^basalt_slot_flag() {/,/^}/p' "$target")
 source <(sed -n '/^start_env() {/,/^}/p' "$target")
 source <(sed -n '/^ensure_service_user() {/,/^}/p' "$target")
 for helper in basalt_kv_cell_bytes basalt_kv_host_mib basalt_gib basalt_kv_ram_warning basalt_pack_experts_mib kv_ram_check; do
@@ -82,10 +83,24 @@ BASALT_KV=int8 BASALT_KV_RESIDENT=32768 BASALT_VRAM_RESERVE_MIB=2048
 generate_run_script
 grep -q -- '--kv int8 --kv-resident 32768' "$run_script"
 grep -q -- '--vram-reserve-mib 2048' "$run_script"
+# The slot cap follows the checkout: current Basalt's engine takes
+# --max-running (and refuses --parallel); an older checkout only --parallel.
 BASALT_CONTEXT=262144 BASALT_PARALLEL=4
+mkdir -p "$BASALT_DIR/src/program/cli"
+printf 'else if (a == "--parallel") o.batch = 1;\n' > "$BASALT_DIR/src/program/cli/arguments.cpp"
 generate_run_script
-grep -q -- '--parallel 4 --gpu 0 --kv int8 --kv-resident 32768' "$run_script"
-BASALT_PARALLEL=1 BASALT_CONTEXT=32768
+grep -q -- '--parallel 4 --gpu 0 --kv int8 --kv-resident 32768' "$run_script" ||
+    { printf 'FAIL an older checkout did not get --parallel\n%s\n' "$(cat "$run_script")" >&2; exit 1; }
+printf 'else if (a == "--max-running" && batches) o.max_running = 1;\n' > "$BASALT_DIR/src/program/cli/arguments.cpp"
+generate_run_script
+grep -q -- '--max-running 4 --gpu 0 --kv int8 --kv-resident 32768' "$run_script" ||
+    { printf 'FAIL a current checkout did not get --max-running\n%s\n' "$(cat "$run_script")" >&2; exit 1; }
+! grep -q -- '--parallel' "$run_script" || { echo 'FAIL a current checkout still got --parallel' >&2; exit 1; }
+BASALT_PARALLEL=1
+generate_run_script
+! grep -Eq -- '--max-running|--parallel' "$run_script" || { echo 'FAIL BASALT_PARALLEL=1 passed a slot flag' >&2; exit 1; }
+rm -rf "$BASALT_DIR/src"
+BASALT_CONTEXT=32768
 if [[ $(uname -s) == Linux ]]; then
     [[ $(stat -c %a "$run_script") == 700 ]] || { echo 'FAIL launcher permissions' >&2; exit 1; }
 fi
@@ -127,7 +142,7 @@ fi
 # The streamed KV cache's RAM: reported with streaming, silent without it,
 # and a warning when the CT cannot also hold the pack's experts.
 kv_case() (
-    BASALT_CONTEXT=$1 BASALT_KV=$2 BASALT_KV_RESIDENT=$3 BASALT_MODEL=$4 fake_ct_mib=$5
+    BASALT_CONTEXT=$1 BASALT_KV=$2 BASALT_KV_RESIDENT=$3 BASALT_MODEL=$4 fake_ct_mib=$5 BASALT_PARALLEL=${6:-1}
     ct_memory_mib() { [[ -z $fake_ct_mib ]] || printf '%s\n' "$fake_ct_mib"; }
     kv_ram_check
 )
@@ -145,6 +160,13 @@ out=$(kv_case 131072 int8 32768 Qwen3.8-FN-UD-IQ3_XXS.basalt 65536 2>&1)
 out=$(kv_case 262144 fp16 32768 custom.basalt 20480 2>&1)
 [[ $out == *'Warning:'* && $out == *'whose size is not known'* ]] ||
     { printf 'FAIL KV RAM warning for a custom pack: %s\n' "$out" >&2; exit 1; }
+# Every slot pins its own copy of the whole context.
+out=$(kv_case 131072 int8 32768 Qwen3.8-FN-UD-IQ3_XXS.basalt 131072 4 2>&1)
+[[ $out == *'in each of 4 slots'* && $out == *'about 6.7 GiB of pinned RAM'* && $out != *Warning* ]] ||
+    { printf 'FAIL KV streaming report with 4 slots: %s\n' "$out" >&2; exit 1; }
+out=$(kv_case 262144 int8 32768 Qwen3.8-FN-UD-IQ3_XXS.basalt 65536 4 2>&1)
+[[ $out == *'Warning: the streamed KV cache pins about 13.4 GiB'* ]] ||
+    { printf 'FAIL KV RAM warning with 4 slots: %s\n' "$out" >&2; exit 1; }
 out=$(kv_case 131072 int8 32768 Qwen3.8-FN-UD-IQ3_XXS.basalt '' 2>&1)
 [[ $out == *'was not checked'* ]] || { printf 'FAIL unreadable CT memory: %s\n' "$out" >&2; exit 1; }
 

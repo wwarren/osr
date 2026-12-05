@@ -89,7 +89,7 @@ Environment:
   BASALT_ALIAS=qwen3.8-flash-next   (the served model name)
   BASALT_GPUS=0                     (--gpu list, e.g. 0 or 0,1)
   BASALT_CONTEXT=65536              (maximum context tokens, up to 999999)
-  BASALT_PARALLEL=1                  (concurrent requests, 1 to 8; >1 needs int8 KV)
+  BASALT_PARALLEL=1                  (most concurrent requests, 1 to 64; 1 leaves it to Basalt)
   BASALT_KV=fp16                    (fp16, int8, q4_0 or k8v4)
   BASALT_KV_RESIDENT=0              (KV cells kept in VRAM; 0 disables RAM streaming)
   BASALT_VRAM_RESERVE_MIB=700        (VRAM left for graphs and other allocations)
@@ -102,6 +102,19 @@ USAGE
 
 # Install helpers (sourced by test-install.sh) ---------------------------------
 
+# basalt_slot_flag: the flag that caps concurrent requests in the checked-out
+# Basalt. From 2026-12-01 the engine takes --max-running, and a model whose
+# slots come from its KV pool (Flash-Next, Qwen4) refuses --parallel, which
+# 2026-12-03 removed; an older checkout only knows --parallel. Read from the
+# checkout itself, so a pinned or older commit still gets the flag it takes.
+basalt_slot_flag() {
+    if grep -rqs --include='*.cpp' -- '"--max-running"' "$BASALT_DIR/src"; then
+        printf '%s\n' --max-running
+    else
+        printf '%s\n' --parallel
+    fi
+}
+
 # generate_run_script: the exact launcher the service runs. One line, like
 # Strata's. The API key lives only in this file (0700, owned by the service
 # user), never in the unit, EnvironmentFile or installer output.
@@ -111,7 +124,7 @@ generate_run_script() {
                     --host 0.0.0.0 --port "$BASALT_PORT"
                     --max-context "$BASALT_CONTEXT" )
     if [[ -n $BASALT_ALIAS ]]; then args+=( --alias "$BASALT_ALIAS" ); fi
-    (( BASALT_PARALLEL == 1 )) || args+=( --parallel "$BASALT_PARALLEL" )
+    (( BASALT_PARALLEL == 1 )) || args+=( "$(basalt_slot_flag)" "$BASALT_PARALLEL" )
     args+=( --gpu "$BASALT_GPUS" )
     [[ $BASALT_KV == fp16 ]] || args+=( --kv "$BASALT_KV" )
     (( BASALT_KV_RESIDENT == 0 )) || args+=( --kv-resident "$BASALT_KV_RESIDENT" )
@@ -168,13 +181,12 @@ validate_settings() {
     [[ $BASALT_ALIAS =~ ^[A-Za-z0-9._:-]{1,128}$ ]] || die 'Invalid BASALT_ALIAS.'
     [[ $BASALT_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'Invalid BASALT_GPUS (e.g. 0 or 0,1).'
     [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'Invalid BASALT_CONTEXT (1 to 999999 tokens).'
-    [[ $BASALT_PARALLEL =~ ^[1-8]$ ]] || die 'BASALT_PARALLEL must be 1 to 8.'
+    [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
     [[ $BASALT_KV =~ ^(fp16|int8|q4_0|k8v4)$ ]] || die 'Invalid BASALT_KV (fp16, int8, q4_0 or k8v4).'
-    (( BASALT_PARALLEL == 1 )) || [[ $BASALT_KV == int8 ]] || die 'BASALT_PARALLEL above 1 requires BASALT_KV=int8.'
     [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'Invalid BASALT_KV_RESIDENT.'
     if (( BASALT_KV_RESIDENT > 0 )); then
-        (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT / BASALT_PARALLEL )) ||
-            die 'BASALT_KV_RESIDENT must be at least 20480 and no greater than the context per parallel slot.'
+        (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT )) ||
+            die 'BASALT_KV_RESIDENT must be at least 20480 and no greater than BASALT_CONTEXT.'
         [[ $BASALT_KV != k8v4 ]] || die 'BASALT_KV=k8v4 cannot be combined with BASALT_KV_RESIDENT.'
     fi
     [[ $BASALT_VRAM_RESERVE_MIB =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_VRAM_RESERVE_MIB >= 128 )) ||
@@ -367,13 +379,16 @@ ct_memory_mib() {
 }
 
 # kv_ram_check: with KV streaming, report the RAM the cache pins and warn when
-# this CT cannot also hold the pack's experts. A warning only: the estimate is
+# this CT cannot also hold the pack's experts. Every slot holds the whole
+# context and its own pinned copy of it. A warning only: the estimate is
 # conservative, and the CT's memory can be raised with pct set --memory.
 kv_ram_check() {
-    local kv_mib limit
+    local kv_mib limit slots=''
     kv_mib=$(basalt_kv_host_mib "$BASALT_CONTEXT" "$BASALT_KV" "$BASALT_KV_RESIDENT")
     (( kv_mib > 0 )) || return 0
-    note "KV streaming: $BASALT_KV_RESIDENT of $BASALT_CONTEXT cells stay in VRAM; the whole $BASALT_KV cache takes about $(basalt_gib "$kv_mib") GiB of pinned RAM."
+    kv_mib=$(( kv_mib * BASALT_PARALLEL ))
+    (( BASALT_PARALLEL == 1 )) || slots=" in each of $BASALT_PARALLEL slots"
+    note "KV streaming: $BASALT_KV_RESIDENT of $BASALT_CONTEXT cells stay in VRAM$slots; the whole $BASALT_KV cache takes about $(basalt_gib "$kv_mib") GiB of pinned RAM."
     limit=$(ct_memory_mib)
     if [[ -z $limit ]]; then
         note 'Warning: could not read this CT'"'"'s memory limit, so the RAM for the streamed KV cache was not checked.'
