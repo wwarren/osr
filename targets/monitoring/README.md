@@ -215,7 +215,9 @@ install. It proves the path Grafana uses.
 | `ROUTER_CT_ID` | The CT tagged `osr-router` | `none`: no router metrics (its endpoints are still probed) |
 | `PVE_EXPORTER` | `true` | Collect metrics through the Proxmox VE API |
 | `PVE_API_HOST` | This host's address on `BRIDGE` | A node's address. Every node is scraped for its own guests (from `/etc/pve/.members`) |
-| `PVE_ROTATE_TOKEN` | `false` | `true`: replace the API token |
+| `PVE_ROTATE_TOKEN` | `false` | `true`: switch to a new API token after the guest accepts it, then revoke the old one |
+| `PVE_TOKEN_NAME` | `prometheus` (then as recorded) | The API token's name; a new name gets a new token, and the old one is revoked after the switch |
+| `MONITORING_ALLOW_UNFIREWALLED` | `false` | `true`: install even though the datacenter firewall is off (Grafana and ntfy then answer everyone) |
 | `TEMPERATURE` | `auto` | `false`: do not scrape this host's temperature exporter |
 | `MONITORING_PROBE_FIREWALL` | `true` | Add probe rules to target CT firewalls that drop inbound traffic (see Firewall) |
 | `MONITORING_EXTRA_PROBES` | Empty | `name=http://host:port/path` (2xx expected) or `name=tcp://host:port`, space-separated |
@@ -227,11 +229,20 @@ install. It proves the path Grafana uses.
 
 ## Security
 
-- **Firewall.** The monitoring CT's firewall drops inbound traffic except
-  Grafana and ntfy from `MONITORING_ACCESS_CIDR` (rules marked
-  `# osr-monitoring-web`). The Proxmox datacenter firewall must be on for CT
-  rules to apply. Prometheus, the exporters and ntfy's metrics listen on
-  loopback only.
+- **Firewall.** Grafana and ntfy accept connections from
+  `MONITORING_ACCESS_CIDR` only. The rules, marked `# osr-monitoring-web`,
+  allow that range and drop everyone else on those two ports, ahead of any
+  other rule in the CT's firewall. The provisioner also switches the CT's
+  firewall on.
+  - A new CT drops all other inbound traffic too. On an existing CT, the
+    policy for other ports (`policy_in`) is left as it is, and the
+    provisioner warns when it is not `DROP`.
+  - CT rules only apply while the Proxmox **datacenter** firewall is on
+    (`enable: 1` in `/etc/pve/firewall/cluster.fw`), so create and reconfigure
+    refuse to run without it. `MONITORING_ALLOW_UNFIREWALLED=true` accepts open
+    access instead (with a warning; recorded for later reconfigures).
+  - Reconfiguring an existing CT also requires `firewall=1` on its `net0`.
+  - Prometheus, the exporters and ntfy's metrics listen on loopback only.
 - **Probe rules in other CTs.** Hermes, OpenClaw, OpenCode, Honcho, MQTT and
   others drop inbound traffic by default. With
   `MONITORING_PROBE_FIREWALL=true`, the provisioner adds one rule per probed
@@ -241,12 +252,16 @@ install. It proves the path Grafana uses.
   after a content check, and the CT's own rules are kept. The targets'
   reconfigures keep these rules too. Each refresh replaces them, including
   the removal of stale ones.
-- **Proxmox token.** `osr-monitoring@pve!prometheus` is created with
+- **Proxmox token.** `osr-monitoring@pve!prometheus` is initially created with
   privilege separation and the `PVEAuditor` role on `/`, both for the user and
   the token. It can read but not change anything. The secret lives only in
   the CT, in `/etc/monitoring-target/pve.yml` (0600 root). The exporter gets
-  it as a systemd credential. To revoke it, run
-  `pveum user token remove osr-monitoring@pve prometheus`.
+  it as a systemd credential. Rotation alternates between `prometheus` and
+  `prometheus-alt`, and setting another `PVE_TOKEN_NAME` makes a token under
+  that name. Either way, the old token remains valid until the guest install
+  succeeds. The install only succeeds once the exporter has read the
+  Proxmox VE API with the new token. To revoke the active token, read `token_name` from the CT's
+  `pve.yml` and run `pveum user token remove osr-monitoring@pve <token_name>`.
 - **Other secrets.** The router key and the temperature token are in
   `/etc/monitoring-target/prometheus/` (0640 root:prometheus). The ntfy and
   Grafana passwords are in `/etc/monitoring-target/secrets/` and
@@ -289,7 +304,10 @@ install. It proves the path Grafana uses.
   and the previous services restart. A rollback that fails too keeps
   `/etc/monitoring-target/rollback` and blocks reruns until it is repaired.
   An unchanged rerun does nothing. Prometheus data (`/var/lib/monitoring-target`)
-  is never rolled back.
+  is never rolled back. Neither is Grafana's first password
+  (`/etc/grafana/osr.env`): Grafana may already have taken it, so it stays.
+  If no password is on record, `osr-monitoring-login` prints the command that
+  resets it.
 
 ## Troubleshooting
 
@@ -297,6 +315,8 @@ install. It proves the path Grafana uses.
 |---|---|
 | A service shows down but works | Its CT firewall: `grep osr-monitoring-probe /etc/pve/firewall/<id>.fw`. Then rerun `--refresh-targets`, or check that the datacenter firewall lets the monitoring CT through |
 | *Router metrics unreachable* after a key rotation | `--reconfigure` |
+| `The Proxmox datacenter firewall is off` | Turn it on under Datacenter > Firewall > Options. Its default management rules keep the web UI and SSH reachable from the local network. Or accept open access with `MONITORING_ALLOW_UNFIREWALLED=true` |
+| `The Proxmox VE API token does not work from this CT` | The install checked the token against `PVE_API_HOST:8006` and was rolled back, so the previous token stays in use. Check port 8006 from the CT, and `pveum user token permissions osr-monitoring@pve <token_name>` |
 | No Proxmox metrics (`up{job="pve"} == 0`) | Port 8006 from the CT to `PVE_API_HOST`: `pct exec <CT> -- curl -k https://<host>:8006`. The token: `pveum user token list osr-monitoring@pve` |
 | No notifications | `pct exec <CT> -- journalctl -u monitoring-ntfy -u grafana-server`. In Grafana: Alerting > Contact points > osr-ntfy > Test |
 | Phone gets nothing | The phone must reach `http://<CT>` (`MONITORING_ACCESS_CIDR`). Sign in as `alerts`. On iOS, set `NTFY_UPSTREAM_BASE_URL` |

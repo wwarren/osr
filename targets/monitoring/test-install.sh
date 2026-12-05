@@ -239,6 +239,10 @@ case \$url in
   https://apt.grafana.com/*) echo 'key' > "\$output" ;;
   */-/ready|*/-/healthy|*/v1/health|*/api/health|*:9221/)
     [[ -z \${FAKE_UNHEALTHY:-} || \$url != *"\$FAKE_UNHEALTHY"* ]] || exit 7 ;;
+  *:9221/pve\?*)
+    echo "\$url" >> '$tmp/pve-checks'
+    [[ -z \$output ]] || printf 'pve exporter says %s\n' "\${FAKE_PVE_CODE:-200}" > "\$output"
+    printf '%s' "\${FAKE_PVE_CODE:-200}" ;;
   *)
     if \$code; then printf '%s' "\${FAKE_ANON_CODE:-403}"; exit 0; fi
     if \$stdin; then cat >> '$tmp/published'; echo "url=\$url" >> '$tmp/published'; fi ;;
@@ -424,6 +428,8 @@ venv=$(readlink -f "$root/opt/monitoring-target/pve-exporter/venv")
    $(stat -c %a "$venv/lib/python3.13/site-packages/pve_exporter/__init__.py") == 644 ]] ||
   fail "the exporter's venv is not readable by its DynamicUser: $(stat -c '%a %n' "$venv/bin/pve_exporter" "$venv")"
 [[ -e $state/monitoring-pve-exporter ]] || fail 'the Proxmox VE exporter did not start'
+grep -q 'http://127.0.0.1:9221/pve?target=192.0.2.1&module=default&cluster=1&node=0' "$tmp/pve-checks" ||
+  fail 'the install did not check the token against the Proxmox VE API'
 for f in prometheus blackbox_exporter; do
   bin_file=$(find "$root/opt/monitoring-target/releases" -name "$f" -type f | head -n 1)
   [[ $(stat -c %a "$bin_file") == 755 ]] || fail "$f is not runnable by its service user"
@@ -433,8 +439,20 @@ chmod -R go-rwx "$venv"
 rm -f "$root/etc/monitoring-target/settings" "$root/etc/monitoring-target/input.sha256"
 out=$(rt PVE_API_HOST=192.0.2.1 2>&1) || fail 'rerun over a root-only venv failed'
 [[ $(stat -c %a "$venv/bin/pve_exporter") == 755 && $(stat -c %a "$venv") == 755 ]] || fail 'a root-only venv was not repaired'
-rm -f "$bin/python3" "$deploy/secrets/pve-token"
 pass "the Proxmox VE exporter's venv and the releases are readable and runnable by their service users"
+
+# A token the Proxmox VE API refuses fails the install, which is rolled back:
+# a rotation never revokes the old token for one that cannot read.
+before_pve=$(<"$root/etc/monitoring-target/pve.yml")
+printf '99999999-2222-3333-4444-555555555555\n' > "$deploy/secrets/pve-token"
+if out=$(rt PVE_API_HOST=192.0.2.1 PVE_TOKEN_NAME=prometheus-alt FAKE_PVE_CODE=401 PVE_CHECK_TRIES=2 2>&1); then
+  fail 'a refused Proxmox VE token was accepted'
+fi
+has 'cannot read the API at 192.0.2.1:8006 (HTTP 401)'; has 'pve exporter says 401'
+has 'The Proxmox VE API token does not work from this CT'; has 'Previous monitoring configuration running again.'
+[[ $(<"$root/etc/monitoring-target/pve.yml") == "$before_pve" ]] || fail 'the refused token replaced the working one'
+rm -f "$bin/python3" "$deploy/secrets/pve-token"
+pass 'a token the Proxmox VE API refuses fails the install and the previous token is restored'
 
 root=$tmp/root-fresh
 if out=$(rt FAKE_UNHEALTHY=:9090/-/ready 2>&1); then fail 'a first install with a dead Prometheus was accepted'; fi
@@ -445,6 +463,26 @@ pass 'a failed first install removes what it wrote'
 if out=$(rt --list-hosts 2>&1); then fail 'host modes ran without an install'; fi
 has 'predates host monitoring: run provision-lxc.sh --reconfigure'
 pass 'host modes ask for a reconfigure where the install has no host job'
+
+# The failed run had already set Grafana's password (here: its database
+# exists). The rollback keeps the password file, so the next run and the
+# login still know the password Grafana has.
+grep -q '^GF_SECURITY_ADMIN_PASSWORD=.\{20,\}' "$root/etc/grafana/osr.env" || fail 'the rollback removed the Grafana password file'
+first_password=$(<"$root/etc/grafana/osr.env")
+mkdir -p "$root/var/lib/grafana"; touch "$root/var/lib/grafana/grafana.db"
+out=$(rt 2>&1) || fail 'rerun after a failed first install failed'
+[[ $(<"$root/etc/grafana/osr.env") == "$first_password" ]] || fail 'the rerun changed the Grafana password file'
+has "password ${first_password#GF_SECURITY_ADMIN_PASSWORD=}"; lacks 'No admin password is on record'
+pass "a failed first install keeps Grafana's password file, and the next run reports that password"
+
+root=$tmp/root-lost
+mkdir -p "$root/var/lib/grafana"; touch "$root/var/lib/grafana/grafana.db"
+out=$(rt 2>&1) || fail 'install over an existing Grafana database failed'
+has 'Grafana already has a database; its admin login is kept'
+has 'No admin password is on record'; has 'runuser -u grafana -- /usr/share/grafana/bin/grafana cli'
+has "sh -c 'cd /usr/share/grafana && runuser -u grafana"
+has '--configOverrides cfg:default.paths.data=/var/lib/grafana admin reset-admin-password NEW_PASSWORD'
+pass 'where no password is on record, the login says how to reset it'
 
 root=$tmp/root-badsum
 if out=$(rt PROMETHEUS_SHA256="$(printf '%064d' 0)" 2>&1); then fail 'a wrong checksum was accepted'; fi

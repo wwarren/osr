@@ -34,12 +34,13 @@ conf pve1 275 'ai;ai-tools;osr-target;gitea' 'ip=dhcp'
 conf pve1 299 'ai;osr-target;mystery' 'ip=192.0.2.99/24'
 conf pve1 298 'other' 'ip=192.0.2.98/24'
 conf pve1 297 'ai;ai-model;osr-target;ollama' 'ip=192.0.2.97/24' 'template: 1'$'\n'
-conf pve1 290 'ai;ai-tools;osr-target;monitoring' 'ip=192.0.2.90/24,gw=192.0.2.1'
+conf pve1 290 'ai;ai-tools;osr-target;monitoring' 'ip=192.0.2.90/24,gw=192.0.2.1,firewall=1'
 conf pve2 310 'ai;ai-model;osr-target;ollama' 'ip=192.0.2.110/24,gw=192.0.2.1'
 printf '[OPTIONS]\nenable: 1\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 1883 -log nolog # osr-hcom-mqtt\n' > "$pve/firewall/286.fw"
 printf '[OPTIONS]\nenable: 1\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.80/32 -p tcp -dport 8642 -log nolog # osr-hermes-api\n' > "$pve/firewall/282.fw"
 printf '[OPTIONS]\nenable: 1\npolicy_in: ACCEPT\n\n[RULES]\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 9 -log nolog # osr-monitoring-probe\n' > "$pve/firewall/310.fw"
 printf '{"nodename": "pve1", "nodelist": {"pve1": {"id": 1, "online": 1, "ip": "192.0.2.1"}, "pve2": {"id": 2, "online": 1, "ip": "192.0.2.2"}}}\n' > "$pve/.members"
+printf '[OPTIONS]\nenable: 1\n' > "$pve/firewall/cluster.fw"
 
 # --- 1. Discovery ----------------------------------------------------------------------
 python3 "$discover" probes --monitor-ip 192.0.2.90 --self-ct 290 --nodes-dir "$pve/nodes" --firewall-dir "$pve/firewall" \
@@ -131,7 +132,20 @@ refuse 'Invalid NTFY_TOPIC' 'NTFY_TOPIC=bad topic'
 refuse 'Set PVE_API_HOST' PVE_API_HOST=
 if out=$("$bash_bin" "$tool" --reconfigure --refresh-targets 2>&1); then fail 'accepted two modes'; fi
 has 'Use one of --reconfigure and --refresh-targets'
+refuse 'MONITORING_ALLOW_UNFIREWALLED must be true or false' MONITORING_ALLOW_UNFIREWALLED=maybe
 pass 'invalid settings are refused'
+
+# Without the datacenter firewall no CT rule applies: refuse, unless accepted.
+printf '[OPTIONS]\nenable: 0\n' > "$pve/firewall/cluster.fw"
+refuse "The Proxmox datacenter firewall is off" CT_ID=290
+plan MONITORING_ALLOW_UNFIREWALLED=true
+has 'Warning: The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only 192.0.2.0/24.'
+has '+ create monitoring CT 290'
+rm "$pve/firewall/cluster.fw"
+refuse "has no 'enable: 1'" CT_ID=290
+out=$(env -i "PATH=$PATH" "${common[@]}" "$bash_bin" "$tool" --refresh-targets --dry-run 2>&1) || fail 'refresh needs no datacenter firewall'
+printf '[OPTIONS]\nenable: 1\n' > "$pve/firewall/cluster.fw"
+pass 'create and reconfigure refuse to run while the datacenter firewall is off (unless accepted); refresh does not care'
 
 out=$(printf '\n\n' | env -i "PATH=$PATH" "${common[@]}" PVE_INTERACTIVE=true PVE_CONFIRM=false ROUTER_CT_ID=280 \
   PVE_EXPORTER=true MONITORING_PROBE_FIREWALL=true NTFY_PORT=80 NTFY_TOPIC=osr-alerts "$bash_bin" "$tool" --dry-run 2>&1) ||
@@ -237,7 +251,8 @@ cmd=\$1 id=\${2:-}; shift 2 || true
 case \$cmd in
   config)
     [[ -e '$tmp/exists-'\$id ]] || exit 2
-    printf 'description: OSR monitoring: Prometheus, Grafana and ntfy for Open Smart Router\ntags: %s\n' "\$(cat '$tmp/tags-'\$id 2>/dev/null)" ;;
+    printf 'description: OSR monitoring: Prometheus, Grafana and ntfy for Open Smart Router\ntags: %s\n' "\$(cat '$tmp/tags-'\$id 2>/dev/null)"
+    grep '^net0:' '$pve/nodes/pve1/lxc/'\$id'.conf' 2>/dev/null || true ;;
   status) echo 'status: running' ;;
   create) touch '$tmp/exists-'\$id; echo 'ai;ai-tools;osr-target;monitoring' > '$tmp/tags-'\$id ;;
   start|set) ;;
@@ -286,7 +301,8 @@ PROV_ARGS=()
 prov || fail 'create failed'
 fw=$(cat "$pve/firewall/290.fw")
 [[ $fw == *'policy_in: DROP'* && $fw == *'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3000 -log nolog # osr-monitoring-web'* &&
-   $fw == *'-dport 80 -log nolog # osr-monitoring-web'* ]] || fail "monitoring CT firewall: $fw"
+   $fw == *'IN DROP -p tcp -dport 3000 -log nolog # osr-monitoring-web'* &&
+   $fw == *'IN DROP -p tcp -dport 80 -log nolog # osr-monitoring-web'* ]] || fail "monitoring CT firewall: $fw"
 grep -q 'IN ACCEPT -source 192.0.2.90/32 -p tcp -dport 1883 -log nolog # osr-monitoring-probe' "$pve/firewall/286.fw" || fail 'no probe rule for the broker'
 grep -q '# osr-hcom-mqtt' "$pve/firewall/286.fw" || fail "the broker's own rule was lost"
 grep -q -- '-dport 8642 -log nolog # osr-monitoring-probe' "$pve/firewall/282.fw" || fail 'no probe rule for Hermes'
@@ -333,6 +349,65 @@ before=$(cat "$pve/firewall/290.fw")
 prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ACCESS_CIDR=172.16.0.0/12 FAKE_GUEST_STATUS=1 && fail 'a failed guest install succeeded'
 [[ $(cat "$pve/firewall/290.fw") == "$before" ]] || fail 'the firewall changed although the install failed'
 pass 'a failed reconfigure leaves the CT firewall as it was'
+
+# An existing CT may have permissive options and a broad rule. Our two web
+# ports must be denied outside the requested range before that rule is read;
+# its policy for other ports is left alone, and said.
+printf '[OPTIONS]\nenable: 0\npolicy_in: ACCEPT\n\n[RULES]\nIN ACCEPT -source 0.0.0.0/0 -p tcp -dport 3000\n' > "$pve/firewall/290.fw"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ACCESS_CIDR=10.0.0.0/8 || fail 'permissive firewall reconfigure failed'
+python3 - "$pve/firewall/290.fw" <<'PY' || fail 'the web ports are not restricted before existing rules'
+from pathlib import Path
+import sys
+lines = Path(sys.argv[1]).read_text().splitlines()
+assert 'enable: 1' in lines and 'policy_in: ACCEPT' in lines and 'policy_in: DROP' not in lines
+for port in (3000, 8090):
+    allow = next(i for i, line in enumerate(lines) if f'IN ACCEPT -source 10.0.0.0/8 -p tcp -dport {port} ' in line)
+    deny = next(i for i, line in enumerate(lines) if f'IN DROP -p tcp -dport {port} ' in line)
+    assert allow < deny < lines.index('IN ACCEPT -source 0.0.0.0/0 -p tcp -dport 3000')
+PY
+has "CT 290's firewall lets other inbound traffic in (policy_in is not DROP)"
+pass 'reconfigure enforces the web access range over permissive rules and leaves the policy for other ports alone'
+
+sed -i 's/,firewall=1,/,firewall=0,/' "$pve/nodes/pve1/lxc/290.conf"
+if prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY=; then fail 'a CT with its network firewall disabled was accepted'; fi
+has 'must have net0 firewall=1'
+sed -i 's/,firewall=0,/,firewall=1,/' "$pve/nodes/pve1/lxc/290.conf"
+pass 'reconfigure refuses a CT whose network firewall is disabled'
+
+: > "$log"
+if prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= PVE_ROTATE_TOKEN=true FAKE_GUEST_STATUS=1; then
+  fail 'a failed token rotation succeeded'
+fi
+grep -q 'pveum user token add osr-monitoring@pve prometheus-alt ' "$log" || fail 'replacement token not created'
+grep -q 'pveum user token remove osr-monitoring@pve prometheus-alt' "$log" || fail 'unused replacement token not removed'
+! grep -q '^pveum user token remove osr-monitoring@pve prometheus$' "$log" || fail 'old token revoked before guest install succeeded'
+pass 'failed token rotation retains the previous credential'
+
+: > "$log"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= PVE_ROTATE_TOKEN=true || fail 'token rotation failed'
+grep -q 'PVE_TOKEN_NAME=prometheus-alt' "$tmp/guest-args" || fail 'guest did not receive the replacement token name'
+grep -q '^pveum user token remove osr-monitoring@pve prometheus$' "$log" || fail 'old token not revoked after guest install'
+pass 'successful token rotation switches the guest before revoking the old token'
+
+printf 'PVE_TOKEN_NAME=prometheus-alt\n' >> "$tmp/ct-recorded"
+: > "$log"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= PVE_ROTATE_TOKEN=true || fail 'second token rotation failed'
+grep -q 'PVE_TOKEN_NAME=prometheus' "$tmp/guest-args" || fail 'guest did not switch back to the first token name'
+grep -q '^pveum user token remove osr-monitoring@pve prometheus-alt$' "$log" || fail 'previous alternate token not revoked'
+pass 'the next rotation switches back to the first token name'
+
+# A new token name, without rotation: the CT's secret belongs to the recorded
+# name, so a token with the new name is made and the old one revoked after.
+: > "$log"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= PVE_TOKEN_NAME=lab-token || fail 'token rename failed'
+grep -q 'pveum user token add osr-monitoring@pve lab-token ' "$log" || fail 'no token made for the new name'
+grep -q 'PVE_TOKEN_NAME=lab-token' "$tmp/guest-args" || fail 'guest not given the new name'
+[[ $(<"$setup/secrets/pve-token") == aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee ]] || fail 'the new token value was not handed over'
+grep -q '^pveum user token remove osr-monitoring@pve prometheus-alt$' "$log" || fail 'the recorded token was not revoked'
+: > "$log"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= || fail 'reconfigure with the recorded name failed'
+! grep -q 'token add' "$log" || fail 'a token was made although the name did not change'
+pass 'a changed token name gets its own token instead of reusing the old secret'
 
 PROV_ARGS=(--refresh-targets)
 rm -f "$setup/probes.json"

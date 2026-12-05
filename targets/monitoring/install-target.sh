@@ -490,7 +490,12 @@ show_login() {
   grafana_pw=$(sed -n 's/^GF_SECURITY_ADMIN_PASSWORD=//p' "$R$GRAFANA_ETC/osr.env" 2>/dev/null | tail -n 1)
   printf 'Grafana:   http://%s:3000   (dashboards in folder "Open Smart Router")\n' "$host"
   if [[ -n $grafana_pw ]]; then printf '  user admin, password %s (the first login; change it in Grafana)\n' "$grafana_pw"
-  else printf '  Grafana kept the admin login it already had.\n'; fi
+  else
+    printf '  No admin password is on record: Grafana kept the login it already had. To set a new one:\n'
+    # The cd matters: pct exec starts in /root, which the grafana user cannot
+    # read, and Grafana stats its working directory before anything else.
+    printf "    pct exec <this CT> -- sh -c 'cd /usr/share/grafana && runuser -u grafana -- /usr/share/grafana/bin/grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini --configOverrides cfg:default.paths.data=/var/lib/grafana admin reset-admin-password NEW_PASSWORD'\\n"
+  fi
   [[ $port == 80 ]] && port='' || port=":$port"
   printf 'ntfy:      http://%s%s   topic %s\n' "$host" "$port" "$topic"
   printf '  subscribe (phone app or web): user alerts, password %s\n' "$(<"$s/ntfy-alerts-password")"
@@ -719,8 +724,13 @@ previous=false
 [[ -s $R$ETC/settings ]] && previous=true
 mapfile -t managed_dests < <(file_map | awk -v r="$R" '{ print r $2 }')
 links=("$R$OPT/prometheus" "$R$OPT/blackbox" "$R$OPT/ntfy" "$R$OPT/pve-exporter/venv")
+# Not $GRAFANA_ETC/osr.env: Grafana sets its admin password from it once, when
+# its database is created, and a failed run may already have started Grafana.
+# A rollback that removed the file would leave a database whose password is
+# nowhere. The file is only ever written when it is missing, so keeping it is
+# always safe.
 snapshot_files=("${managed_dests[@]}" "${links[@]}" "$R$ETC/settings" "$R$ETC/input.sha256" "$R$ETC/managed.sha256"
-                "$R$ETC/release" "$R$ETC/secrets" "$R$GRAFANA_ETC/osr.env" "$R$LOGIN_SCRIPT")
+                "$R$ETC/release" "$R$ETC/secrets" "$R$LOGIN_SCRIPT")
 active_before=()
 for unit in "${units[@]}" monitoring-pve-exporter; do
   systemctl is-active --quiet "$unit.service" 2>/dev/null && active_before+=("$unit")
@@ -772,7 +782,7 @@ install -d -m 0755 "$R/etc/apt/keyrings" "$R/etc/apt/sources.list.d" "$R$GRAFANA
 if [[ ! -e $R$GRAFANA_ETC/osr.env && ! -e $R/var/lib/grafana/grafana.db ]]; then
   printf 'GF_SECURITY_ADMIN_PASSWORD=%s\n' "$(random_token)" > "$R$GRAFANA_ETC/osr.env"
 elif [[ ! -e $R$GRAFANA_ETC/osr.env ]]; then
-  note 'Grafana already has a database; its admin login is kept.'
+  note 'Grafana already has a database; its admin login is kept (osr-monitoring-login shows how to reset it).'
   : > "$R$GRAFANA_ETC/osr.env"
 fi
 chmod 0600 "$R$GRAFANA_ETC/osr.env"
@@ -918,6 +928,22 @@ wait_ready monitoring-ntfy.service "http://127.0.0.1:$NTFY_PORT/v1/health" || di
 wait_ready grafana-server.service http://127.0.0.1:3000/api/health || die 'Grafana did not become healthy.'
 if $pve_enabled; then
   wait_ready monitoring-pve-exporter.service http://127.0.0.1:9221/ || die 'The Proxmox VE exporter did not become healthy.'
+  # Started is not enough: the token must work against the Proxmox VE API, or
+  # a rotation would revoke the old token for a new one that cannot read.
+  pve_code='' tries=0
+  while (( tries < ${PVE_CHECK_TRIES:-4} )); do
+    pve_code=$(curl -s -o "$stage/pve-check" -w '%{http_code}' --max-time 30 \
+      "http://127.0.0.1:9221/pve?target=$PVE_API_HOST&module=default&cluster=1&node=0" 2>/dev/null) || pve_code=''
+    [[ $pve_code == 200 ]] && break
+    tries=$((tries + 1))
+    sleep 5
+  done
+  if [[ $pve_code != 200 ]]; then
+    note "The Proxmox VE exporter cannot read the API at $PVE_API_HOST:8006 (HTTP ${pve_code:-none}):"
+    head -c 400 "$stage/pve-check" >&2 2>/dev/null || true
+    printf '\n' >&2
+    die "The Proxmox VE API token does not work from this CT (check port 8006 from here, and the token's PVEAuditor role)."
+  fi
 fi
 
 # The path an alert takes: Grafana's token may publish to the topic (and an

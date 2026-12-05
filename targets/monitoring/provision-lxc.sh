@@ -78,7 +78,8 @@ NTFY_PORT=${NTFY_PORT:-}; NTFY_TOPIC=${NTFY_TOPIC:-}; NTFY_UPSTREAM_BASE_URL=${N
 PROMETHEUS_RETENTION=${PROMETHEUS_RETENTION:-}; PROMETHEUS_RETENTION_SIZE=${PROMETHEUS_RETENTION_SIZE:-}
 SCRAPE_INTERVAL=${SCRAPE_INTERVAL:-}
 GRAFANA_VERSION=${GRAFANA_VERSION:-}; GRAFANA_KEY_FINGERPRINT=${GRAFANA_KEY_FINGERPRINT:-}
-readonly PVE_TOKEN_USER=osr-monitoring@pve PVE_TOKEN_NAME=prometheus
+readonly PVE_TOKEN_USER=osr-monitoring@pve
+PVE_TOKEN_NAME=${PVE_TOKEN_NAME:-}
 # Host paths, overridable for the tests only.
 PVE_ETC=${PVE_ETC:-/etc/pve}
 PVE_NODES_DIR=${PVE_NODES_DIR:-$PVE_ETC/nodes}
@@ -133,12 +134,14 @@ if [[ $mode != create ]]; then
     # Before the rename the project was Ollama Smart Router; a CT made by hand may say neither.
     pct config "$CT_ID" | grep -qE '^description: (OSR monitoring|Monitoring for (Open|Ollama) Smart Router)' ||
       die "CT $CT_ID is not the OSR monitoring target."
+    pct config "$CT_ID" | grep -qE '^net0: .*(,|[[:space:]])firewall=1(,|$)' ||
+      die "CT $CT_ID must have net0 firewall=1 before its access range can be enforced."
     pct status "$CT_ID" | grep -q running || die "Monitoring CT $CT_ID must be running."
     read_recorded
     # Settings that are not asked keep their recorded value; the asked ones
     # offer it as the default below, so Enter keeps it.
     take_recorded TEMPERATURE MONITORING_EXTRA_PROBES NTFY_UPSTREAM_BASE_URL PROMETHEUS_RETENTION \
-      PROMETHEUS_RETENTION_SIZE SCRAPE_INTERVAL GRAFANA_VERSION
+      PROMETHEUS_RETENTION_SIZE SCRAPE_INTERVAL GRAFANA_VERSION PVE_TOKEN_NAME MONITORING_ALLOW_UNFIREWALLED
   fi
   [[ -n $IP_CIDR ]] || die "CT $CT_ID has no static IPv4 address in net0."
 else
@@ -153,6 +156,8 @@ else
   [[ $STORAGE =~ ^[A-Za-z0-9_-]+$ ]] || die 'Invalid storage.'
   pve_ask_network Monitoring
 fi
+PVE_TOKEN_NAME=${PVE_TOKEN_NAME:-prometheus}
+[[ $PVE_TOKEN_NAME =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || die 'Invalid PVE_TOKEN_NAME.'
 pve_valid_cidr "$IP_CIDR" || die "Invalid IP_CIDR: $IP_CIDR"
 pve_valid_ipv4 "$GATEWAY" || die "Invalid GATEWAY: $GATEWAY"
 MONITORING_IP=${IP_CIDR%/*}
@@ -199,6 +204,7 @@ pve_ask_yes_no MONITORING_PROBE_FIREWALL 'Add probe rules (from this CT only) to
   "${RECORDED[MONITORING_PROBE_FIREWALL]:-true}"
 valid_bool "$MONITORING_PROBE_FIREWALL" || die 'MONITORING_PROBE_FIREWALL must be true or false.'
 valid_bool "$PVE_ROTATE_TOKEN" || die 'PVE_ROTATE_TOKEN must be true or false.'
+[[ ${MONITORING_ALLOW_UNFIREWALLED:-false} =~ ^(true|false)$ ]] || die 'MONITORING_ALLOW_UNFIREWALLED must be true or false.'
 valid_extra_probes "$MONITORING_EXTRA_PROBES" ||
   die 'MONITORING_EXTRA_PROBES takes space-separated name=http://host:port/path or name=tcp://host:port entries.'
 
@@ -218,6 +224,21 @@ guest_env=("MONITORING_IP=$MONITORING_IP" "NTFY_PORT=$NTFY_PORT" "NTFY_TOPIC=$NT
            "PROMETHEUS_RETENTION_SIZE=${PROMETHEUS_RETENTION_SIZE:-8GB}" "SCRAPE_INTERVAL=${SCRAPE_INTERVAL:-30s}"
            "GRAFANA_VERSION=$GRAFANA_VERSION" "GRAFANA_KEY_FINGERPRINT=$GRAFANA_KEY_FINGERPRINT")
 [[ $mode == refresh ]] || env "${guest_env[@]}" bash "$here/install-target.sh" --dry-run >/dev/null
+
+# CT firewall rules apply only while the datacenter firewall is on: without it
+# Grafana and ntfy would answer everyone, whatever MONITORING_ACCESS_CIDR says.
+datacenter_firewall_on() {
+  [[ -r $PVE_FW_DIR/cluster.fw ]] &&
+    awk '/^\[/ { s = toupper($0) } s == "[OPTIONS]" && /^enable:[[:space:]]*1[[:space:]]*$/ { on = 1 } END { exit !on }' \
+      "$PVE_FW_DIR/cluster.fw"
+}
+if [[ $mode != refresh ]] && ! datacenter_firewall_on; then
+  if [[ ${MONITORING_ALLOW_UNFIREWALLED:-false} == true ]]; then
+    warn "The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only $MONITORING_ACCESS_CIDR."
+  else
+    die "The Proxmox datacenter firewall is off ($PVE_FW_DIR/cluster.fw has no 'enable: 1'), so the CT's rules would not apply and Grafana and ntfy would answer everyone. Turn it on (Datacenter > Firewall > Options; its management rules keep the web UI and SSH open to the local network), or set MONITORING_ALLOW_UNFIREWALLED=true to accept that."
+  fi
+fi
 
 pve_summary "Monitoring: $mode"
 pve_row 'Monitoring CT' "$CT_ID ($CT_HOSTNAME) at $IP_CIDR"
@@ -297,9 +318,14 @@ fi
 command -v pct >/dev/null || die 'pct is required.'
 
 stage=$(mktemp -d)
+token_created=false token_active=false
 cleanup() {
   local status=$?
   trap - EXIT
+  if (( status != 0 )) && $token_created && ! $token_active; then
+    pveum user token remove "$PVE_TOKEN_USER" "$PVE_TOKEN_NAME" >/dev/null 2>&1 ||
+      warn "Could not remove the unused API token $PVE_TOKEN_USER!$PVE_TOKEN_NAME after the failed install."
+  fi
   pct exec "$CT_ID" -- rm -rf /root/osr-monitoring-setup 2>/dev/null || true
   rm -rf -- "$stage"
   exit "$status"
@@ -311,8 +337,10 @@ trap 'exit 129' HUP
 
 # --- Create -----------------------------------------------------------------------------
 fw=$PVE_FW_DIR/$CT_ID.fw
-# web_firewall IN OUT: the CT's own rules (Grafana and ntfy from the access
-# range); other rules are kept, a new file drops all other inbound traffic.
+# web_firewall IN OUT: allow the access range for Grafana and ntfy, then
+# explicitly drop other traffic to those ports, ahead of any existing rule.
+# The CT's firewall is switched on; its other rules and its policy_in stay as
+# they are (a new file drops all other inbound traffic).
 web_firewall() {
   python3 - "$1" "$2" "$MONITORING_ACCESS_CIDR" "$NTFY_PORT" "$FW_WEB_MARK" <<'PY'
 from pathlib import Path
@@ -322,7 +350,24 @@ text = Path(src).read_text() if Path(src).exists() and Path(src).stat().st_size 
     "[OPTIONS]\nenable: 1\npolicy_in: DROP\npolicy_out: ACCEPT\n\n[RULES]\n"
 lines = [l for l in text.splitlines() if not l.rstrip().endswith(mark)]
 net = ipaddress.IPv4Network(cidr, strict=False)
-rules = [f"IN ACCEPT -source {net} -p tcp -dport {p} -log nolog {mark}" for p in sorted({3000, int(port)})]
+def set_option(key, value):
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip().upper() == "[OPTIONS]")
+    except StopIteration:
+        lines[:0] = ["[OPTIONS]", ""]
+        start = 0
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].strip().startswith("[")), len(lines))
+    for i in range(start + 1, end):
+        if lines[i].partition(":")[0].strip().lower() == key:
+            lines[i] = f"{key}: {value}"
+            return
+    lines.insert(end, f"{key}: {value}")
+set_option("enable", "1")
+rules = []
+for p in sorted({3000, int(port)}):
+    rules.extend((f"IN ACCEPT -source {net} -p tcp -dport {p} -log nolog {mark}",
+                  f"IN DROP -p tcp -dport {p} -log nolog {mark}"))
 for i, line in enumerate(lines):
     if line.strip().upper() == "[RULES]":
         lines[i + 1:i + 1] = rules
@@ -445,19 +490,32 @@ if [[ $TEMPERATURE == auto && -f $TEMP_EXPORTER_UNIT ]] && systemctl is-active -
   fi
 fi
 
-node_hosts=''
+recorded_token_name=${RECORDED[PVE_TOKEN_NAME]:-}
+node_hosts='' old_token_name=${recorded_token_name:-$PVE_TOKEN_NAME} token_rotated=false
 if [[ $PVE_EXPORTER == true ]]; then
   # Reuse the token the CT has unless asked to rotate it: Proxmox shows a
   # token's secret only when it is created.
   pct exec "$CT_ID" -- sed -n 's/^  token_value: "\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/monitoring-target/pve.yml \
     </dev/null > "$stage/secrets/pve-token" 2>/dev/null || : > "$stage/secrets/pve-token"
-  if [[ $PVE_ROTATE_TOKEN == true || ! -s $stage/secrets/pve-token ]]; then
+  if [[ -s $stage/secrets/pve-token && $PVE_TOKEN_NAME != "$old_token_name" ]]; then
+    # A new name was chosen: the CT's secret belongs to the old one. Create the
+    # new token and revoke the old one once the guest runs with it.
+    token_rotated=true
+  elif [[ $PVE_ROTATE_TOKEN == true && -s $stage/secrets/pve-token ]]; then
+    # Keep the current token valid until the guest has accepted the new one.
+    if [[ $old_token_name == prometheus ]]; then PVE_TOKEN_NAME=prometheus-alt
+    else PVE_TOKEN_NAME=prometheus; fi
+    token_rotated=true
+  fi
+  if $token_rotated || [[ ! -s $stage/secrets/pve-token ]]; then
     pveum user list --output-format json 2>/dev/null | grep -q "\"$PVE_TOKEN_USER\"" ||
       pveum user add "$PVE_TOKEN_USER" --comment 'OSR monitoring (read-only, API token only)'
     pveum acl modify / --users "$PVE_TOKEN_USER" --roles PVEAuditor
+    # A previous interrupted attempt may have left this alternate name behind.
     pveum user token remove "$PVE_TOKEN_USER" "$PVE_TOKEN_NAME" >/dev/null 2>&1 || true
     pveum user token add "$PVE_TOKEN_USER" "$PVE_TOKEN_NAME" --privsep 1 --comment 'OSR monitoring Prometheus' \
       --output-format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])' > "$stage/secrets/pve-token"
+    token_created=true
     pveum acl modify / --tokens "$PVE_TOKEN_USER!$PVE_TOKEN_NAME" --roles PVEAuditor
   fi
   [[ -s $stage/secrets/pve-token ]] || die 'No Proxmox VE API token value.'
@@ -474,10 +532,13 @@ fi
 if [[ $mode == reconfigure ]]; then
   cp "$fw" "$stage/fw.seen" 2>/dev/null || : > "$stage/fw.seen"
   web_firewall "$stage/fw.seen" "$stage/fw.new"
+  grep -qiE '^policy_in:[[:space:]]*(DROP|REJECT)[[:space:]]*$' "$stage/fw.new" ||
+    warn "CT $CT_ID's firewall lets other inbound traffic in (policy_in is not DROP): Grafana and ntfy are limited to $MONITORING_ACCESS_CIDR by their own rules, other ports are left as they are."
 fi
 printf '%s\n' "MONITORING_ACCESS_CIDR=$MONITORING_ACCESS_CIDR" "ROUTER_CT_ID=$ROUTER_CT_ID" "PVE_EXPORTER=$PVE_EXPORTER" \
   "TEMPERATURE=$TEMPERATURE" "MONITORING_PROBE_FIREWALL=$MONITORING_PROBE_FIREWALL" \
-  "MONITORING_EXTRA_PROBES=$MONITORING_EXTRA_PROBES" > "$stage/provision.env"
+  "MONITORING_EXTRA_PROBES=$MONITORING_EXTRA_PROBES" \
+  "MONITORING_ALLOW_UNFIREWALLED=${MONITORING_ALLOW_UNFIREWALLED:-false}" > "$stage/provision.env"
 push_setup "$stage/probes.json" "$stage"/secrets/*
 for file in "${target_files[@]}"; do
   pct push "$CT_ID" "$here/$file" "/root/osr-monitoring-setup/$file" --perms 0600
@@ -485,10 +546,15 @@ done
 pct push "$CT_ID" "$here/../hcom/install-state.sh" /root/osr-monitoring-setup/install-state.sh --perms 0600
 env_args=("${guest_env[@]}" "ROUTER_TARGET=$router_target" "ROUTER_CT=${router_target:+$ROUTER_CT_ID}"
           "TEMPERATURE_TARGET=$temperature_target" "TEMPERATURE_NODE=$temperature_node")
-[[ $PVE_EXPORTER != true ]] || env_args+=("PVE_API_HOST=$PVE_API_HOST" "PVE_NODE_HOSTS=$node_hosts")
+[[ $PVE_EXPORTER != true ]] || env_args+=("PVE_API_HOST=$PVE_API_HOST" "PVE_NODE_HOSTS=$node_hosts" "PVE_TOKEN_NAME=$PVE_TOKEN_NAME")
 status=0
 pct exec "$CT_ID" -- env "${env_args[@]}" bash /root/osr-monitoring-setup/install-target.sh </dev/null || status=$?
 if (( status == 0 )); then
+  token_active=true
+  if $token_rotated; then
+    pveum user token remove "$PVE_TOKEN_USER" "$old_token_name" >/dev/null ||
+      warn "The previous API token $PVE_TOKEN_USER!$old_token_name is still active; revoke it after checking the new exporter."
+  fi
   pct exec "$CT_ID" -- install -d -m 0755 /etc/monitoring-target
   pct push "$CT_ID" "$stage/provision.env" /etc/monitoring-target/provision.env --perms 0644
   if [[ $mode == reconfigure ]]; then

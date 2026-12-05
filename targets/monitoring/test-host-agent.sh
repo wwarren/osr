@@ -31,7 +31,7 @@ stub ip 'echo "192.0.2.90 via 192.0.2.1 dev eth0 src ${FAKE_SRC:-192.0.2.50} uid
 stub uname 'echo "${FAKE_ARCH:-x86_64}"'
 stub hostname 'echo gpu1'
 stub install 'a=(); while (( $# )); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
-stub ufw "echo \"ufw \$*\" >> '$log'; [[ \$1 != status ]] || { [[ -e '$tmp/ufw-active' ]] && echo 'Status: active' || echo 'Status: inactive'; }"
+stub ufw "echo \"ufw \$*\" >> '$log'; [[ \$1 != status ]] || { [[ -e '$tmp/ufw-active' ]] && echo 'Status: active' || echo 'Status: inactive'; }; [[ \$1 != allow || -z \${FAKE_UFW_ALLOW_FAIL:-} ]]"
 cat > "$bin/systemctl" <<EOF
 #!/usr/bin/env bash
 echo "systemctl \$*" >> '$log'
@@ -75,7 +75,7 @@ ha() {  # ha [ENV=VAL ...] [ARGS]: host-agent.sh as root of $root
   local arg
   for arg in "$@"; do if [[ $arg == *=* && $arg != -* ]]; then envs+=("$arg"); else args+=("$arg"); fi; done
   env -i "PATH=$bin:$PATH" HOME="$tmp" OSR_HOST_TEST_ROOT="$root" READY_TIMEOUT=2 \
-    NODE_EXPORTER_PASSWORD_HASH="$HASH" MONITORING_IP=192.0.2.90 NODE_EXPORTER_VERSION=9.9.9 NODE_EXPORTER_SHA256="$SUM" \
+    NODE_EXPORTER_PASSWORD_HASH="$HASH" MONITORING_IP=192.0.2.90 NODE_EXPORTER_VERSION=9.9.9 NODE_EXPORTER_SHA256="$SUM" GPU_METRICS=false \
     "${envs[@]}" "$bash_bin" "$agent" "${args[@]}"
 }
 
@@ -138,7 +138,7 @@ pass 'a rollback that fails too keeps its snapshot and blocks the next run'
 # --- GPU metrics --------------------------------------------------------------------------
 PATH_SAVE=$PATH
 PATH=$tmp/gpu-bin:$PATH
-out=$(ha 2>&1) || fail 'GPU install failed'
+out=$(ha GPU_METRICS=auto 2>&1) || fail 'GPU install failed'
 PATH=$PATH_SAVE
 has 'GPU metrics on'
 [[ -s $root/etc/systemd/system/osr-gpu-metrics.timer && -x $root/usr/local/libexec/osr-gpu-metrics ]] || fail 'GPU timer or script missing'
@@ -167,6 +167,23 @@ has 'firewall: firewalld'
 grep -q 'firewall-cmd --permanent --add-rich-rule=rule family=ipv4 source address=192.0.2.90/32 port port=9100 protocol=tcp accept' "$log" ||
   fail 'firewalld rule not added'
 grep -q 'ufw delete allow from 192.0.2.90 to any port 9100 proto tcp' "$log" || fail 'the old ufw rule was not removed'
+touch "$tmp/ufw-active"; : > "$log"
+if out=$(ha NODE_EXPORTER_PORT=9200 FAKE_UFW_ALLOW_FAIL=1 2>&1); then fail 'a failed firewall change succeeded'; fi
+grep -q 'firewall-cmd --permanent --remove-rich-rule=' "$log" || fail 'the old firewalld rule was not closed'
+grep -q 'ufw allow from 192.0.2.90 to any port 9200' "$log" || fail 'the new ufw rule was not attempted'
+grep -q 'firewall-cmd --permanent --add-rich-rule=' "$log" || fail 'the old firewalld rule was not restored'
+[[ $(<"$root/etc/osr-node-exporter/settings") == *'FIREWALL=firewalld'* ]] || fail 'the failed firewall change replaced settings'
+rm "$tmp/ufw-active"
+pass 'a failed firewall change restores the previous rule'
+# A rule deleted by hand comes back on the next run that does anything,
+# even with the firewall, address and port unchanged.
+: > "$log"
+rm -f "$state/osr-node-exporter.service"
+out=$(ha 2>&1) || fail 'rerun with a stopped exporter failed'
+grep -q 'firewall-cmd --permanent --add-rich-rule=rule family=ipv4 source address=192.0.2.90/32 port port=9100 protocol=tcp accept' "$log" ||
+  fail 'the unchanged firewalld rule was not re-applied'
+! grep -q 'remove-rich-rule' "$log" || fail 'an unchanged rule was closed'
+pass 'every run re-applies the firewall rule, so one deleted by hand comes back'
 rm "$tmp/firewalld-active"; : > "$log"
 mkdir -p "$root/etc/pve/firewall" "$root/etc/pve/nodes/gpu1"
 printf '[OPTIONS]\nenable: 1\n' > "$root/etc/pve/firewall/cluster.fw"

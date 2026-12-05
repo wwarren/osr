@@ -271,7 +271,7 @@ active_before=()
 for unit in osr-node-exporter.service osr-gpu-metrics.timer; do
   systemctl is-active --quiet "$unit" 2>/dev/null && active_before+=("$unit")
 done
-fw_opened=false
+fw_transition=false
 rollback() {
   local status=$? ok=true path line unit
   trap - EXIT
@@ -285,8 +285,8 @@ rollback() {
     if [[ -f $snap/absent ]]; then
       while IFS= read -r line; do [[ -z $line ]] || rm -rf -- "$R$line" || ok=false; done < "$snap/absent"
     fi
-    if $fw_opened && [[ $fw != none && ( $fw != "$old_fw" || $MONITORING_IP != "$old_ip" || $NODE_EXPORTER_PORT != "$old_port" ) ]]; then
-      close_firewall "$fw" "$MONITORING_IP" "$NODE_EXPORTER_PORT" || ok=false
+    if $fw_transition; then
+      [[ $fw == none ]] || close_firewall "$fw" "$MONITORING_IP" "$NODE_EXPORTER_PORT" || ok=false
       [[ -z $old_ip || $old_fw == none ]] || open_firewall "$old_fw" "$old_ip" "$old_port" || ok=false
     fi
     systemctl daemon-reload || ok=false
@@ -494,13 +494,14 @@ else
 fi
 
 # --- Firewall, start, check ------------------------------------------------------------
-if [[ $old_fw != none && -n $old_ip && ( $old_fw != "$fw" || $old_ip != "$MONITORING_IP" || $old_port != "$NODE_EXPORTER_PORT" ) ]]; then
-  close_firewall "$old_fw" "$old_ip" "$old_port"
+if [[ $old_fw != "$fw" || $old_ip != "$MONITORING_IP" || $old_port != "$NODE_EXPORTER_PORT" ]]; then
+  fw_transition=true
+  [[ $old_fw == none || -z $old_ip ]] || close_firewall "$old_fw" "$old_ip" "$old_port"
 fi
-if [[ $fw != none ]]; then
-  open_firewall "$fw" "$MONITORING_IP" "$NODE_EXPORTER_PORT"
-  fw_opened=true
-fi
+# Every run (re)opens the rule, so one deleted by hand comes back; all three
+# backends take an existing rule as it is. Only a transition is undone by a
+# rollback, so a rule that was already there stays.
+[[ $fw == none ]] || open_firewall "$fw" "$MONITORING_IP" "$NODE_EXPORTER_PORT"
 
 systemctl daemon-reload
 systemctl enable osr-node-exporter.service >/dev/null
