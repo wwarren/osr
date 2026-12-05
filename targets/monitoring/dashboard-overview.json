@@ -1,0 +1,956 @@
+{
+ "uid": "osr-overview",
+ "title": "OSR Overview",
+ "tags": [
+  "osr"
+ ],
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Services down",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "count(probe_success{job=\"osr-probe\"} == 0) or vector(0)",
+     "instant": true
+    }
+   ],
+   "description": "Service endpoints whose probe fails now (see the table below).",
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Services answering",
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(probe_success{job=\"osr-probe\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "description": "Service endpoints of the router and every OSR target that answer their probe.",
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Model servers up",
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(osr_server_up)",
+     "instant": true
+    }
+   ],
+   "description": "Model servers the router currently marks up.",
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Containers running",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "count(pve_up{id=~\"lxc/.*\"} == 1) or vector(0)",
+     "instant": true
+    }
+   ],
+   "description": "LXC containers running across the cluster.",
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Alerts firing",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(grafana_alerting_alerts{state=\"alerting\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "description": "Grafana alert instances firing now; each is sent to ntfy.",
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Router requests / s",
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(rate(osr_requests_total[5m])) or vector(0)",
+     "instant": true
+    }
+   ],
+   "description": "All router answers, averaged over five minutes.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 7,
+   "type": "table",
+   "title": "Service probes",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "probe_success{job=\"osr-probe\"}",
+     "instant": true,
+     "format": "table"
+    },
+    {
+     "refId": "B",
+     "expr": "probe_duration_seconds{job=\"osr-probe\"}",
+     "instant": true,
+     "format": "table"
+    },
+    {
+     "refId": "C",
+     "expr": "probe_http_status_code{job=\"osr-probe\"}",
+     "instant": true,
+     "format": "table"
+    }
+   ],
+   "description": "Every probed endpoint: discovered from the CTs tagged osr-router or osr-target when the monitoring target was provisioned.",
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "job": true,
+       "__param_module": true
+      },
+      "indexByName": {
+       "Value #A": 0,
+       "service": 1,
+       "osr_target": 2,
+       "ct": 3,
+       "ct_name": 4,
+       "node": 5,
+       "instance": 6,
+       "Value #B": 7,
+       "Value #C": 8
+      },
+      "renameByName": {
+       "Value #A": "State",
+       "Value #B": "Latency",
+       "Value #C": "HTTP",
+       "osr_target": "Target",
+       "ct": "CT",
+       "ct_name": "Name",
+       "node": "Node",
+       "instance": "Endpoint",
+       "service": "Service"
+      }
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "State"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "text": "Down",
+            "color": "red",
+            "index": 0
+           },
+           "1": {
+            "text": "Up",
+            "color": "green",
+            "index": 1
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Latency"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "sortBy": [
+     {
+      "displayName": "State",
+      "desc": false
+     }
+    ],
+    "showHeader": true
+   }
+  },
+  {
+   "id": 8,
+   "type": "state-timeline",
+   "title": "Service availability",
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "probe_success{job=\"osr-probe\"}",
+     "legendFormat": "{{service}} (CT {{ct}})"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "Down",
+         "color": "red",
+         "index": 0
+        },
+        "1": {
+         "text": "Up",
+         "color": "green",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "never",
+    "mergeValues": true,
+    "rowHeight": 0.8,
+    "legend": {
+     "showLegend": false
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Probe latency",
+   "gridPos": {
+    "x": 0,
+    "y": 22,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "probe_duration_seconds{job=\"osr-probe\"}",
+     "legendFormat": "{{service}} (CT {{ct}})"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Router answers by status",
+   "gridPos": {
+    "x": 12,
+    "y": 22,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (status) (rate(osr_requests_total[5m]))",
+     "legendFormat": "{{status}}"
+    }
+   ],
+   "description": "See the Open Smart Router dashboard for routes, models and latency.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "bargauge",
+   "title": "Container memory",
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 8,
+    "h": 10
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100 * pve_memory_usage_bytes{id=~\"lxc/.*\"} / (pve_memory_size_bytes > 0) * on (id) group_left (name) pve_guest_info",
+     "instant": true,
+     "legendFormat": "{{name}}"
+    }
+   ],
+   "description": "Memory used against each CT's limit.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "max": 100,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 80
+       },
+       {
+        "color": "red",
+        "value": 90
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "displayMode": "gradient",
+    "orientation": "horizontal",
+    "showUnfilled": true,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "valueMode": "color"
+   }
+  },
+  {
+   "id": 12,
+   "type": "bargauge",
+   "title": "Container root disk",
+   "gridPos": {
+    "x": 8,
+    "y": 30,
+    "w": 8,
+    "h": 10
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100 * pve_disk_usage_bytes{id=~\"lxc/.*\"} / (pve_disk_size_bytes > 0) * on (id) group_left (name) pve_guest_info",
+     "instant": true,
+     "legendFormat": "{{name}}"
+    }
+   ],
+   "description": "Root disk used against its size.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "max": 100,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 80
+       },
+       {
+        "color": "red",
+        "value": 90
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "displayMode": "gradient",
+    "orientation": "horizontal",
+    "showUnfilled": true,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "valueMode": "color"
+   }
+  },
+  {
+   "id": 13,
+   "type": "bargauge",
+   "title": "Storage",
+   "gridPos": {
+    "x": 16,
+    "y": 30,
+    "w": 8,
+    "h": 10
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100 * pve_disk_usage_bytes{id=~\"storage/.*\"} / (pve_disk_size_bytes > 0)",
+     "instant": true,
+     "legendFormat": "{{id}}"
+    }
+   ],
+   "description": "Proxmox storage pools.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "max": 100,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 75
+       },
+       {
+        "color": "red",
+        "value": 85
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "displayMode": "gradient",
+    "orientation": "horizontal",
+    "showUnfilled": true,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "valueMode": "color"
+   }
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "Container CPU",
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(10, 100 * pve_cpu_usage_ratio{id=~\"lxc/.*\"} * on (id) group_left (name) pve_guest_info)",
+     "legendFormat": "{{name}}"
+    }
+   ],
+   "description": "Busiest ten containers, as a share of the CPU cores each may use.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 15,
+   "type": "timeseries",
+   "title": "Host temperatures",
+   "gridPos": {
+    "x": 12,
+    "y": 40,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "osr_cpu_temperature_celsius",
+     "legendFormat": "CPU {{chip}} {{sensor}}"
+    },
+    {
+     "refId": "B",
+     "expr": "osr_gpu_temperature_celsius",
+     "legendFormat": "GPU {{vendor}} {{device}}"
+    }
+   ],
+   "description": "From the router host's OSR temperature exporter, when it runs.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Notifications",
+   "gridPos": {
+    "x": 0,
+    "y": 48,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "increase(ntfy_messages_published_success[1h])",
+     "legendFormat": "sent to ntfy (last hour)"
+    },
+    {
+     "refId": "B",
+     "expr": "increase(ntfy_messages_published_failure[1h])",
+     "legendFormat": "failed (last hour)"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "type": "timeseries",
+   "title": "Alert instances by state",
+   "gridPos": {
+    "x": 12,
+    "y": 48,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (state) (grafana_alerting_alerts)",
+     "legendFormat": "{{state}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "Open Smart Router",
+   "type": "link",
+   "url": "/d/osr-router"
+  },
+  {
+   "title": "Proxmox",
+   "type": "link",
+   "url": "/d/osr-proxmox"
+  },
+  {
+   "title": "Hosts",
+   "type": "link",
+   "url": "/d/osr-hosts"
+  }
+ ]
+}

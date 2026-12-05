@@ -29,6 +29,8 @@ if [[ ! -s /etc/osr-temperature-exporter/token ]]; then
   python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/osr-temperature-exporter/token
 fi
 chown osr-temperature:osr-temperature /etc/osr-temperature-exporter/token
+# More addresses allowed to scrape (the monitoring target adds itself here).
+[[ -e /etc/osr-temperature-exporter/allow ]] || install -m 0644 /dev/null /etc/osr-temperature-exporter/allow
 chmod 0600 /etc/osr-temperature-exporter/token
 cat > /etc/systemd/system/osr-temperature-exporter.service <<EOF
 [Unit]
@@ -39,7 +41,7 @@ Wants=network-online.target
 Type=simple
 User=osr-temperature
 Group=osr-temperature
-ExecStart=/usr/bin/python3 /usr/local/libexec/osr-temperature-exporter.py --bind ${HOST_IP} --allow ${ROUTER_IP}
+ExecStart=/usr/bin/python3 /usr/local/libexec/osr-temperature-exporter.py --bind ${HOST_IP} --allow ${ROUTER_IP} --allow-file /etc/osr-temperature-exporter/allow
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

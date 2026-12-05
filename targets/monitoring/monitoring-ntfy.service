@@ -1,0 +1,29 @@
+[Unit]
+Description=OSR monitoring: ntfy notification server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ntfy
+Group=ntfy
+ExecStart=/opt/monitoring-target/ntfy/ntfy serve --no-log-dates --config /etc/monitoring-target/ntfy/server.yml
+ExecReload=/bin/kill --signal HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=10000
+# Port 80 (NTFY_PORT) needs only this capability.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/monitoring-target/ntfy
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

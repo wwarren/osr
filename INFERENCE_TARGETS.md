@@ -31,6 +31,7 @@ Services and companions use separate CTs and stay out of the model pool:
 | [OpenCode](targets/opencode/README.md) | Coding agent with its own web UI on :4096 (password-protected), also offered in Open WebUI as `opencode` through an OpenAI-compatible chat endpoint (:4097); Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
 | [Open Terminal](targets/open-terminal/README.md) | Open WebUI terminal connection, enabled for all users with an isolated workspace each (`OPEN_TERMINAL_WEBUI_ACCESS=keep`: admin-only); agents get their own through `OPEN_TERMINAL_URL` (MCP) |
 | [ComfyUI](targets/comfyui/README.md) | Open WebUI image engine on :8188; FLUX.2 Klein 9B needs an accepted Hugging Face license and token |
+| [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana (:3000) and ntfy (:80) in a CPU-only CT: probes every service of the router and of each CT tagged `osr-target`, scrapes the router's metrics and the Proxmox VE API (read-only token), and sends 22 Grafana alert rules to an ntfy topic. Run `--refresh-targets` after adding or removing a target; `tools/add-monitoring-host.sh` adds hosts outside the CTs (Proxmox nodes, GPU boxes, a NAS) through node_exporter |
 | [FreeLLMAPI](targets/freellmapi/README.md) | Free cloud tiers behind one key on :3001, offered as `freellmapi/<id>` and used only when named ([below](CLOUD_MODELS.md#freellmapi-free-cloud-tiers)); its CT is made from the container image (Proxmox VE 9.1) |
 
 Honcho reaches Hermes, OpenClaw and OpenCode through their memory plugins and
@@ -46,7 +47,7 @@ alongside the router; the last tag is the target's directory name under
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
 | Ollama, llama.cpp, AirLLM, Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
-| Gitea, Mattermost, Honcho, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT | `ai`, `ai-tools`, `osr-target`, `<target>` |
+| Gitea, Mattermost, Honcho, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
 `osr-target` plus the target's name), so every provisioner makes sure they are
@@ -57,7 +58,7 @@ there:
   `community-script`. Because the script's menus can change or drop the tags it
   was given, the provisioner adds any that are missing once the script is done.
 - `--reconfigure` (Gitea, Mattermost, Honcho, Hermes, OpenClaw, DeepSeek Harness,
-  OpenCode, MQTT, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
+  OpenCode, MQTT, Monitoring, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
   older version becomes visible to the upgrade.
 
 Missing tags are added and the CT's other tags are kept (`pve_ensure_tags` in

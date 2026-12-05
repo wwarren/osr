@@ -53,7 +53,7 @@ then upgrades them in dependency order:
 
   router -> Open WebUI -> Gitea, Mattermost -> model targets -> ComfyUI,
   Open Terminal -> Honcho -> Hermes, OpenClaw, DeepSeek Harness, OpenCode ->
-  MQTT -> hcom
+  MQTT -> monitoring -> hcom
 
 Settings are kept. The router updater never touches env/*.env, tiers,
 litellm_config.yaml, router.ini, monitor.ini or secrets; target installers
@@ -153,9 +153,10 @@ USAGE
 # --- What each component is ----------------------------------------------------------
 
 # Upgrade order of the tagged targets: services the others use first, Honcho
-# before the agents that use it, the broker before hcom.
+# before the agents that use it, the broker before hcom, monitoring after the
+# other targets (its reconfigure rediscovers them all).
 TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt maya xolotl avalon kindi colibri polystrata
-              freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt)
+              freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt monitoring)
 MODEL_TARGETS=" llamacpp airllm ollama strata basalt maya xolotl avalon kindi colibri polystrata "
 
 # Services and sockets that must be active afterwards if they were active before.
@@ -188,6 +189,8 @@ declare -A UNITS=(
     [gitea]='gitea'
     [mattermost]='mattermost'
     [mqtt]='mosquitto'
+    # The Proxmox VE exporter is optional (PVE_EXPORTER=false leaves it off).
+    [monitoring]='monitoring-prometheus monitoring-blackbox monitoring-ntfy monitoring-pve-exporter grafana-server'
     [hcom]='osr-hcom-relay osr-hcom-bus.socket osr-hcom-mattermost'
 )
 
@@ -226,7 +229,7 @@ method_of() {
         router) echo router ;;
         open-webui) echo webui ;;
         hcom) echo hcom ;;
-        gitea|mattermost|honcho|hermes|openclaw|deepseek-harness|opencode|mqtt|freellmapi) echo reconfigure ;;
+        gitea|mattermost|honcho|hermes|openclaw|deepseek-harness|opencode|mqtt|monitoring|freellmapi) echo reconfigure ;;
         *) if [[ -n ${GUEST_DIR[$1]:-} ]]; then echo guest; else echo unknown; fi ;;
     esac
 }
@@ -1326,6 +1329,7 @@ declare -A UPSTREAM_SHOWN=(
     [router]='pypi litellm'
     [airllm]='pypi airllm'
     [hcom]='gh-release aannoo/hcom'
+    [monitoring]='gh-release prometheus/prometheus'
 )
 GITHUB_API=https://api.github.com
 UPSTREAM_OFFLINE=false
@@ -1350,6 +1354,7 @@ pinned_release() {
         router) sed -n 's/^litellm\[proxy\]==//p' "$REPO_ROOT/services/litellm-proxy/requirements.txt" ;;
         airllm) sed -n 's/^airllm==//p' "$REPO_ROOT/targets/airllm/requirements.txt" ;;
         hcom) sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$REPO_ROOT/targets/hcom/install-target.sh" ;;
+        monitoring) sed -n 's/^readonly PROMETHEUS_DEFAULT_VERSION=//p' "$f" ;;
     esac 2>/dev/null | head -n 1 | tr -d '\r'
 }
 
@@ -1361,6 +1366,7 @@ component_label() {
     case $1 in
         router) echo 'router (LiteLLM)' ;;
         mqtt) echo 'mqtt (Mosquitto)' ;;
+        monitoring) echo 'monitoring (Prometheus)' ;;
         *) echo "$1" ;;
     esac
 }
@@ -1409,6 +1415,7 @@ case $1 in
     mattermost) /opt/mattermost/bin/mmctl version 2>/dev/null | sed -n 's/^Version:[[:space:]]*//p' | head -n 1 ;;
     mqtt) mosquitto -h 2>&1 | sed -n 's/^mosquitto version \([^ ]*\).*/\1/p' | head -n 1 ;;
     hcom) /usr/local/bin/hcom --version 2>/dev/null | awk '{ print $2; exit }' ;;
+    monitoring) kv /etc/monitoring-target/release PROMETHEUS_VERSION ;;
 esac
 exit 0
 PROBE

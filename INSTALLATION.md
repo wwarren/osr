@@ -52,6 +52,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 | Router, Gitea, ComfyUI, Honcho | Debian 13 | — |
 | Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode | Debian 13 | Debian 12 |
 | MQTT broker | Debian 13 | Debian 12 |
+| Monitoring | Debian 13 (amd64) | — |
 | hcom | Existing agent/observer CT with Python 3.11+ | No new CT; x86_64/aarch64 |
 | Ollama | Debian 13 | Debian 12; Ubuntu 22.04, 24.04, 26.04 (`OLLAMA_CT_OS`, `OLLAMA_CT_VERSION`) |
 | Mattermost | Ubuntu 24.04 | `MATTERMOST_CT_VERSION=26.04` accepted for future testing, not yet supported by Mattermost |

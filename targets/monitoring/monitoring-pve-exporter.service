@@ -1,0 +1,27 @@
+[Unit]
+Description=OSR monitoring: Proxmox VE exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=true
+# The API token reaches the exporter as a credential: the file stays root-only.
+LoadCredential=pve.yml:/etc/monitoring-target/pve.yml
+ExecStart=/opt/monitoring-target/pve-exporter/venv/bin/pve_exporter \
+    --config.file=%d/pve.yml \
+    --web.listen-address=127.0.0.1:9221
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

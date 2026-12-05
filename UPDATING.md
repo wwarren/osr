@@ -15,8 +15,8 @@ bash /path/to/clone/tools/upgrade-all.sh             # asks before starting
 It finds, on every node of the cluster, the router CT (tag `osr-router`),
 each target CT (tag `osr-target` plus the target's name) and each CT with
 hcom, then upgrades them in dependency order: router, Open WebUI, Gitea and Mattermost, model targets,
-ComfyUI and Open Terminal, Honcho, the agents, MQTT, hcom (agents before the
-observer). Once an upgrade run starts, it adds the `hcom` tag to each detected
+ComfyUI and Open Terminal, Honcho, the agents, MQTT, monitoring (whose
+reconfigure rediscovers the targets), hcom (agents before the observer). Once an upgrade run starts, it adds the `hcom` tag to each detected
 hcom CT that lacks it, keeping its other tags. `--list` and `--dry-run` leave
 tags alone. Each component goes through its own supported path, so nothing about its
 settings or rollback changes:
@@ -31,6 +31,7 @@ settings or rollback changes:
 | Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | Hermes Agent itself | Not pinned here: the reconfigure upgrades its integration (units, dispatcher, settings) and Hermes stays at its installed version. `--update-hermes` also runs `hermes update` as the hermes user and restarts `hermes-gateway` and `hermes-dashboard`, unless `HERMES_COMMIT` pins it | The plan and summary say which: Hermes stayed, was updated (old and new commit), or stays at its pin |
 | MQTT | `provision-lxc.sh --reconfigure` | Address, client CIDR, host, port and TLS files read back from the broker |
+| Monitoring | `provision-lxc.sh --reconfigure`: the pinned Prometheus, blackbox exporter and ntfy, Grafana's newest (or `GRAFANA_VERSION`), the CTs rediscovered and the router key read again | Access range, ntfy port and topic, sources and extra probes read back from the CT; its Proxmox token is reused |
 | hcom | `provision-lxc.sh` per CT | Role, native mode, instructions file and observer webhook read back from the CT |
 
 **Clusters.** Everything runs from the node you start it on, which needs
@@ -78,8 +79,9 @@ strata             211    0123456789ab           0123456789ab           main @ 8
 hcom               220    0.7.31                 0.7.31                 v0.7.31 (the pin is current)
 ```
 
-The router's row is its LiteLLM; it, AirLLM and hcom show their latest
-upstream release but are not offered it (their installers take only the pin).
+The router's row is its LiteLLM; it, AirLLM, hcom and monitoring (its
+Prometheus) show their latest upstream release but are not offered it (their
+installers take only the pinned checksums).
 MQTT's row is the CT's Mosquitto package, which follows Debian.
 
 | Component | Pin | Latest upstream | Given to its installer |
@@ -236,9 +238,9 @@ its next run stops at `/var/lib/<target>-target/rollback-failed` until you have
 inspected the kept snapshot and deleted that file. FreeLLMAPI is replaced by a
 CT made from the new image; it is backed up with `vzdump` first and restored on
 failure, so `tools/upgrade-all.sh` snapshots it only for a run that keeps its
-release (passed as `FREELLMAPI_VERSION=keep`). MQTT and hcom are rerun
+release (passed as `FREELLMAPI_VERSION=keep`). MQTT, monitoring and hcom are rerun
 with the same settings (or `--reconfigure`); a failed rollback keeps
-`/etc/mqtt-target/rollback` or `/etc/osr-hcom/rollback` and blocks reruns.
+`/etc/mqtt-target/rollback`, `/etc/monitoring-target/rollback` or `/etc/osr-hcom/rollback` and blocks reruns.
 Rerun hcom everywhere after changing the broker's advertised host or port.
 
 ## GPU drivers

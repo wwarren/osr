@@ -12190,13 +12190,27 @@ def collect(hwmon_root="/sys/class/hwmon", nvidia_smi="nvidia-smi"):
     return "\n".join(lines) + "\n"
 
 
-def serve(bind, port, allowed_ip, token_file):
+def allowed_addresses(allowed_ip, allow_file=None):
+    """The --allow address plus one address per line of --allow-file (read on
+    every request, so the monitoring target can add itself without a restart;
+    a missing file adds nothing and other lines are ignored)."""
+    allowed = {allowed_ip}
+    if allow_file:
+        try:
+            lines = Path(allow_file).read_text().splitlines()
+        except OSError:
+            lines = []
+        allowed.update(line.strip() for line in lines if re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", line.strip()))
+    return allowed
+
+
+def serve(bind, port, allowed_ip, token_file, allow_file=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != "/metrics":
                 self.send_error(404)
                 return
-            if self.client_address[0] != allowed_ip:
+            if self.client_address[0] not in allowed_addresses(allowed_ip, allow_file):
                 self.send_error(403)
                 return
             try:
@@ -12226,8 +12240,9 @@ if __name__ == "__main__":
     parser.add_argument("--allow", required=True)
     parser.add_argument("--port", type=int, default=9408)
     parser.add_argument("--token-file", default="/etc/osr-temperature-exporter/token")
+    parser.add_argument("--allow-file", help="more allowed IPv4 addresses, one per line")
     args = parser.parse_args()
-    serve(args.bind, args.port, args.allow, args.token_file)
+    serve(args.bind, args.port, args.allow, args.token_file, args.allow_file)
 TEMPEXPORTPY
 cat > "${REPO_DIR}/tools/setup-temperature-exporter.sh" <<'TEMPEXPORTSH'
 #!/usr/bin/env bash
@@ -12261,6 +12276,8 @@ if [[ ! -s /etc/osr-temperature-exporter/token ]]; then
   python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/osr-temperature-exporter/token
 fi
 chown osr-temperature:osr-temperature /etc/osr-temperature-exporter/token
+# More addresses allowed to scrape (the monitoring target adds itself here).
+[[ -e /etc/osr-temperature-exporter/allow ]] || install -m 0644 /dev/null /etc/osr-temperature-exporter/allow
 chmod 0600 /etc/osr-temperature-exporter/token
 cat > /etc/systemd/system/osr-temperature-exporter.service <<EOF
 [Unit]
@@ -12271,7 +12288,7 @@ Wants=network-online.target
 Type=simple
 User=osr-temperature
 Group=osr-temperature
-ExecStart=/usr/bin/python3 /usr/local/libexec/osr-temperature-exporter.py --bind ${HOST_IP} --allow ${ROUTER_IP}
+ExecStart=/usr/bin/python3 /usr/local/libexec/osr-temperature-exporter.py --bind ${HOST_IP} --allow ${ROUTER_IP} --allow-file /etc/osr-temperature-exporter/allow
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

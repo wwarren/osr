@@ -32,6 +32,7 @@ there. The router shows their inventory and `/routing/explain` requests but no
 | Models unload after ~5 min | Set `OLLAMA_KEEP_ALIVE`, or on the host put `Environment="OLLAMA_KEEP_ALIVE=2h"` in the unit, `daemon-reload` and restart |
 | No Mattermost alerts | `journalctl -u osr-monitor` shows rejected webhooks; `set-webhook`, `test-alert`. Alerts fire after 3 failed checks, recover after 2; the startup notice is at most hourly |
 | hcom cannot connect across CTs | `osr-bus status` as the agent, broker `MQTT_CLIENT_CIDR`, agent egress rules, credentials, TLS trust; `journalctl -u osr-hcom-relay` (agent) and `-u mosquitto` (broker) |
+| Monitoring shows a service down, or sends no alerts | [Monitoring troubleshooting](targets/monitoring/README.md#troubleshooting): the target CT's `# osr-monitoring-probe` rule, `--refresh-targets`, `--reconfigure` after a router key rotation, `journalctl -u monitoring-ntfy -u grafana-server` in the monitoring CT; for an added host, `systemctl status osr-node-exporter` on it and `tools/add-monitoring-host.sh --list` |
 | No Mattermost handoff posts | `journalctl -u osr-hcom-mattermost` in the observer CT; check its webhook and outbound HTTP(S); one observer per group |
 | `apply` failed | The snapshot was restored and services restarted on the old files; read the reported check and `journalctl -u <unit>`. Snapshots: `/var/backups/open-smart-router/` |
 | "config is locked" | Another change is running. For a hung one, `clear-lock` shows and `--force` stops it; then `git -C /app/config-repo status` and rerun `apply` |

@@ -1,0 +1,35 @@
+[Unit]
+Description=OSR monitoring: Prometheus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prometheus
+Group=prometheus
+# PROMETHEUS_RETENTION and PROMETHEUS_RETENTION_SIZE, written by install-target.sh.
+EnvironmentFile=/etc/monitoring-target/prometheus.env
+# Loopback only: Prometheus has no login. Grafana is the way in.
+ExecStart=/opt/monitoring-target/prometheus/prometheus \
+    --config.file=/etc/monitoring-target/prometheus/prometheus.yml \
+    --storage.tsdb.path=/var/lib/monitoring-target/prometheus \
+    --storage.tsdb.retention.time=${PROMETHEUS_RETENTION} \
+    --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE} \
+    --web.listen-address=127.0.0.1:9090
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/monitoring-target/prometheus
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

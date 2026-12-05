@@ -1,0 +1,27 @@
+[Unit]
+Description=OSR monitoring: blackbox exporter (service probes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=true
+ExecStart=/opt/monitoring-target/blackbox/blackbox_exporter \
+    --config.file=/etc/monitoring-target/blackbox.yml \
+    --web.listen-address=127.0.0.1:9115
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+# HTTP and TCP probes only: no ICMP, so no CAP_NET_RAW.
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

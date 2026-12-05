@@ -1,0 +1,715 @@
+# Grafana-managed alert rules for the monitoring target (provisioned by
+# install-target.sh into /etc/grafana/provisioning/alerting). Every rule
+# queries the local Prometheus (A) and fires when the threshold C holds for
+# 'for'. Notifications go to ntfy through the contact point osr-ntfy.
+# Annotations use .Labels and .Values, never $labels: Grafana expands $NAME
+# in provisioning files as an environment variable.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: osr-availability
+    folder: Open Smart Router
+    interval: 1m
+    rules:
+      - uid: osr-service-down
+        title: "Service not answering"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "probe_success{job=\"osr-probe\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "{{ index .Labels \"service\" }} on CT {{ index .Labels \"ct\" }} ({{ index .Labels \"ct_name\" }}) is not answering"
+          description: "The probe of {{ index .Labels \"instance\" }} has failed for 3 minutes."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-router-unreachable
+        title: "Router metrics unreachable"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "up{job=\"osr-router\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "Prometheus cannot scrape the router's /metrics"
+          description: "The router is down, or its API key changed: rerun targets/monitoring/provision-lxc.sh --reconfigure after a key rotation."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-no-model-servers
+        title: "No model server up"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "sum(osr_server_up)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "The router has no model server up"
+          description: "Every model server in the router's pool is marked down."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-model-server-down
+        title: "Model server down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "osr_server_up"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Model server {{ index .Labels \"server\" }} is down for the router"
+          description: "The router's discovery or dispatch has marked it down for 5 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-guest-stopped
+        title: "Container stopped"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "max by (id, name, node) ((1 - pve_up{id=~\"(lxc|qemu)/.*\"}) * on (id) group_left (name, node) pve_guest_info and on (id) (pve_onboot_status == 1))"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "{{ index .Labels \"name\" }} ({{ index .Labels \"id\" }} on {{ index .Labels \"node\" }}) is stopped"
+          description: "It is set to start at boot but is not running."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-node-down
+        title: "Proxmox node offline"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "pve_up{id=~\"node/.*\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Proxmox node {{ index .Labels \"id\" }} is offline"
+          description: "The cluster reports the node as down."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-scrape-failing
+        title: "Exporter not answering"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "up{job!~\"osr-probe|osr-router|node\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Prometheus cannot scrape {{ index .Labels \"job\" }} ({{ index .Labels \"instance\" }})"
+          description: "Its metrics are missing from the dashboards and alerts."
+        labels:
+          severity: warning
+        isPaused: false
+  - orgId: 1
+    name: osr-capacity
+    folder: Open Smart Router
+    interval: 1m
+    rules:
+      - uid: osr-guest-memory
+        title: "Container memory high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * pve_memory_usage_bytes{id=~\"(lxc|qemu)/.*\"} / (pve_memory_size_bytes > 0) * on (id) group_left (name, node) pve_guest_info"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "{{ index .Labels \"name\" }} ({{ index .Labels \"id\" }}) uses {{ printf \"%.0f\" .Values.A.Value }}% of its memory"
+          description: "Above 90% for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-guest-disk
+        title: "Container disk almost full"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * pve_disk_usage_bytes{id=~\"lxc/.*\"} / (pve_disk_size_bytes > 0) * on (id) group_left (name, node) pve_guest_info"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "{{ index .Labels \"name\" }} ({{ index .Labels \"id\" }}) root disk is {{ printf \"%.0f\" .Values.A.Value }}% full"
+          description: "Above 90% for 10 minutes: grow it with pct resize or clean up."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-storage-full
+        title: "Storage almost full"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * pve_disk_usage_bytes{id=~\"storage/.*\"} / (pve_disk_size_bytes > 0)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [85]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Storage {{ index .Labels \"id\" }} is {{ printf \"%.0f\" .Values.A.Value }}% full"
+          description: "Above 85% for 10 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-node-cpu
+        title: "Node CPU busy"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * pve_cpu_usage_ratio{id=~\"node/.*\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "Proxmox node {{ index .Labels \"id\" }} CPU at {{ printf \"%.0f\" .Values.A.Value }}%"
+          description: "Above 90% for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-node-memory
+        title: "Node memory high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * pve_memory_usage_bytes{id=~\"node/.*\"} / (pve_memory_size_bytes > 0)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "Proxmox node {{ index .Labels \"id\" }} memory at {{ printf \"%.0f\" .Values.A.Value }}%"
+          description: "Above 90% for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+  - orgId: 1
+    name: osr-router
+    folder: Open Smart Router
+    interval: 1m
+    rules:
+      - uid: osr-router-errors
+        title: "Router error rate high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * sum(rate(osr_requests_total{status=~\"5..\"}[5m])) / sum(rate(osr_requests_total[5m])) and on () sum(rate(osr_requests_total[5m])) > 0.02"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "{{ printf \"%.0f\" .Values.A.Value }}% of router answers are HTTP 5xx"
+          description: "Above 5% for 10 minutes; see the Open Smart Router dashboard for the failing servers."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-router-slow
+        title: "Router responses slow"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "histogram_quantile(0.95, sum by (le) (rate(osr_response_start_seconds_bucket[10m])))"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [60]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "95% of router responses start within {{ printf \"%.0f\" .Values.A.Value }} s"
+          description: "Above 60 seconds for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-inventory-stale
+        title: "Router inventory stale"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "osr_inventory_age_seconds"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [900]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "The router last refreshed its model inventory {{ printf \"%.0f\" .Values.A.Value }} s ago"
+          description: "Discovery should refresh it every few minutes."
+        labels:
+          severity: warning
+        isPaused: false
+  - orgId: 1
+    name: osr-hosts
+    folder: Open Smart Router
+    interval: 1m
+    rules:
+      - uid: osr-host-down
+        title: "Host down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "up{job=\"node\"}"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "Host {{ index .Labels \"host\" }} ({{ index .Labels \"instance\" }}) is not answering"
+          description: "Prometheus cannot scrape its node_exporter: the host is down, off the network, or its firewall changed."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-host-disk
+        title: "Host disk almost full"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * (1 - node_filesystem_avail_bytes{fstype!~\"tmpfs|ramfs|devtmpfs|overlay|squashfs|nsfs|fuse.*|autofs|iso9660\",mountpoint!~\"/run.*|/boot/efi\"} / (node_filesystem_size_bytes{fstype!~\"tmpfs|ramfs|devtmpfs|overlay|squashfs|nsfs|fuse.*|autofs|iso9660\",mountpoint!~\"/run.*|/boot/efi\"} > 0))"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "{{ index .Labels \"mountpoint\" }} on host {{ index .Labels \"host\" }} is {{ printf \"%.0f\" .Values.A.Value }}% full"
+          description: "Above 90% for 10 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-host-readonly
+        title: "Host filesystem read-only"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "node_filesystem_readonly{fstype!~\"tmpfs|ramfs|devtmpfs|overlay|squashfs|nsfs|fuse.*|autofs|iso9660\",mountpoint!~\"/run.*|/boot/efi\"} == 1 and on (instance, mountpoint) min_over_time(node_filesystem_readonly{fstype!~\"tmpfs|ramfs|devtmpfs|overlay|squashfs|nsfs|fuse.*|autofs|iso9660\",mountpoint!~\"/run.*|/boot/efi\"}[24h]) == 0"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "{{ index .Labels \"mountpoint\" }} on host {{ index .Labels \"host\" }} went read-only"
+          description: "It was writable within the last day (mounts that are always read-only are ignored). Often a failing disk or a filesystem error: check dmesg."
+        labels:
+          severity: critical
+        isPaused: false
+      - uid: osr-host-memory
+        title: "Host memory high"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "Host {{ index .Labels \"host\" }} uses {{ printf \"%.0f\" .Values.A.Value }}% of its memory"
+          description: "Above 90% for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-host-cpu
+        title: "Host CPU busy"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "100 * (1 - avg by (host, instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "Host {{ index .Labels \"host\" }} CPU at {{ printf \"%.0f\" .Values.A.Value }}%"
+          description: "Above 90% for 15 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+  - orgId: 1
+    name: osr-temperature
+    folder: Open Smart Router
+    interval: 1m
+    rules:
+      - uid: osr-cpu-hot
+        title: "CPU hot"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "max by (instance, chip) (osr_cpu_temperature_celsius)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [90]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "CPU {{ index .Labels \"chip\" }} on {{ index .Labels \"instance\" }} at {{ printf \"%.0f\" .Values.A.Value }} °C"
+          description: "Above 90 °C for 5 minutes."
+        labels:
+          severity: warning
+        isPaused: false
+      - uid: osr-gpu-hot
+        title: "GPU hot"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: osr-prometheus
+            model:
+              refId: A
+              expr: "max by (instance, vendor, device) (osr_gpu_temperature_celsius)"
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [85]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "GPU {{ index .Labels \"vendor\" }} {{ index .Labels \"device\" }} on {{ index .Labels \"instance\" }} at {{ printf \"%.0f\" .Values.A.Value }} °C"
+          description: "Above 85 °C for 5 minutes."
+        labels:
+          severity: warning
+        isPaused: false

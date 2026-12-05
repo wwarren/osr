@@ -82,6 +82,15 @@ class TemperatureExporterTest(unittest.TestCase):
                     servers[0].server_close()
                     thread.join(2)
 
+    def test_allow_file_adds_addresses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            allow = Path(directory) / "allow"
+            self.assertEqual(exporter.allowed_addresses("192.0.2.80", str(allow)), {"192.0.2.80"})
+            allow.write_text("192.0.2.90\n# comment\nnot-an-address\n 192.0.2.91 \n")
+            self.assertEqual(exporter.allowed_addresses("192.0.2.80", str(allow)),
+                             {"192.0.2.80", "192.0.2.90", "192.0.2.91"})
+            self.assertEqual(exporter.allowed_addresses("192.0.2.80"), {"192.0.2.80"})
+
 
 if __name__ == "__main__":
     unittest.main()

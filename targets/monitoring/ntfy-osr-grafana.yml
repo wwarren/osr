@@ -1,0 +1,13 @@
+# ntfy message template for Grafana alert webhooks (?template=osr-grafana).
+# One notification per Grafana group: the summary of every alert in it, a
+# priority from the group's severity, and a different title once resolved.
+title: |
+  {{- if eq .status "resolved" }}✅ Resolved{{ else }}🚨 Alert{{ end }}: {{ .groupLabels.alertname | default "Open Smart Router" }}
+message: |
+  {{- range .alerts }}
+  {{ if eq .status "resolved" }}[resolved]{{ else }}[{{ .labels.severity | default "firing" }}]{{ end }} {{ .annotations.summary | default .labels.alertname }}
+  {{- if .annotations.description }}
+  {{ .annotations.description }}{{ end }}
+  {{- end }}
+priority: |
+  {{- if eq .status "resolved" }}3{{ else if eq .commonLabels.severity "critical" }}5{{ else }}4{{ end }}

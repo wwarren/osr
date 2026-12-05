@@ -108,4 +108,4 @@ The services should be active, and the model-server status should show a reachab
 pct exec 123 -- bash /app/config-repo/install/setup-metrics.sh login
 ```
 
-If WebUI shows no models, check the server status and the [troubleshooting guide](TROUBLESHOOTING.md). For a failed target, follow the retry command in the installer's summary. For ongoing changes, see [managing model servers](MODEL_SERVERS.md), [applying configuration](CONFIGURATION.md), and [updating](UPDATING.md). You can add [MQTT and hcom agent coordination](AGENT_COORDINATION.md) after the basic setup works.
+If WebUI shows no models, check the server status and the [troubleshooting guide](TROUBLESHOOTING.md). For a failed target, follow the retry command in the installer's summary. For ongoing changes, see [managing model servers](MODEL_SERVERS.md), [applying configuration](CONFIGURATION.md), and [updating](UPDATING.md). You can add [MQTT and hcom agent coordination](AGENT_COORDINATION.md) after the basic setup works. To watch every service and get phone alerts when one fails, add the [monitoring target](targets/monitoring/README.md) (Prometheus, Grafana and ntfy) last.

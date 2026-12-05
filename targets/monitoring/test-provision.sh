@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# targets/monitoring/provision-lxc.sh and discover.py without Proxmox:
+#   1. discovery from fixture CT configurations, the probe firewall rewrite,
+#      dry-run plans and validation;
+#   2. (root) whole runs against stubbed pct, pveum and systemctl and a fixture
+#      /etc/pve: create, reconfigure (recorded settings, token reuse) and
+#      --refresh-targets. Nothing is created and no network is used.
+set -Eeuo pipefail
+exec </dev/null
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+tool=$here/provision-lxc.sh
+discover=$here/discover.py
+bash_bin=$(command -v bash)
+passed=0
+out=''
+pass() { passed=$((passed + 1)); printf 'PASS %s\n' "$1"; }
+fail() { printf 'FAIL %s\n%s\n' "$1" "$out" >&2; exit 1; }
+has() { [[ $out == *"$1"* ]] || fail "output lacks: $1"; }
+lacks() { [[ $out != *"$1"* ]] || fail "output contains: $1"; }
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/monitoring-provision-test.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+# --- Fixture cluster ------------------------------------------------------------------
+pve=$tmp/pve
+mkdir -p "$pve/nodes/pve1/lxc" "$pve/nodes/pve2/lxc" "$pve/firewall" "$pve/lxc"
+conf() {  # conf NODE ID TAGS NET [EXTRA]
+  printf 'hostname: ct%s\nnet0: name=eth0,bridge=vmbr0,%s,type=veth\ntags: %s\n%s' "$2" "$4" "$3" "${5:-}" > "$pve/nodes/$1/lxc/$2.conf"
+}
+conf pve1 280 'ai;ai-tools;osr-router;openwebui' 'gw=192.0.2.1,hwaddr=AA,ip=192.0.2.80/24'
+conf pve1 282 'ai;ai-tools;osr-target;hermes;hcom' 'ip=192.0.2.82/24,gw=192.0.2.1'
+conf pve1 286 'ai;ai-tools;osr-target;mqtt;hcom' 'ip=192.0.2.86/24,gw=192.0.2.1'
+conf pve1 301 'ai;ai-model;osr-target;strata' 'ip=192.0.2.101/24,gw=192.0.2.1' $'\n[snap1]\ntags: ai;osr-target;ollama\n'
+conf pve1 275 'ai;ai-tools;osr-target;gitea' 'ip=dhcp'
+conf pve1 299 'ai;osr-target;mystery' 'ip=192.0.2.99/24'
+conf pve1 298 'other' 'ip=192.0.2.98/24'
+conf pve1 297 'ai;ai-model;osr-target;ollama' 'ip=192.0.2.97/24' 'template: 1'$'\n'
+conf pve1 290 'ai;ai-tools;osr-target;monitoring' 'ip=192.0.2.90/24,gw=192.0.2.1'
+conf pve2 310 'ai;ai-model;osr-target;ollama' 'ip=192.0.2.110/24,gw=192.0.2.1'
+printf '[OPTIONS]\nenable: 1\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 1883 -log nolog # osr-hcom-mqtt\n' > "$pve/firewall/286.fw"
+printf '[OPTIONS]\nenable: 1\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.80/32 -p tcp -dport 8642 -log nolog # osr-hermes-api\n' > "$pve/firewall/282.fw"
+printf '[OPTIONS]\nenable: 1\npolicy_in: ACCEPT\n\n[RULES]\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 9 -log nolog # osr-monitoring-probe\n' > "$pve/firewall/310.fw"
+printf '{"nodename": "pve1", "nodelist": {"pve1": {"id": 1, "online": 1, "ip": "192.0.2.1"}, "pve2": {"id": 2, "online": 1, "ip": "192.0.2.2"}}}\n' > "$pve/.members"
+
+# --- 1. Discovery ----------------------------------------------------------------------
+python3 "$discover" probes --monitor-ip 192.0.2.90 --self-ct 290 --nodes-dir "$pve/nodes" --firewall-dir "$pve/firewall" \
+  --listening 282=8642,22 --listening 286=1883 --extra 'nas=http://192.0.2.200:5000/' --extra 'printer=tcp://192.0.2.201:631' \
+  --out "$tmp/probes.json" --summary "$tmp/summary.json" || fail 'discovery failed'
+out=$(python3 - "$tmp/probes.json" "$tmp/summary.json" <<'PY'
+import json, sys
+probes, summary = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+for p in probes:
+    l = p["labels"]
+    print(f'{l["service"]}|{l["__param_module"]}|{p["targets"][0]}|{l.get("ct", "")}|{l.get("node", "")}|{l["osr_target"]}')
+print("found=" + ",".join(c["ct"] for c in summary["found"]))
+print("skipped=" + ",".join(f'{c["ct"]}:{c["reason"]}' for c in summary["skipped"]))
+print("firewall=" + json.dumps(summary["firewall"], sort_keys=True))
+PY
+)
+has 'router|http_2xx|http://192.0.2.80:8000/healthz|280|pve1|router'
+has 'open-webui|http_2xx|http://192.0.2.80:8080/health|280|pve1|router'
+lacks 'router-grafana'
+has 'strata|http_alive|http://192.0.2.101:8080/health|301|pve1|strata'
+has 'ollama|http_2xx|http://192.0.2.110:11434/api/version|310|pve2|ollama'
+has 'hermes-api|http_alive|http://192.0.2.82:8642/health|282'; lacks 'hermes-dashboard'; lacks 'hermes-direct'
+has 'mqtt|tcp_connect|192.0.2.86:1883|286'; lacks 'mqtts'
+has 'nas|http_2xx|http://192.0.2.200:5000/||'; has 'printer|tcp_connect|192.0.2.201:631||'
+has 'found=280,282,286,301,310'
+has '275:no static IPv4 address in net0 (DHCP?)'; has '299:no known target tag'
+lacks '|298|'; lacks '|297|'; lacks '|290|'
+has 'firewall={"282": [8642], "286": [1883], "310": []}'
+pass 'discovery probes the router and every tagged target, optional endpoints only where they listen'
+
+python3 "$discover" probes --monitor-ip 192.0.2.90 --nodes-dir "$pve/nodes" --firewall-dir "$pve/firewall" \
+  --out "$tmp/probes2.json" --summary "$tmp/summary2.json" || fail 'discovery without listening data failed'
+out=$(cat "$tmp/probes2.json" "$tmp/summary2.json")
+lacks 'hermes-api'; lacks '"service": "mqtt"'; has '"310": []'; lacks '"ct": "290"'
+pass 'CTs that could not be asked get primary endpoints only; a stale probe rule is scheduled for removal'
+
+for bad in 'NAS=http://x:1/' 'nas=ftp://x:21' 'nas=http://x' 'nas=tcp://x:1/path' 'nas=http://x:99999/'; do
+  if out=$(python3 "$discover" probes --monitor-ip 192.0.2.90 --nodes-dir "$pve/nodes" --extra "$bad" --out "$tmp/x.json" 2>&1); then
+    fail "extra probe accepted: $bad"
+  fi
+done
+pass 'malformed extra probes are refused'
+
+printf '[OPTIONS]\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 9 -log nolog # osr-monitoring-probe\nIN ACCEPT -p tcp -dport 22 -log nolog\n' > "$tmp/in.fw"
+python3 "$discover" firewall "$tmp/in.fw" "$tmp/out.fw" --source 192.0.2.90 --port 8080 --port 22 --port 8080
+out=$(cat "$tmp/out.fw")
+[[ $out == $'[OPTIONS]\npolicy_in: DROP\n\n[RULES]\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 22 -log nolog # osr-monitoring-probe\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 8080 -log nolog # osr-monitoring-probe\nIN ACCEPT -p tcp -dport 22 -log nolog' ]] ||
+  fail 'firewall rewrite'
+python3 "$discover" firewall "$tmp/out.fw" "$tmp/out2.fw" --source 192.0.2.90
+out=$(cat "$tmp/out2.fw"); lacks 'osr-monitoring-probe'; has 'IN ACCEPT -p tcp -dport 22 -log nolog'
+printf '[OPTIONS]\npolicy_in: DROP\n' > "$tmp/norules.fw"
+python3 "$discover" firewall "$tmp/norules.fw" "$tmp/out3.fw" --source 192.0.2.90 --port 3000
+out=$(cat "$tmp/out3.fw"); has $'[RULES]\nIN ACCEPT -source 192.0.2.90/32 -p tcp -dport 3000'
+pass 'the probe firewall rewrite replaces only its own marked rules'
+
+# --- 1b. Provisioner dry runs ------------------------------------------------------------
+common=(CT_ID=290 TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst STORAGE=local-lvm
+        IP_CIDR=192.0.2.90/24 GATEWAY=192.0.2.1 PVE_API_HOST=192.0.2.1 "PVE_ETC=$pve" "PVE_LXC_DIR=$pve/nodes/pve1/lxc")
+plan() { out=$(env -i "PATH=$PATH" "${common[@]}" "$@" "$bash_bin" "$tool" --dry-run 2>&1) || fail "plan failed: $*"; }
+refuse() {
+  local expect=$1; shift
+  if out=$(env -i "PATH=$PATH" "${common[@]}" "$@" "$bash_bin" "$tool" --dry-run 2>&1); then fail "accepted: $*"; fi
+  has "$expect"
+}
+plan
+has '+ create monitoring CT 290 at 192.0.2.90/24'; has 'tags ai;ai-tools;osr-target;monitoring'
+has 'Grafana and ntfy from      192.0.2.0/24'; has 'drop inbound except TCP 3000 and 80 from 192.0.2.0/24'
+has 'Router metrics             CT 280'; has 'read the router API key from CT 280'
+has 'osr-monitoring@pve!prometheus with role PVEAuditor'
+has 'Found 5 CTs to watch:'; has 'CT 310 ct310 (ollama, 192.0.2.110): ollama'; has 'skipped CT 275'
+has 'CT 310 firewall needs probe rules for TCP (none: remove ours)'
+has 'scrape: service probes (4 endpoints)'
+has 'install Prometheus 3.16.0'
+pass 'a dry run shows the plan, the discovered CTs and the guest steps'
+
+plan ROUTER_CT_ID=none PVE_EXPORTER=false TEMPERATURE=false MONITORING_PROBE_FIREWALL=false NTFY_PORT=8090 MONITORING_ACCESS_CIDR=10.0.0.0/8
+has 'Router metrics             (none)'; lacks 'router API key'; lacks 'PVEAuditor'; lacks 'temperature'
+lacks 'osr-monitoring-probe'; has 'TCP 3000 and 8090 from 10.0.0.0/8'
+pass 'every source can be switched off'
+
+refuse 'Use a Debian 13 amd64 template' TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+refuse 'MEMORY_MB must be at least 1024' MEMORY_MB=512
+refuse 'ROOTFS_GB must be at least 8' ROOTFS_GB=4
+refuse 'Invalid IP_CIDR' IP_CIDR=192.0.2.900/24
+refuse 'PVE_EXPORTER must be true or false' PVE_EXPORTER=maybe
+refuse 'MONITORING_EXTRA_PROBES takes' 'MONITORING_EXTRA_PROBES=nas=ftp://x:21'
+refuse 'Invalid ROUTER_CT_ID' ROUTER_CT_ID=12
+refuse 'Invalid NTFY_TOPIC' 'NTFY_TOPIC=bad topic'
+refuse 'Set PVE_API_HOST' PVE_API_HOST=
+if out=$("$bash_bin" "$tool" --reconfigure --refresh-targets 2>&1); then fail 'accepted two modes'; fi
+has 'Use one of --reconfigure and --refresh-targets'
+pass 'invalid settings are refused'
+
+out=$(printf '\n\n' | env -i "PATH=$PATH" "${common[@]}" PVE_INTERACTIVE=true PVE_CONFIRM=false ROUTER_CT_ID=280 \
+  PVE_EXPORTER=true MONITORING_PROBE_FIREWALL=true NTFY_PORT=80 NTFY_TOPIC=osr-alerts "$bash_bin" "$tool" --dry-run 2>&1) ||
+  fail 'interactive plan failed'
+has '== Access =='; has 'Allowed range for Grafana and ntfy (a.b.c.d/nn) [192.0.2.0/24]'
+has 'Grafana and ntfy from      192.0.2.0/24'
+pass "Enter takes the CT's own subnet as the access range"
+
+# --- 2. Whole runs (root) ----------------------------------------------------------------
+if (( EUID != 0 )); then
+  printf 'SKIP monitoring provisioner runs (they need root for the fixture /etc/pve permissions)\n'
+  printf '%d monitoring provision checks passed\n' "$passed"
+  exit 0
+fi
+bin=$tmp/bin log=$tmp/calls.log pushed=$tmp/pushed
+mkdir -p "$bin" "$pushed"
+cat > "$bin/pct" <<EOF
+#!/usr/bin/env bash
+echo "pct \$*" >> '$log'
+cmd=\$1 id=\${2:-}; shift 2 || true
+case \$cmd in
+  config)
+    [[ -e '$tmp/exists-'\$id ]] || exit 2
+    printf 'description: OSR monitoring: Prometheus, Grafana and ntfy for Open Smart Router\ntags: %s\n' "\$(cat '$tmp/tags-'\$id 2>/dev/null)" ;;
+  status) echo 'status: running' ;;
+  create) touch '$tmp/exists-'\$id; echo 'ai;ai-tools;osr-target;monitoring' > '$tmp/tags-'\$id ;;
+  start|set) ;;
+  push) mkdir -p "$pushed/\$id\$(dirname "\$2")"; cp "\$1" "$pushed/\$id\$2" ;;
+  exec)
+    [[ \$1 == -- ]] && shift
+    case "\$*" in
+      true) ;;
+      'ss -ltnH') case \$id in 282) printf 'LISTEN 0 4096 0.0.0.0:8642 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:8765 0.0.0.0:*\n' ;;
+                               286) printf 'LISTEN 0 100 192.0.2.86:1883 0.0.0.0:*\n' ;; esac ;;
+      *ROUTER_API_KEY*) echo 'router-secret' ;;
+      *ROUTER_PORT*) ;;
+      *token_value*) cat '$tmp/ct-pve-token' 2>/dev/null || true ;;
+      *settings*provision.env*) cat '$tmp/ct-recorded' 2>/dev/null || true ;;
+      *install-target.sh*) printf '%s\n' "\$@" > '$tmp/guest-args'; exit \${FAKE_GUEST_STATUS:-0} ;;
+      *) ;;
+    esac ;;
+esac
+exit 0
+EOF
+chmod +x "$bin/pct"
+cat > "$bin/pveum" <<EOF
+#!/usr/bin/env bash
+echo "pveum \$*" >> '$log'
+case "\$1 \$2 \$3" in
+  'user list '*) echo '[]' ;;
+  'user token add') echo '{"full-tokenid": "osr-monitoring@pve!prometheus", "value": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}' ;;
+esac
+EOF
+chmod +x "$bin/pveum"
+printf '#!/usr/bin/env bash\necho "systemctl $*" >> %q\n[[ "$*" != "is-active --quiet osr-temperature-exporter.service" ]] || [[ -e %q ]]\n' "$log" "$tmp/temp-active" > "$bin/systemctl"
+printf '#!/usr/bin/env bash\necho pve1\n' > "$bin/hostname"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$bin/qm"
+printf '#!/usr/bin/env bash\nshift; exec "$@"\n' > "$bin/timeout"
+chmod +x "$bin"/*
+mkdir -p "$tmp/temp-etc"
+printf 'temperature-token\n' > "$tmp/temp-etc/token"
+printf '[Service]\nExecStart=/usr/bin/python3 /usr/local/libexec/osr-temperature-exporter.py --bind 192.0.2.1 --allow 192.0.2.80\n' > "$tmp/temp.service"
+touch "$tmp/temp-active"
+prov() {
+  out=$(env -i "PATH=$bin:$PATH" "${common[@]}" PVE_CONFIRM=false NONINTERACTIVE=true \
+        TEMP_EXPORTER_UNIT="$tmp/temp.service" TEMP_EXPORTER_DIR="$tmp/temp-etc" TEMP_EXPORTER_BIN="$tmp/exporter.py" \
+        "$@" "$bash_bin" "$tool" "${PROV_ARGS[@]}" 2>&1)
+}
+PROV_ARGS=()
+prov || fail 'create failed'
+fw=$(cat "$pve/firewall/290.fw")
+[[ $fw == *'policy_in: DROP'* && $fw == *'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3000 -log nolog # osr-monitoring-web'* &&
+   $fw == *'-dport 80 -log nolog # osr-monitoring-web'* ]] || fail "monitoring CT firewall: $fw"
+grep -q 'IN ACCEPT -source 192.0.2.90/32 -p tcp -dport 1883 -log nolog # osr-monitoring-probe' "$pve/firewall/286.fw" || fail 'no probe rule for the broker'
+grep -q '# osr-hcom-mqtt' "$pve/firewall/286.fw" || fail "the broker's own rule was lost"
+grep -q -- '-dport 8642 -log nolog # osr-monitoring-probe' "$pve/firewall/282.fw" || fail 'no probe rule for Hermes'
+! grep -q 'osr-monitoring-probe' "$pve/firewall/310.fw" || fail 'the stale probe rule stayed'
+args=$(cat "$tmp/guest-args")
+for want in MONITORING_IP=192.0.2.90 ROUTER_TARGET=192.0.2.80:8000 ROUTER_CT=280 TEMPERATURE_TARGET=192.0.2.1:9408 \
+            TEMPERATURE_NODE=pve1 PVE_API_HOST=192.0.2.1 PVE_NODE_HOSTS=pve1=192.0.2.1,pve2=192.0.2.2; do
+  [[ $args == *"$want"* ]] || fail "guest not given $want: $args"
+done
+setup=$pushed/290/root/osr-monitoring-setup
+[[ $(<"$setup/secrets/router-key") == router-secret ]] || fail 'router key not handed over'
+[[ $(<"$setup/secrets/pve-token") == aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee ]] || fail 'Proxmox token not handed over'
+[[ $(<"$setup/secrets/temperature-token") == temperature-token ]] || fail 'sensor token not handed over'
+grep -q '"service": "hermes-api"' "$setup/probes.json" || fail 'probe list not handed over'
+for f in install-target.sh install-state.sh alert-rules.yml dashboard-overview.json monitoring-ntfy.service requirements.lock; do
+  [[ -s $setup/$f ]] || fail "$f not pushed"
+done
+grep -q 'pveum acl modify / --tokens osr-monitoring@pve!prometheus --roles PVEAuditor' "$log" || fail 'token not given PVEAuditor'
+grep -q 'pveum user token add osr-monitoring@pve prometheus --privsep 1' "$log" || fail 'token not created with privilege separation'
+grep -qx '192.0.2.90' "$tmp/temp-etc/allow" || fail 'the temperature exporter does not allow this CT'
+grep -q -- '--allow-file' "$tmp/temp.service" || fail 'the temperature exporter unit does not read the allow file'
+grep -q 'ROUTER_CT_ID=280' "$pushed/290/etc/monitoring-target/provision.env" || fail 'provisioner choices not recorded'
+has 'Found 5 CTs to watch:'; has 'CT 286 firewall: probe rules for TCP 1883'
+pass 'a create run sets the firewalls, hands over the router key, a read-only Proxmox token and the sensor token'
+
+# Reconfigure: recorded settings are kept, the token is reused, and the access range can change.
+printf 'MONITORING_IP=192.0.2.90\nNTFY_PORT=8090\nNTFY_TOPIC=lab\nGRAFANA_VERSION=12.4.0\n' > "$tmp/ct-recorded"
+printf 'MONITORING_ACCESS_CIDR=192.0.2.0/24\nROUTER_CT_ID=\nPVE_EXPORTER=true\nTEMPERATURE=false\nMONITORING_PROBE_FIREWALL=true\nMONITORING_EXTRA_PROBES=nas=http://192.0.2.200:5000/\n' >> "$tmp/ct-recorded"
+printf 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n' > "$tmp/ct-pve-token"
+: > "$log"
+PROV_ARGS=(--reconfigure)
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ACCESS_CIDR=10.0.0.0/8 || fail 'reconfigure failed'
+args=$(cat "$tmp/guest-args")
+[[ $args == *NTFY_PORT=8090* && $args == *NTFY_TOPIC=lab* && $args == *GRAFANA_VERSION=12.4.0* ]] || fail "recorded settings not kept: $args"
+[[ $args == *'ROUTER_TARGET='$'\n'* && $args == *'TEMPERATURE_TARGET='$'\n'* ]] || fail "switched-off sources came back: $args"
+! grep -q 'token add' "$log" || fail 'the token was recreated instead of reused'
+grep -q '"service": "nas"' "$setup/probes.json" || fail 'recorded extra probe lost'
+grep -q 'IN ACCEPT -source 10.0.0.0/8 -p tcp -dport 8090 -log nolog # osr-monitoring-web' "$pve/firewall/290.fw" || fail 'access range not changed'
+! grep -q '192.0.2.0/24 -p tcp -dport 3000' "$pve/firewall/290.fw" || fail 'old access rule kept'
+pass 'a reconfigure keeps the recorded settings and token, and replaces only its own firewall rules'
+
+: > "$log"
+before=$(cat "$pve/firewall/290.fw")
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ACCESS_CIDR=172.16.0.0/12 FAKE_GUEST_STATUS=1 && fail 'a failed guest install succeeded'
+[[ $(cat "$pve/firewall/290.fw") == "$before" ]] || fail 'the firewall changed although the install failed'
+pass 'a failed reconfigure leaves the CT firewall as it was'
+
+PROV_ARGS=(--refresh-targets)
+rm -f "$setup/probes.json"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= || fail 'refresh failed'
+[[ $(cat "$tmp/guest-args") == *--refresh-probes* ]] || fail 'refresh did not run --refresh-probes'
+[[ -s $setup/probes.json && ! -e $setup/secrets/pve-token.new ]] || fail 'probe list not pushed'
+pass '--refresh-targets pushes a new probe list only'
+
+printf '%d monitoring provision checks passed\n' "$passed"

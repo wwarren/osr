@@ -15,7 +15,8 @@ capabilities and a load-spreading score. The router CT also runs Open WebUI,
 a LiteLLM fallback, health monitoring, and local Prometheus and Grafana. Optional `targets/` LXCs provide model
 servers, Gitea, Mattermost, Honcho memory, the Hermes, OpenClaw, OpenCode and DeepSeek
 Harness agent frameworks, Open Terminal and ComfyUI. Standalone MQTT and hcom tool
-targets coordinate the agent CTs, with optional Mattermost handoffs (§17.7).
+targets coordinate the agent CTs, with optional Mattermost handoffs (§17.7), and a
+standalone monitoring target watches all of them (§17.10).
 
 GPU workloads stay out of the router CT, configuration lives in a Gitea
 repository when available, and changes are applied with validation and
@@ -114,6 +115,7 @@ flowchart LR
 | Subscription gateway (`SUBSCRIPTION_GATEWAY_BASE_URL`) | Optional | Requests with `x-router-subscription: 1` get 502 |
 | MQTT broker (`:1883` or the TLS port) | Optional | Cross-CT hcom synchronization pauses; routing unaffected |
 | hcom relay and Mattermost observer | Optional | Coordination or handoff posts pause; the observer retries from its saved cursor |
+| Monitoring CT (Grafana `:3000`, ntfy `:80`) | Optional | No dashboards or phone alerts; nothing else changes |
 
 ---
 
@@ -430,7 +432,8 @@ tools/                      sync-embedded.py, update-router-services.sh, upgrade
                             setup-cluster-ssh.sh, setup-host-gpu.sh,
                             install-nvidia-driver.sh, update-gpu-drivers.sh,
                             install-{gitea,mattermost}.sh (--create-only forwarders),
-                            install-{mqtt,hcom}.sh (coordination provisioners, §17.7)
+                            install-{mqtt,hcom}.sh (coordination provisioners, §17.7),
+                            install-monitoring.sh, add-monitoring-host.sh (monitoring target, §17.10)
 tests/, .gitea/workflows/   tests and CI (§18)
 ```
 
@@ -605,6 +608,8 @@ service account before its venv is built.
 | 3001 | FreeLLMAPI dashboard and API | `0.0.0.0` in its CT | Router and `FREELLMAPI_ACCESS_CIDR` → FreeLLMAPI; FreeLLMAPI → cloud providers (outbound HTTPS) |
 | 3000 / 8065 | Gitea / Mattermost | CT addresses | Configuration repository / alerts and handoffs |
 | 1883, or 8883 for TLS | MQTT broker | `MQTT_BIND_IP` (CT IP; loopback for direct guest installs) | Relays → broker; inbound limited by `MQTT_CLIENT_CIDR` |
+| 3000 / 80 / 9090, 9095, 9115, 9221 | Monitoring: Grafana / ntfy (`NTFY_PORT`) / Prometheus, ntfy metrics, blackbox and Proxmox VE exporters | `0.0.0.0` / `0.0.0.0` / `127.0.0.1` in the monitoring CT | Browsers and phones from `MONITORING_ACCESS_CIDR`; monitoring CT → every probed service (a `# osr-monitoring-probe` rule in CTs that drop inbound), router `/metrics`, PVE API `:8006`, host temperature exporter `:9408` |
+| 9100 | node_exporter on hosts added with `add-host.sh` | The host's address towards the monitoring CT | Monitoring CT → host, basic authentication; opened for the CT only in ufw, firewalld or the Proxmox host firewall |
 
 With the router CT's firewall enabled, the installer accepts TCP 22, 8000 and
 the Open WebUI port from `API_ALLOW_CIDR` (SSH is included because enabling the
@@ -664,6 +669,7 @@ unchanged. No agent coordination API is added to the router.
 | OpenCode chat endpoint key | `/etc/opencode-target/api-key` (0600), `/etc/opencode-target/api.env` (root-only, read by systemd, with the server password); Open WebUI connection | Generated once in the CT and kept while the endpoint is off; the endpoint runs as `opencode-api` |
 | Hugging Face token (ComfyUI `klein-9b`) | Not kept: installer memory, a 0600 stage file and, during the guest step only, `/root/comfyui-target-deploy/hf-token` (0600) | Never in argv or the CT's environment; removed also on failure |
 | MQTT password and hcom relay key/group | `/etc/mqtt-target/relay.json` (0600 root); each CT's `/var/lib/osr-hcom/.osr-hcom/config.toml` (0600 `osr-hcom`; `hermes` in native mode) | Per-group topic ACL; private `pct` transfer; never committed |
+| Monitoring: Proxmox API token, router key, sensor token, ntfy and Grafana logins | `/etc/monitoring-target/pve.yml` (0600 root, `LoadCredential`), `/etc/monitoring-target/prometheus/` (0640 root:prometheus), `/etc/monitoring-target/secrets/` (0600), Grafana's contact point (0640 root:grafana) | Token `osr-monitoring@pve!prometheus` is `PVEAuditor` only, with privilege separation; ntfy denies anonymous access and Grafana's token may only publish to the alert topic |
 | Mattermost handoff webhook | `/etc/mattermost-target/agent-handoffs-webhook-url`, observer `/etc/osr-hcom/mattermost-webhook` (0600 root) | Given only to the observer via systemd `LoadCredential` |
 
 | Accepted risk | Mitigation |
@@ -753,6 +759,10 @@ coordination plane logs to `mosquitto.service` (broker),
 request) and `osr-hcom-mattermost.service` (observer). `osr-bus status`,
 `inbox` and `follow` go through the bus socket; `tui` is root-only. Handoff
 posts include local event IDs and use a channel distinct from health alerts.
+
+The router CT's Prometheus and Grafana see the router only. The monitoring
+target (§17.10) adds the rest: a probe of every service endpoint, the Proxmox
+VE API, the host sensors, and Grafana alert rules delivered through ntfy.
 
 ## 13. Key design decisions
 
@@ -1242,6 +1252,53 @@ record, firewall and startup command on failure. `tools/upgrade-all.sh`
 snapshots it only for a run that keeps its release (`FREELLMAPI_VERSION=keep`,
 so a CT following the pin is not replaced) and checks it by `/api/ping`.
 
+### 17.10 Monitoring (`targets/monitoring/`)
+
+A dedicated unprivileged Debian 13 CT (2 cores, 2 GB, 32 GB) runs Prometheus,
+the blackbox exporter and ntfy, which are pinned upstream release tarballs
+checked by SHA-256, and Grafana OSS from its apt repository. It also runs the
+Proxmox VE exporter, a hash-locked pip install. The host-side `discover.py`
+reads every CT configuration in the cluster and turns the CTs tagged
+`osr-router` or `osr-target` into a Prometheus `file_sd` list of service
+endpoints, using a catalog of the ports and health paths each target serves.
+
+- Primary endpoints are always probed.
+- Optional ones (agent dashboards, a second port) are probed only when the CT
+  listens on them.
+
+The provisioner gives the CT what it needs to scrape:
+
+- the router's key, for its `/metrics`;
+- a `PVEAuditor` API token with privilege separation, for every node, guest
+  and storage;
+- the token of the host's temperature exporter, after adding the CT to that
+  exporter's `--allow-file`.
+
+Grafana provisions four dashboards and 22 alert rules, for services down,
+model servers, stopped CTs, nodes, memory, disk, storage, router errors and
+latency, and heat. Its only contact point is a webhook to ntfy, with a token
+that may publish to the alert topic and nothing else. ntfy formats the
+message with its own `osr-grafana` template and denies anonymous clients.
+Phones subscribe as the read-only `alerts` user.
+
+The CT firewall admits Grafana and ntfy from `MONITORING_ACCESS_CIDR` only.
+Target CTs whose firewall drops inbound traffic get one marked rule per
+probed port from the monitoring CT, published with `pve-firewall-swap.pl`.
+
+Hosts outside the CTs are added with `add-host.sh`, which runs on the
+Proxmox host. It runs `host-agent.sh` on each host, over SSH or locally. The
+agent installs a SHA-256-pinned node_exporter that listens on the host's
+address towards the CT, behind basic authentication: the host keeps only the
+bcrypt hash of a password held in the CT. It adds GPU textfile metrics, and
+opens the port for the CT only in ufw, firewalld or the Proxmox host
+firewall. The host is then registered in the CT's `hosts.json` (job `node`),
+and `add-host.sh` waits for the first scrape.
+
+Each change is snapshotted and rolled back if a service stops answering.
+`--refresh-targets` replaces the probe list alone, and Prometheus rereads it
+without a restart. `tools/upgrade-all.sh` reconfigures the target after the
+other targets.
+
 ## 18. Verification and CI
 
 * `tests/run-tests.sh` runs every shell and pytest suite and every
@@ -1282,6 +1339,16 @@ so a CT following the pin is not replaced) and checks it by `/api/ping`.
   argument quoting, stdin handling, streamed `push`/`pull` without leftovers,
   offline and unreachable nodes, shared connections that never hold a caller's
   output, cluster-wide `list` and the guard against calling itself.
+* `monitoring-install` renders and checks every configuration file, then runs
+  the guest installer against a temporary root with stubbed apt, systemctl and
+  curl and fake release tarballs: install, unchanged rerun, rollbacks that
+  succeed or fail too, a failed first install, checksum refusal and probe
+  refresh. `monitoring-provision` covers discovery from fixture CT
+  configurations, the probe firewall rewrite and stubbed create, reconfigure
+  and refresh runs. `monitoring-host-agent` runs the host agent against a
+  temporary root (install, rollbacks, GPU metrics, ufw, firewalld and Proxmox
+  host firewall, uninstall) and `add-host.sh` against stubbed pct and ssh.
+  None of them runs Grafana or a real Proxmox host.
 * `hcom-install`, `mqtt-install`, `hcom-integration` and
   `mattermost-agent-handoffs` cover configuration, routing, file modes,
   snapshot restore, cursor/retry/reset behaviour and channel separation without
