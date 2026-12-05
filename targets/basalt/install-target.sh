@@ -462,13 +462,21 @@ install_cuda_toolkit() {
         die 'CUDA toolkit install did not expose nvcc; inspect the cuda-toolkit.sh output.'
 }
 
+# The models compiled into the engine. Basalt requires -DBASALT_MODELS since
+# 2026-11-25 (a configure without it stops); every pack this target serves is
+# the qwen4exp architecture (Qwen3.8-Flash-Next, Qwen4-35B-A3B), and building
+# only it skips the other models' sources and kernels. Commits from before the
+# option (2026-11-13) ignore it; qwen4exp is a valid id at every commit since.
+BASALT_BUILD_MODELS=qwen4exp
+
 # build_engine: create the venv, install the (light) Python deps, and build the
 # engine for compute capability 12.0 on CUDA 13.0+. Run as the service user so
 # the venv, build tree and bin/basalt are owned by it.
 build_engine() {
     if (( dry_run )); then
         printf '+ (as %s) python3 -m venv .venv; pip install -r requirements.txt\n' "$SERVICE_USER"
-        printf '+ (as %s) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 -DBUILD_TESTING=OFF\n' "$SERVICE_USER"
+        printf '+ (as %s) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 -DBUILD_TESTING=OFF -DBASALT_MODELS=%s\n' \
+            "$SERVICE_USER" "$BASALT_BUILD_MODELS"
         printf '+ (as %s) cmake --build build --parallel <nproc>\n' "$SERVICE_USER"
         return 0
     fi
@@ -500,9 +508,10 @@ build_engine() {
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CUDA_ARCHITECTURES=120 \
             -DBUILD_TESTING=OFF \
+            -DBASALT_MODELS="$3" \
             -DCMAKE_CUDA_COMPILER="$nvcc_bin"
         "$cmake_bin" --build build --parallel "$(nproc)"
-    ' _ "$BASALT_DIR" "$CUDA_VERSION"
+    ' _ "$BASALT_DIR" "$CUDA_VERSION" "$BASALT_BUILD_MODELS"
     [[ -x $BASALT_DIR/bin/basalt ]] || die 'The build did not produce an executable bin/basalt.'
     note "Engine built: $BASALT_DIR/bin/basalt"
 }
@@ -629,7 +638,8 @@ do_install() {
         printf '+ bash cuda-toolkit.sh (CUDA >= %s toolkit, user-space only)\n' "$CUDA_VERSION"
         printf '+ create the %s service account; add it to the groups of %s\n' "$SERVICE_USER" "$GPU_NODES"
         printf '+ git fetch --depth 1 %s %s into %s (as %s)\n' "$BASALT_URL" "${BASALT_COMMIT:-$BASALT_REF}" "$BASALT_DIR" "$SERVICE_USER"
-        printf '+ (as %s) python3 venv + pip install -r requirements.txt; cmake build for sm_120 on CUDA 13.0+\n' "$SERVICE_USER"
+        printf '+ (as %s) python3 venv + pip install -r requirements.txt; cmake build of %s for sm_120 on CUDA 13.0+\n' \
+            "$SERVICE_USER" "$BASALT_BUILD_MODELS"
         printf '+ download %s from %s into %s (resumable)\n' "$BASALT_MODEL" "$BASALT_HF_REPO" "$BASALT_DATA_DIR/models"
         printf '+ generate %s (the serve.server launcher, holding the API key)\n' "$run_script"
         printf '+ write %s/basalt.env (BASALT_RUN_SCRIPT) and %s/basalt.service\n' "$BASALT_ETC_DIR" "$UNIT_DIR"

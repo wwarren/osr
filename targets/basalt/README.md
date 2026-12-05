@@ -27,6 +27,9 @@ RAM (floor 64 GiB: the expert arena is pinned host RAM), 200 GiB disk.
 Basalt needs a Blackwell GPU (sm_120: RTX 50 or RTX PRO
 Blackwell), CUDA 13 and CMake 3.24+ (installed into its venv if the system's
 is older).
+The engine is built with `-DBASALT_MODELS=qwen4exp`, which Basalt requires
+since 2026-11-25: that architecture covers Qwen3.8-Flash-Next and
+Qwen4-35B-A3B, and leaving the other models out shortens the build.
 
 ## Requirements
 

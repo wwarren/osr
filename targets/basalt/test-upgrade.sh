@@ -54,9 +54,11 @@ stub python3 'if [[ $1 == -m && $2 == venv ]]; then
     exit 0
 fi
 exec /usr/bin/python3 "$@"'
-# cmake: the build fails on FAKE_BAD_COMMIT, otherwise writes bin/basalt.
+# cmake: like Basalt since 2026-11-25, a configure without -DBASALT_MODELS
+# stops; the build fails on FAKE_BAD_COMMIT, otherwise writes bin/basalt.
 stub cmake 'case $1 in
     --version) echo "cmake version 3.28.3" ;;
+    -S) [[ " $* " == *" -DBASALT_MODELS=qwen4exp "* ]] || { echo "CMake Error: BASALT_MODELS is not set" >&2; exit 1; } ;;
     --build) [[ $(< .git/HEAD) != "${FAKE_BAD_COMMIT:-none}" ]] || { rm -f .venv/rollback-marker; echo broken > runtime-from-failed-upgrade; echo "build failed" >&2; exit 1; }
              mkdir -p bin; printf "#!/bin/sh\n" > bin/basalt; chmod +x bin/basalt ;;
 esac
@@ -123,6 +125,8 @@ key=$(< "$etc/api-key")
 grep -q -- "$key" "$etc/installed-env" && fail 'the key is in the settings record'
 grep -q -- "$key" "$tmp_root/out" && fail 'the key was printed'
 pass 'a fresh install records its settings, without the key'
+grep -q '^cmake -S \. -B build .*-DBASALT_MODELS=qwen4exp ' "$log" || fail 'the engine was configured without -DBASALT_MODELS=qwen4exp'
+pass 'the engine build names its models (-DBASALT_MODELS=qwen4exp)'
 
 # A CT installed before the KV options existed has no KV keys in either
 # record. Its next run must keep the old fp16, all-VRAM behavior, backfill the

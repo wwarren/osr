@@ -152,7 +152,7 @@ has 'BASALT_MODEL=Qwen3.8-FN-UD-IQ2_XS.basalt'
 
 output=$(env -i "PATH=$PATH" bash "$guest" --dry-run 2>&1)
 has 'git fetch --depth 1 https://github.com/jesdga95/basalt.git main into /opt/basalt'
-has 'cmake build for sm_120 on CUDA 13.0+'
+has 'cmake build of qwen4exp for sm_120 on CUDA 13.0+'
 has 'systemctl enable basalt.service'
 has '/health to report loaded=true'
 
