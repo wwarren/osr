@@ -68,6 +68,13 @@ def main():
     def show(path):
         return git(repo, "show", f"FETCH_HEAD:{path}")
 
+    def show_optional(path):
+        try:
+            return subprocess.check_output(["git", "-c", f"safe.directory={repo}", "-C", str(repo), "show",
+                                            f"FETCH_HEAD:{path}"], stderr=subprocess.DEVNULL).decode("utf-8")
+        except subprocess.CalledProcessError:
+            return ""
+
     makefile = show("c/Makefile")
     for line in ("PREFIX     ?= /usr/local", "BINDIR     ?= $(PREFIX)/bin",
                  "LIBEXECDIR ?= $(PREFIX)/libexec/colibri", "CUDA_HOME ?= /usr/local/cuda",
@@ -173,7 +180,8 @@ def main():
                   f"{model_id}: served id {fields.get('SERVED')!r} != the registry's {served and served.group(1)!r}")
         if entry.revision != "main":
             check(fields["REVISION"] == entry.revision, f"{model_id}: pin {fields['REVISION']} != upstream's {entry.revision}")
-        check(not entry.include, f"{model_id}: the catalog now has includes, which install-target.sh does not pass")
+        check(fields.get("INCLUDE", "").split() == list(entry.include),
+              f"{model_id}: includes {fields.get('INCLUDE')} != catalog {entry.include}")
         check(fields.get("EXCLUDE", "").split() == list(entry.exclude),
               f"{model_id}: excludes {fields.get('EXCLUDE')} != catalog {entry.exclude}")
         post = ",".join(f"{tool}:{creates}" for tool, creates in entry.post_install)
@@ -187,26 +195,15 @@ def main():
                   f"c/tools/{tool}.py imports beyond the standard library: {sorted(imported - set(sys.stdlib_module_names))}")
             check("sys.argv" in source or "argparse" in source, f"c/tools/{tool}.py no longer takes the model folder")
     check("$(LIBEXECDIR)/tools/" in install, "make install no longer installs tools/ (the post-download steps)")
-    # The dashboard (COLIBRI_DASHBOARD): built from web/ with npm ci (its
-    # lockfile), copied by make install next to openai_server.py, served by
-    # coli serve at / without a key, and talking to <origin>/v1 with the key
-    # typed into it. install-target.sh's node_ok accepts ^20.19.0 || >=22.12.0.
-    lock = json.loads(show("web/package-lock.json"))
-    wanted = {"^20.19.0 || >=22.12.0", "^20.0.0 || ^22.0.0 || >=24.0.0", ">=16.20.0", ">= 12.0.0", ">=18", ">=20", ">=14", None}
-    engines = {name: spec.get("engines", {}).get("node") if isinstance(spec.get("engines"), dict) else None
-               for name, spec in lock.get("packages", {}).items()
-               if name in ("node_modules/vite", "node_modules/rolldown", "node_modules/@vitejs/plugin-react",
-                           "node_modules/typescript", "node_modules/@tailwindcss/vite")}
-    check(engines.get("node_modules/vite") == "^20.19.0 || >=22.12.0" and set(engines.values()) <= wanted,
-          f"the dashboard build now needs another Node.js: {engines}; update node_ok in install-target.sh")
-    check('"build": "tsc -b && vite build"' in show("web/package.json"), "web/package.json's build script changed")
-    check("cp -R ../web/dist/. $(DESTDIR)$(LIBEXECDIR)/web/dist/" in install,
-          "make install no longer copies web/dist next to openai_server.py")
-    server_source = show("c/openai_server.py")
-    check('Path(__file__).resolve().parent / "web" / "dist"' in server_source and "def serve_static" in server_source
-          and 'path.startswith("/v1/")' in server_source, "coli serve no longer serves the dashboard beside it")
-    check("`${window.location.origin}/v1`" in show("web/src/App.tsx"),
-          "the dashboard no longer talks to the server that served it")
+    # The dashboard (COLIBRI_DASHBOARD) was colibri's web/ app, built with npm
+    # and served by coli serve at /. Since 2026-12 colibri has no web/: its chat
+    # UI is ui/ (no build), a server of its own beside the gateway (coli ui /
+    # coli web on the gateway's port + 790). build_dashboard installs without a
+    # dashboard when the checkout has no web/package-lock.json, so this pin
+    # serves the API only; the new UI is not run by this target.
+    check(not show_optional("web/package-lock.json"), "colibri has web/ again: check the dashboard build")
+    check("$(LIBEXECDIR)/ui/" in install and "def cmd_ui(a):" in coli,
+          "colibri's chat UI is no longer ui/ started by coli ui")
     # An image model is a diffusers pipeline (model_index.json at its root): the
     # launcher keys on that file to leave --gpu off, since the image family has
     # no accelerator lane and coli refuses --gpu for it.
@@ -215,11 +212,13 @@ def main():
     registry_source = show("c/family_registry.py")
     image_family = registry_source[registry_source.index('id="qwen_image"'):]
     image_family = image_family[:image_family.index("FamilyDescriptor(")]
-    check("supports_accelerator=False" in image_family, "the image family now has a GPU lane: pass --gpu to it")
+    # The launcher passes --gpu to an image model only when this descriptor
+    # says True (colibri_image_gpu); coli still refuses it for a family without.
+    check("supports_accelerator=True" in image_family, "the image family lost its GPU lane: colibri_image_gpu decides --gpu")
     check("not family.supports_accelerator" in show("c/coli") and "--gpu is unavailable" in show("c/coli"),
           "coli no longer refuses --gpu for a CPU-only family")
     downloader = show("c/setup_download.py")
-    for signature in ("def hf_token():", "def list_repo_files(repo, revision=",
+    for signature in ("def hf_token():", 'def list_repo_files(repo, revision="main", *, include=(), exclude=(),',
                       "def bytes_present(model_dir, files", "def download_repo(repo, revision, model_dir, files, *, token=None, progress=None",
                       "def is_complete(model_dir", "class DownloadError("):
         check(signature in downloader, f"setup_download.py lacks: {signature}")

@@ -128,7 +128,7 @@ plan "${gpu[@]}" STRATA_KV=q4_0
 has 'STRATA_KV=q4_0'
 plan "${gpu[@]}" STRATA_CONTEXT=8192
 has 'STRATA_KV=int8'; has 'STRATA_MESSAGE_CACHE=false'
-reject 'STRATA_KV must be int8, k8v4 or q4_0' STRATA_KV=q8
+reject 'STRATA_KV=q8 does not fit the qwen family; choose one of: int8, k8v4, q4_0.' STRATA_KV=q8
 
 # The message cache: off unless chosen; a preset is passed on.
 plan
@@ -147,9 +147,15 @@ ask() {
     }
     passed=$((passed + 1))
 }
-ask '\n\n\n' STRATA_CONTEXT=32768
-has '== Strata model =='
-has 'STRATA_MODEL=IQ2_XS'
+ask '\n\n\n\n' STRATA_CONTEXT=32768
+has '== Strata model family =='
+has '1) qwen - Qwen3.8-Flash-Next'
+has '12) qwen4-35b-a3b - Qwen4-35B-A3B, its own engine'
+has 'Strata family [Enter: qwen]:'
+has '== Strata qwen size =='
+has '2) IQ2_XS - about 48 GB of RAM'
+has 'Strata size [Enter: IQ2_XS]:'
+has 'STRATA_FAMILY=qwen'; has 'STRATA_MODEL=IQ2_XS'
 has '== Strata settings =='
 has 'Suggested: k8v4 for 12 GB and 16 GB cards, int8 for 24 GB and 32 GB cards;'
 has "int8 on any card when the cache fits in the CT's RAM (from a 64K context)."
@@ -157,14 +163,53 @@ has 'This CT: k8v4 (its 16311 MiB GPU'
 has 'KV cache (int8, k8v4 or q4_0) [k8v4]:'
 has 'Message cache for agents that rewrite their last message [y/N]:'
 has 'STRATA_KV=k8v4'; has 'STRATA_MESSAGE_CACHE=false'
-ask '\nq8\nint8\ny\n' STRATA_CONTEXT=32768
+ask '\n\nq8\nint8\ny\n' STRATA_CONTEXT=32768
 has 'Choose int8, k8v4 or q4_0.'
 has 'STRATA_KV=int8'; has 'STRATA_MESSAGE_CACHE=true'
-ask '2\n\n\n' STRATA_CONTEXT=32768
+ask '\n1\n\n\n' STRATA_CONTEXT=32768
 has 'STRATA_MODEL=Q2_0'
-ask '\n\n' STRATA_MODEL=IQ3_S STRATA_CONTEXT=262144 MEMORY_MB=90112
+ask '\n\n\n' STRATA_MODEL=IQ3_S STRATA_CONTEXT=262144 MEMORY_MB=90112
 has "This CT: int8 (at this context the cache is kept in the CT's RAM with only a 32K window on the GPU)."
 has 'KV cache (int8, k8v4 or q4_0) [int8]:'
+
+# The other families (families.sh): a family menu, then its sizes; their own
+# KV formats with auto as the default, nothing asked where the engine has none,
+# and no message cache (a Flash-Next engine setting).
+ask '12\n\n\n'
+has '== Strata qwen4-35b-a3b size =='
+has '13) GSQ-RCO-IQ3_S - about 39 GB of RAM'
+has 'KV cache (auto, int8, k8v4, q4_0, fp8, fp16) [auto]:'
+lacks 'Message cache for agents'
+has 'STRATA_FAMILY=qwen4-35b-a3b'; has 'STRATA_MODEL=Compact'; has 'STRATA_KV=auto'; has 'STRATA_MESSAGE_CACHE=false'
+ask 'inkling-2-mini\n3\nk8v8\n'
+has 'STRATA_MODEL=SQ-10'; has 'STRATA_KV=k8v8'
+ask 'ling-3.2-air\n\n'
+lacks 'KV cache ('
+has 'STRATA_MODEL=SQ-96'; has 'STRATA_KV=auto'
+plan STRATA_FAMILY=qwen4-35b-a3b
+has 'STRATA_FAMILY=qwen4-35b-a3b'; has 'STRATA_MODEL=Compact'; has 'STRATA_KV=auto'; has 'STRATA_MESSAGE_CACHE=false'
+has 'qwen4-35b-a3b Compact (Qwen4-35B-A3B), about 24 GB of RAM'
+lacks 'Warning:'
+plan STRATA_FAMILY=qwen36 STRATA_KV=fp8
+has 'STRATA_MODEL=UD-Q4_K_XL'; has 'STRATA_KV=fp8'
+plan "${gpu[@]}" STRATA_FAMILY=hy4-flash STRATA_CONTEXT=262144 MEMORY_MB=131072
+has 'STRATA_MODEL=SQ-64'; has 'STRATA_KV=auto'   # not the Flash-Next streaming rule
+plan STRATA_FAMILY=hy4-flash STRATA_MODEL=Q4_K_M_MTP_Q8_0 ROOTFS_GB=120
+has 'wants about 128 GB of RAM'
+has 'set ROOTFS_GB to at least 158'
+plan STRATA_FAMILY=unsloth STRATA_MODEL=Q8_0 ROOTFS_GB=200
+has 'unsloth Q8_0 wants about 136 GB of RAM by setup'"'"'s estimate and the CT gets 65536 MiB'
+lacks 'set ROOTFS_GB'
+plan STRATA_FAMILY=ling-3.2-air
+has 'STRATA_MODEL=SQ-96'; has 'STRATA_FAMILY=ling-3.2-air'
+plan STRATA_FAMILY=newer-family STRATA_MODEL=X1
+has 'STRATA_KV=int8'; has 'newer-family X1 (not in families.sh)'
+reject 'families.sh has no sizes for STRATA_FAMILY=newer-family' STRATA_FAMILY=newer-family
+reject 'STRATA_KV=k8v4 does not fit the qwen36 family; choose one of: auto, fp16, fp8.' STRATA_FAMILY=qwen36 STRATA_KV=k8v4
+reject 'STRATA_KV=auto does not fit the qwen family' STRATA_KV=auto
+reject 'is a Qwen3.8-Flash-Next engine setting' STRATA_FAMILY=qwen36 STRATA_MESSAGE_CACHE=true
+plan
+has 'families.sh /root/strata-target-deploy/families.sh'
 
 plan GPU_GID=1000
 has 'path=/dev/nvidia0\,gid=1000\,mode=0660'
@@ -231,7 +276,19 @@ has '[--kv k8v4]'
 if output=$(env -i "PATH=$PATH" STRATA_KV=q8 bash "$guest" --dry-run 2>&1); then
     printf 'FAIL accepted STRATA_KV=q8\n' >&2; exit 1
 fi
-has 'STRATA_KV must be int8, k8v4 or q4_0'
+has 'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8'
+passed=$((passed + 1))
+
+output=$(env -i "PATH=$PATH" STRATA_FAMILY=qwen4-35b-a3b bash "$guest" --dry-run 2>&1)
+has '[--family qwen4-35b-a3b] --model Compact [--context 65536] [--vision no]'   # auto: no --kv
+output=$(env -i "PATH=$PATH" STRATA_FAMILY=ling-3.2-air bash "$guest" --dry-run 2>&1)
+has '[--family ling-3.2-air] --model SQ-96'
+output=$(env -i "PATH=$PATH" STRATA_FAMILY=inkling-2-mini STRATA_KV=fp8 bash "$guest" --dry-run 2>&1)
+has '[--family inkling-2-mini] --model SQ-20 [--context 65536] [--kv fp8]'
+if output=$(env -i "PATH=$PATH" STRATA_FAMILY=newer-family bash "$guest" --dry-run 2>&1); then
+    printf 'FAIL a family families.sh does not list was planned without STRATA_MODEL\n' >&2; exit 1
+fi
+has 'families.sh has no default size for STRATA_FAMILY=newer-family; set STRATA_MODEL too.'
 passed=$((passed + 1))
 
 output=$(env -i "PATH=$PATH" STRATA_FAMILY=coder bash "$guest" --dry-run 2>&1)

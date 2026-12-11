@@ -80,6 +80,66 @@ reject 'BASALT_VRAM_RESERVE_MIB' BASALT_VRAM_RESERVE_MIB=127
 plan BASALT_VRAM_RESERVE_MIB=2048
 has 'BASALT_VRAM_RESERVE_MIB=2048'
 reject 'cannot be combined' BASALT_KV=k8v4 BASALT_KV_RESIDENT=32768
+
+# The engine build list: qwen4exp by default; DeepSeek-V4.1-Flash needs
+# deepseek41, its own fp8 cache (BASALT_KV=fp16) and no streaming.
+plan BASALT_MODEL=UD-IQ3_XXS
+has 'Engine models'
+has 'BASALT_BUILD_MODELS=qwen4exp'
+deepseek=(BASALT_HF_REPO=https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1017-Basalt
+          BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt BASALT_ALIAS=deepseek-v4.1-flash)
+plan "${deepseek[@]}" BASALT_BUILD_MODELS=qwen4exp,deepseek41 ROOTFS_GB=300
+has 'qwen4exp, deepseek41'
+has 'BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt'
+has 'deepseek41'
+lacks 'Warning: DeepSeek'
+plan "${deepseek[@]}" BASALT_BUILD_MODELS=all ROOTFS_GB=300
+has 'BASALT_BUILD_MODELS=all'
+reject 'needs the deepseek41 architecture' "${deepseek[@]}" ROOTFS_GB=300
+has 'BASALT_BUILD_MODELS=qwen4exp,deepseek41'
+reject 'needs the qwen4exp architecture' BASALT_BUILD_MODELS=deepseek41
+reject 'takes no BASALT_KV=int8' "${deepseek[@]}" BASALT_BUILD_MODELS=deepseek41 BASALT_KV=int8 ROOTFS_GB=300
+reject 'does not stream its KV cache' "${deepseek[@]}" BASALT_BUILD_MODELS=deepseek41 BASALT_KV_RESIDENT=32768 BASALT_CONTEXT=65536 ROOTFS_GB=300
+reject 'BASALT_BUILD_MODELS must be' BASALT_BUILD_MODELS='Qwen4exp'
+reject 'BASALT_BUILD_MODELS must be' BASALT_BUILD_MODELS='qwen4exp;;deepseek41'
+# Hy4-flash: fp16 or fp8, several requests, no streaming.
+hy4=(BASALT_HF_REPO=https://huggingface.co/jesdga/Hy4-flash-Basalt BASALT_MODEL=Hy4-flash-NVFP4.basalt
+     BASALT_ALIAS=hy4-flash BASALT_BUILD_MODELS=qwen4exp,hy4flash)
+plan "${hy4[@]}" BASALT_KV=fp8 BASALT_PARALLEL=4
+has 'qwen4exp, hy4flash'
+has 'BASALT_KV=fp8'
+has 'BASALT_PARALLEL=4'
+lacks 'Warning: Hy4'
+reject 'takes no BASALT_KV=int8: use fp16 or fp8' "${hy4[@]}" BASALT_KV=int8
+reject 'does not stream its KV cache' "${hy4[@]}" BASALT_CONTEXT=65536 BASALT_KV_RESIDENT=32768
+reject 'needs the hy4flash architecture' "${hy4[@]}" BASALT_BUILD_MODELS=qwen4exp
+# Gemma 4: fp16 or fp8, up to 262,144 tokens.
+gemma=(BASALT_HF_REPO=https://huggingface.co/jesdga/Gemma-4-Basalt BASALT_MODEL=Gemma-4-26B-A4B-it-NVFP4-F8.basalt
+       BASALT_ALIAS=gemma-4-26b-a4b BASALT_BUILD_MODELS=gemma4)
+plan "${gemma[@]}" BASALT_KV=fp8 BASALT_CONTEXT=262144
+has 'BASALT_CONTEXT=262144'
+has 'BASALT_BUILD_MODELS=gemma4'
+reject 'takes at most 262144 context tokens' "${gemma[@]}" BASALT_CONTEXT=262145
+reject 'takes no BASALT_KV=q4_0' "${gemma[@]}" BASALT_KV=q4_0
+# GLM-5.3-Flash (converted locally): fp16 only, one request at a time.
+glm=(BASALT_HF_REPO=https://huggingface.co/example/glm-local BASALT_MODEL=GLM5.3-Flash-UD-IQ1_S.basalt
+     BASALT_ALIAS=glm-5.3-flash BASALT_BUILD_MODELS=glm5next)
+plan "${glm[@]}"
+has 'BASALT_MODEL=GLM5.3-Flash-UD-IQ1_S.basalt'
+has 'glm5next'
+reject 'runs one request at a time: set BASALT_PARALLEL=1' "${glm[@]}" BASALT_PARALLEL=2
+reject 'takes no BASALT_KV=fp8: use fp16' "${glm[@]}" BASALT_KV=fp8
+# fp8 is for the models that take it; an unrecognised pack is not checked.
+reject 'takes no BASALT_KV=fp8: use fp16 or int8 or q4_0 or k8v4' BASALT_MODEL=UD-IQ3_XXS BASALT_KV=fp8
+plan BASALT_MODEL=custom.basalt BASALT_HF_REPO=https://huggingface.co/example/custom BASALT_KV=fp8 BASALT_PARALLEL=2
+has 'BASALT_KV=fp8'
+reject 'BASALT_KV must be' BASALT_KV=fp4
+
+# A pack larger than the planned disk is a warning, not a refusal.
+plan "${deepseek[@]}" BASALT_BUILD_MODELS=deepseek41
+has 'Warning: DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt is about 243 GiB'
+has 'ROOTFS_GB of at least 273'
+has 'pct create'
 plan BASALT_CONTEXT=131072 BASALT_KV=int8 BASALT_KV_RESIDENT=32768
 has 'BASALT_KV=int8'
 has 'BASALT_KV_RESIDENT=32768'
@@ -135,6 +195,21 @@ has 'BASALT_MODEL=Qwen3.8-FN-UD-IQ2_XS.basalt'
 # The CT installer carries the host's KV RAM estimate; the copies must match,
 # and so must its expert table.
 shared_block() { sed -n '/^# BEGIN shared KV RAM estimate$/,/^# END shared KV RAM estimate$/p' "$1"; }
+# The pack architecture table and its checks are the same in both scripts.
+arch_block() { sed -n '/^# BEGIN shared pack architecture$/,/^# END shared pack architecture$/p' "$1"; }
+[[ -n $(arch_block "$here/model-select.sh") && $(arch_block "$here/model-select.sh") == "$(arch_block "$guest")" ]] ||
+    { echo 'FAIL the pack architecture block differs between model-select.sh and install-target.sh' >&2; exit 1; }
+for case in 'Qwen3.8-FN-UD-IQ3_XXS.basalt qwen4exp' 'Qwen4-35B-A3B.basalt qwen4exp' \
+            'DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt deepseek41' 'Hy4-flash-NVFP4.basalt hy4flash' \
+            'Hy4-flash-Hybrid-Q5_K-Q4_K.basalt hy4flash' 'Gemma-4-26B-A4B-it-NVFP4-F8.basalt gemma4' \
+            'Gemma-4-12B-it-F8.basalt gemma4' 'GLM5.3-Flash-UD-IQ1_S.basalt glm5next' \
+            'GLM-5.3-Flash-NVFP4.basalt glm5next' 'custom.basalt '; do
+    [[ $(basalt_pack_arch "${case%% *}") == "${case#* }" ]] || { echo "FAIL architecture of ${case%% *}" >&2; exit 1; }
+done
+[[ $(basalt_pack_file_gib UD-IQ3_XXS) == 82 && $(basalt_pack_file_gib Qwen3.8-FN-Q8_0.basalt) == 179 &&
+   $(basalt_pack_file_gib DeepSeek-V4.1-Flash-1017-NVFP4.basalt) == 399 && $(basalt_pack_file_gib Hy4-flash-NVFP4.basalt) == 148 &&
+   $(basalt_pack_file_gib Gemma-4-31B-it-NVFP4-F8.basalt) == 25 && -z $(basalt_pack_file_gib custom.basalt) ]] ||
+    { echo 'FAIL pack file sizes' >&2; exit 1; }
 [[ -n $(shared_block "$here/model-select.sh") && $(shared_block "$here/model-select.sh") == "$(shared_block "$guest")" ]] ||
     { echo 'FAIL the KV RAM estimate in install-target.sh differs from model-select.sh' >&2; exit 1; }
 source <(sed -n '/^basalt_pack_experts_mib() {/,/^}/p' "$guest")
@@ -211,6 +286,26 @@ grep -q '^ProtectSystem=strict$' "$unit"
 grep -q '^CapabilityBoundingSet=$' "$unit"
 grep -q '^PrivateDevices=false$' "$unit"
 grep -q '^LimitMEMLOCK=infinity$' "$unit"
+
+# The CT installer checks the other architectures the same way.
+output=$(env -i "PATH=$PATH" BASALT_MODEL=Gemma-4-12B-it-F8.basalt BASALT_BUILD_MODELS=gemma4 BASALT_KV=fp8 bash "$guest" --dry-run 2>&1)
+has 'cmake build of gemma4 for sm_120'
+if output=$(env -i "PATH=$PATH" BASALT_MODEL=GLM5.3-Flash-UD-IQ1_S.basalt BASALT_BUILD_MODELS=glm5next BASALT_PARALLEL=2 bash "$guest" --dry-run 2>&1); then
+    printf 'FAIL the guest accepted GLM with BASALT_PARALLEL=2\n%s\n' "$output" >&2; exit 1
+fi
+has 'runs one request at a time'
+
+# The CT installer builds the list it is given and checks DeepSeek's limits.
+output=$(env -i "PATH=$PATH" BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt BASALT_BUILD_MODELS=qwen4exp,deepseek41 bash "$guest" --dry-run 2>&1)
+has 'cmake build of qwen4exp;deepseek41 for sm_120'
+for bad in 'BASALT_BUILD_MODELS=qwen4exp|needs the deepseek41 architecture' \
+           'BASALT_BUILD_MODELS=deepseek41 BASALT_KV=q4_0|takes no BASALT_KV=q4_0'; do
+    # shellcheck disable=SC2086  # the case's settings, split on purpose
+    if output=$(env -i "PATH=$PATH" BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt ${bad%%|*} bash "$guest" --dry-run 2>&1); then
+        printf 'FAIL the guest accepted %s\n%s\n' "${bad%%|*}" "$output" >&2; exit 1
+    fi
+    has "${bad#*|}"
+done
 
 # The CT installer: six-digit context, and a KV streaming report on a rerun
 # that turns it on (its warning depends on this machine's memory).

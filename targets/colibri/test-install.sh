@@ -395,6 +395,21 @@ sh "$run_script" > "$tmp_root/run.out" 2>&1
 grep -q -- '--auto-tier$' "$tmp_root/run.out" || fail "a CUDA launcher passes --gpu to an image model: $(cat "$tmp_root/run.out")"
 rm -f -- "$COLIBRI_MODEL_DIR/model_index.json"
 pass 'a CUDA launcher gives chat models the GPU and leaves an image model (no CUDA lane) on the CPU'
+# A newer checkout gives the image family a GPU lane: --gpu auto for it too.
+mkdir -p "$COLIBRI_DIR/c"
+printf '    FamilyDescriptor(\n        id="qwen_image",\n        supports_accelerator=True,\n    ),\n' > "$COLIBRI_DIR/c/family_registry.py"
+generate_run_script || fail 'generate_run_script failed for cuda with an image GPU lane'
+: > "$COLIBRI_MODEL_DIR/model_index.json"
+sh "$run_script" > "$tmp_root/run.out" 2>&1
+grep -q -- '--auto-tier --gpu auto$' "$tmp_root/run.out" || fail "a checkout with an image GPU lane leaves the image model on the CPU: $(cat "$tmp_root/run.out")"
+rm -f -- "$COLIBRI_MODEL_DIR/model_index.json"
+printf '    FamilyDescriptor(\n        id="qwen_image",\n        supports_accelerator=False,\n    ),\n' > "$COLIBRI_DIR/c/family_registry.py"
+generate_run_script || fail 'generate_run_script failed for cuda without an image GPU lane'
+: > "$COLIBRI_MODEL_DIR/model_index.json"
+sh "$run_script" > "$tmp_root/run.out" 2>&1
+grep -q -- '--auto-tier$' "$tmp_root/run.out" || fail "an older checkout passes --gpu to an image model: $(cat "$tmp_root/run.out")"
+rm -f -- "$COLIBRI_MODEL_DIR/model_index.json" "$COLIBRI_DIR/c/family_registry.py"
+pass 'the image model gets --gpu exactly when the checkout gives its family a GPU lane'
 colibri_backend=vulkan
 generate_run_script || fail 'generate_run_script failed for vulkan'
 grep -qx 'export COLI_VULKAN=1' "$run_script" || fail 'a Vulkan launcher leaves the GPU off (COLI_VULKAN)'

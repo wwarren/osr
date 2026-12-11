@@ -197,7 +197,7 @@ plan COLIBRI_MODEL_ID=qwen36-35b
 has 'Qwen3.6-35B-A3B (23.1 GB) from Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64'
 has 'COLIBRI_MODEL_ID=qwen36-35b'
 plan COLIBRI_MODEL_ID=qwen3-coder-30b MEMORY_MB=8192 GPU_DEVICES=
-has 'Qwen3-Coder-30B-A3B (19.4 GB)'
+has 'Qwen3-Coder-30B-A3B int4 (19.4 GB)'
 reject 'qwen36-35b does not fit this CT: needs 10 GiB RAM' COLIBRI_MODEL_ID=qwen36-35b MEMORY_MB=8192
 # The model goes on the root disk: a model larger than it is refused, a larger
 # root disk takes it. Every catalog ID is accepted where it fits.
@@ -219,9 +219,10 @@ plan COLIBRI_MODEL_ID=none
 lacks 'Colibri suggestion'; has 'COLIBRI_MODEL_ID= '; has 'none is downloaded'
 reject 'COLIBRI_MODEL_ID must be' COLIBRI_MODEL_ID=unknown
 plan
-has 'COLIBRI_DASHBOARD=true'; has 'Dashboard: http://<CT address>:8080/ while a model is served'
+has 'COLIBRI_DASHBOARD=true'; has 'Dashboard: the tested colibri has none (its chat UI is now coli ui'
+has 'only with a colibri from before 2026-12'
 plan COLIBRI_DASHBOARD=false
-has 'COLIBRI_DASHBOARD=false'; has 'none (API only)'; lacks 'Dashboard: http://'
+has 'COLIBRI_DASHBOARD=false'; has 'none (API only)'; lacks 'Dashboard: the tested'
 reject 'COLIBRI_DASHBOARD must be true or false' COLIBRI_DASHBOARD=yes
 plan COLIBRI_HOST=127.0.0.1 COLIBRI_ALLOWED_HOST=colibri.internal,192.0.2.80 COLIBRI_PORT=11434
 has 'COLIBRI_HOST=127.0.0.1'; has 'COLIBRI_ALLOWED_HOST=colibri.internal\,192.0.2.80'
@@ -331,7 +332,7 @@ reconf_reject() {
 }
 reconf FAKE_MANIFEST=$coder COLIBRI_MODEL_ID=glm-5.3 FAKE_FREE=600000000000
 has 'Colibri: change the model of CT 280'; has '65536 MiB, cuda, 598 GB free for the model'
-has 'Served now                 Qwen3-Coder-30B-A3B (19.4 GB) in /srv/models/colibri'
+has 'Served now                 Qwen3-Coder-30B-A3B int4 (19.4 GB) in /srv/models/colibri'
 has 'serve GLM-5.3 (419.3 GB from Justvugg/GLM-5.3-colibri-int4-g64@3930f4bb756e)'
 has '/root/colibri-target-deploy/model-select.sh --perms 0644'
 has 'env NONINTERACTIVE=true COLIBRI_MODEL_ID=glm-5.3 bash /root/colibri-target-deploy/install-target.sh --model'
@@ -362,41 +363,69 @@ reconf_reject 'COLIBRI_MODEL_ID must be one of' COLIBRI_MODEL_ID=bogus
 
 # The menu: numbers, IDs, fit refusals and Enter (driven through model-select.sh).
 menu_out=$( (source "$here/model-select.sh"; COLIBRI_MODEL_ID=''
-    colibri_choose_model 65536 cuda /m true 200000000000 qwen3-coder-30b <<< $'8\nnope\n3'
+    colibri_choose_model 65536 cuda /m true 200000000000 qwen3-coder-30b <<< $'23\nnope\n17'
     printf 'chosen=%s\n' "$COLIBRI_MODEL_ID") 2>&1)
 output=$menu_out
-has 'r) remove it'; has '0) keep the current model: Qwen3-Coder-30B-A3B (19.4 GB)'
+has 'r) remove it'; has '0) keep the current model: Qwen3-Coder-30B-A3B int4 (19.4 GB)'
 has 'glm-5.2 does not fit this CT: needs 429.3 GB disk. Pick another'
 has 'Answer a number from the list'; has 'chosen=deepseek-v4-flash-reap'
-has '1) qwen3-coder-30b         Qwen3-Coder-30B-A3B             19.4 GB  RAM   8- 18 GiB  fits (current)'
-has '12) qwen-image-2.1'
+has '11) qwen3-coder-30b         Qwen3-Coder-30B-A3B int4          19.4 GB  RAM   8- 18 GiB  fits (current)'
+has '29) qwen-image-2.1'
+# The newer catalog's small models, GGUF quantizations and Turbo are offered too.
+has '1) bonsai-4b               Ternary-Bonsai-2-4B Q2_0          1.21 GB'
+has '14) qwen4-35b               Qwen4-35B-A3B UD-Q4_K_XL         37.14 GB'
+has '27) kimi-k3.1-pro'; has '28) qwen-image-2.1-turbo'
 output=$( (source "$here/model-select.sh"; COLIBRI_MODEL_ID=''
     colibri_choose_model 8192 cpu /m true '' '' <<< ''; printf 'chosen=[%s]\n' "$COLIBRI_MODEL_ID") 2>&1)
 has '0) none: download nothing'; has 'chosen=[]'
-has 'qwen3-coder-30b         Qwen3-Coder-30B-A3B             19.4 GB  RAM   8- 18 GiB  fits, tight (best with 18 GiB) (suggested)'
+has 'qwen3-coder-30b         Qwen3-Coder-30B-A3B int4          19.4 GB  RAM   8- 18 GiB  fits, tight (best with 18 GiB) (suggested)'
 # The menu is grouped by type, with a suggestion in each group the CT can run.
 has 'Chat, runs from RAM'; has 'Chat, large: the dense part stays in RAM'
 has 'Images: text to picture on POST /v1/images/generations, not chat; on this CT the CPU draws them'
-has 'qwen-image-2.1          Qwen-Image-2.1                  33.1 GB  RAM  12- 18 GiB  needs 12 GiB RAM; non-commercial licence'
+has 'qwen-image-2.1          Qwen-Image-2.1                    33.1 GB  RAM  12- 18 GiB  needs 12 GiB RAM; non-commercial licence'
 output=$( (source "$here/model-select.sh"; colibri_model_menu 65536 cuda 400000000000 '') 2>&1)
-has 'on this CT the CPU draws them (colibri'"'"'s image engine has no CUDA lane)'
-has 'qwen-image-2.1          Qwen-Image-2.1                  33.1 GB  RAM  12- 18 GiB  fits (suggested); CPU only here (no CUDA lane); non-commercial licence'
-has 'mimo-v2.6-flash         MiMo-V2.6 Flash                171.8 GB  RAM  32- 52 GiB  fits; CPU only here (no CUDA lane)'
-has 'glm-5.3                 GLM-5.3                        419.3 GB  RAM  16- 24 GiB  needs 419.3 GB disk'
+has 'on this CT the GPU draws them (CUDA)'
+has 'qwen-image-2.1-turbo    Qwen-Image-2.1-Turbo              32.5 GB  RAM  12- 18 GiB  fits (suggested); non-commercial licence'
+has 'qwen-image-2.1          Qwen-Image-2.1                    33.1 GB  RAM  12- 18 GiB  fits; non-commercial licence'
+has 'mimo-v2.6-flash         MiMo-V2.6 Flash                  171.8 GB  RAM  32- 52 GiB  fits (suggested)'
+lacks 'no CUDA lane'
+has 'glm-5.3                 GLM-5.3                          419.3 GB  RAM  16- 24 GiB  needs 419.3 GB disk'
 output=$( (source "$here/model-select.sh"; colibri_model_menu 16384 vulkan 200000000000 '') 2>&1)
 has 'on this CT the GPU draws them (Vulkan)'
-has 'qwen-image-2.1          Qwen-Image-2.1                  33.1 GB  RAM  12- 18 GiB  fits, tight (best with 18 GiB) (suggested)'
+has 'qwen-image-2.1-turbo    Qwen-Image-2.1-Turbo              32.5 GB  RAM  12- 18 GiB  fits, tight (best with 18 GiB) (suggested)'
 # Suggestions per group: the most capable that runs well, a GPU lane first.
 sug() { (source "$here/model-select.sh"; colibri_model_suggest "$@"); }
 [[ $(sug chat-ram 65536 cpu 400000000000) == qwen36-35b ]] || { echo 'FAIL chat-ram suggestion' >&2; exit 1; }
-[[ $(sug chat-ram 65536 cpu 21000000000) == qwen3-coder-30b ]] || { echo 'FAIL chat-ram suggestion on a small disk' >&2; exit 1; }
-[[ $(sug chat-disk 65536 cuda 150000000000) == deepseek-v4-flash-reap ]] || { echo 'FAIL chat-disk on 150 GB' >&2; exit 1; }
+# Qwen3.6-35B (23.1 GB) does not fit 21 GB: the most capable that does, Qwen3.8-27B.
+[[ $(sug chat-ram 65536 cpu 21000000000) == qwen38-27b ]] || { echo 'FAIL chat-ram suggestion on a small disk' >&2; exit 1; }
+[[ $(sug chat-disk 65536 cuda 150000000000) == qwen38-flash-next-iq3 ]] || { echo 'FAIL chat-disk on 150 GB' >&2; exit 1; }
 [[ $(sug chat-disk 65536 cuda 450000000000) == glm-5.3 ]] || { echo 'FAIL chat-disk with CUDA' >&2; exit 1; }
 [[ $(sug chat-disk 65536 vulkan 600000000000) == mimo-v2.6-pro ]] || { echo 'FAIL chat-disk with Vulkan' >&2; exit 1; }
-[[ $(sug chat-disk 16384 cpu 200000000000) == deepseek-v4-flash-reap ]] || { echo 'FAIL tight chat-disk takes the smallest' >&2; exit 1; }
+[[ $(sug chat-disk 16384 cpu 200000000000) == qwen38-flash-next-iq2xs ]] || { echo 'FAIL tight chat-disk takes the smallest' >&2; exit 1; }
 [[ -z $(sug chat-disk 8192 cpu 200000000000) ]] || { echo 'FAIL chat-disk suggested without the RAM' >&2; exit 1; }
-[[ $(sug image 16384 cpu 200000000000) == qwen-image-2.1 && -z $(sug image 8192 cpu 200000000000) ]] ||
+# Turbo and the base model rank alike: the smaller, Turbo.
+[[ $(sug image 16384 cpu 200000000000) == qwen-image-2.1-turbo && -z $(sug image 8192 cpu 200000000000) ]] ||
     { echo 'FAIL image suggestion' >&2; exit 1; }
+# A download is named by its manifest: models that share a repository and
+# commit by the files they took, a renamed repository by its former name, and
+# a catalog size with two decimals in bytes.
+mid() { (source "$here/model-select.sh"; colibri_model_from_manifest "$@"); }
+[[ $(mid unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF b17cb02dd882d5b6ab62fc777ad2995f19668350 \
+      Qwen3-Coder-30B-A3B-Instruct-UD-Q3_K_XL.gguf) == qwen3-coder-q3 ]] || { echo 'FAIL manifest: Q3 quantization' >&2; exit 1; }
+[[ $(mid unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF b17cb02dd882d5b6ab62fc777ad2995f19668350 \
+      Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf) == qwen3-coder ]] || { echo 'FAIL manifest: Q4 quantization' >&2; exit 1; }
+[[ $(mid unsloth/Qwen3.8-Flash-Next-GGUF f5d175de2cf7f720d45d6064019a81fcf056e986 \
+      $'UD-IQ2_XS/a-00001-of-00003.gguf\nUD-IQ2_XS/a-00002-of-00003.gguf\nmtp-Qwen3.8-Flash-Next-Q8_0.gguf') == qwen38-flash-next-iq2xs ]] ||
+    { echo 'FAIL manifest: a folder include' >&2; exit 1; }
+[[ -z $(mid unsloth/Qwen3.8-Flash-Next-GGUF f5d175de2cf7f720d45d6064019a81fcf056e986 other.gguf) ]] ||
+    { echo 'FAIL manifest: files no include names' >&2; exit 1; }
+[[ $(mid Justvugg/Qwen3-Coder-30B-A3B-colibri-int4 d839110a17d31b4e6fa9f3d973b751f779b6b9c6) == qwen3-coder-30b ]] ||
+    { echo 'FAIL manifest: the former repository name' >&2; exit 1; }
+paths=$( (source "$here/model-select.sh"; colibri_manifest_paths $'{\n "files": [\n  {\n   "path": "a.gguf",\n   "size": 1\n  },\n  {"path": "b/c.gguf", "size": 2}\n ]\n}') )
+[[ $paths == $'a.gguf\nb/c.gguf' ]] || { printf 'FAIL manifest paths: %s\n' "$paths" >&2; exit 1; }
+[[ $( (source "$here/model-select.sh"; colibri_model_bytes bonsai-9b) ) == 2560000000 &&
+   $( (source "$here/model-select.sh"; colibri_model_bytes qwen36-35b) ) == 23100000000 ]] ||
+    { echo 'FAIL catalog sizes in bytes' >&2; exit 1; }
 output=$( (source "$here/model-select.sh"; COLIBRI_MODEL_ID=qwen-image-2.1; colibri_choose_model 16384 vulkan /m false 200000000000 && echo "chosen=$COLIBRI_MODEL_ID") 2>&1)
 has 'chosen=qwen-image-2.1'
 passed=$((passed + 1))

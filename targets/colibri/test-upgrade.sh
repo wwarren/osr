@@ -424,10 +424,10 @@ coder_stage=$modeldir/.colibri-staging/qwen3-coder-30b-d839110a17d31b4e6fa9f3d97
 reset_tree; : > "$dl_log"
 rt COLIBRI_MODEL_ID=qwen3-coder-30b COLIBRI_COMMIT=$good -- > "$tmp_root/out" 2>&1 ||
     { cat "$tmp_root/out"; fail 'a first install with a model download'; }
-grep -qx 'list Justvugg/Qwen3-Coder-30B-A3B-colibri-int4@d839110a17d31b4e6fa9f3d973b751f779b6b9c6' "$dl_log" ||
+grep -qx 'list Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4@d839110a17d31b4e6fa9f3d973b751f779b6b9c6' "$dl_log" ||
     fail "the download was not of the pinned commit: $(cat "$dl_log")"
-contains "download Justvugg/Qwen3-Coder-30B-A3B-colibri-int4@d839110a17d31b4e6fa9f3d973b751f779b6b9c6 -> $coder_stage" "$dl_log"
-contains "Published Qwen3-Coder-30B-A3B in $modeldir" "$tmp_root/out"
+contains "download Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4@d839110a17d31b4e6fa9f3d973b751f779b6b9c6 -> $coder_stage" "$dl_log"
+contains "Published Qwen3-Coder-30B-A3B int4 in $modeldir" "$tmp_root/out"
 [[ -f $modeldir/config.json && -f $modeldir/model-00000.safetensors ]] || fail 'the model was not published in the model directory'
 [[ ! -e $modeldir/.colibri-staging ]] || fail 'the staging folder was left behind'
 grep -q 'runuser -u colibri' "$log" || fail 'the download did not run as the service account'
@@ -578,10 +578,10 @@ rt COLIBRI_MODEL_ID=qwen3-coder-30b COLIBRI_COMMIT=$good -- > "$tmp_root/out" 2>
 : > "$log"; : > "$dl_log"
 rt COLIBRI_MODEL_ID=qwen36-35b -- --model > "$tmp_root/out" 2>&1 ||
     { cat "$tmp_root/out"; fail '--model replacing a served model'; }
-contains 'Served now: Qwen3-Coder-30B-A3B (19.4 GB).' "$tmp_root/out"
+contains 'Served now: Qwen3-Coder-30B-A3B int4 (19.4 GB).' "$tmp_root/out"
 contains 'list Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64@c619aa594ad1e70af82168fb6b4878427896e21c' "$dl_log"
 contains '"repo": "Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64"' "$modeldir/.colibri-download.json"
-contains 'Removed the replaced catalog model, Qwen3-Coder-30B-A3B (19.4 GB).' "$tmp_root/out"
+contains 'Removed the replaced catalog model, Qwen3-Coder-30B-A3B int4 (19.4 GB).' "$tmp_root/out"
 contains 'Colibri now serves Qwen3.6-35B-A3B' "$tmp_root/out"
 [[ ! -e $modeldir/.colibri-staging && ! -e $modeldir/.colibri-publishing ]] || fail '--model left staging behind'
 grep -q '^make ' "$log" && fail '--model rebuilt the engines'
@@ -600,7 +600,7 @@ pass '--model with the served ID, keep, or no answer changes nothing'
 
 # A new model that does not come up is swapped back out.
 : > "$log"; : > "$dl_log"
-if rt FAKE_UNHEALTHY_REPO=Justvugg/Qwen3-Coder COLIBRI_MODEL_ID=qwen3-coder-30b -- --model > "$tmp_root/out" 2>&1; then
+if rt FAKE_UNHEALTHY_REPO=Colibri-Engine/Qwen3-Coder COLIBRI_MODEL_ID=qwen3-coder-30b -- --model > "$tmp_root/out" 2>&1; then
     fail '--model reported success for a model that never answered'
 fi
 contains 'did not come up; putting the previous model back' "$tmp_root/out"
@@ -617,7 +617,7 @@ printf 'retire %s retired-1\n' "${coder_stage##*/}" > "$modeldir/.colibri-publis
 : > "$log"
 rt COLIBRI_MODEL_ID=keep -- --model > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail '--model after an interrupted swap'; }
 contains 'Finished an interrupted model publication' "$tmp_root/out"
-contains '"repo": "Justvugg/Qwen3-Coder-30B-A3B-colibri-int4"' "$modeldir/.colibri-download.json"
+contains '"repo": "Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4"' "$modeldir/.colibri-download.json"
 [[ ! -e $modeldir/.colibri-staging ]] || fail 'the replaced model was not removed once the new one answered'
 pass 'an interrupted swap is finished, and the replaced model removed once the served one answers'
 
@@ -636,7 +636,7 @@ if rt FAKE_UNHEALTHY_REPO=Kreuzzelg/qwen36 "$(at_head)" -- --upgrade > "$tmp_roo
     fail 'an unhealthy pending model switch was accepted by a plain upgrade'
 fi
 contains 'the previous model is back' "$tmp_root/out"
-contains '"repo": "Justvugg/Qwen3-Coder-30B-A3B-colibri-int4"' "$modeldir/.colibri-download.json"
+contains '"repo": "Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4"' "$modeldir/.colibri-download.json"
 [[ -f $qwen_stage/.colibri-download.json && ! -e $modeldir/.colibri-publishing ]] ||
     fail 'a plain upgrade did not restore the old model and keep the failed download'
 [[ ! -s $dl_log ]] || fail 'a plain upgrade downloaded the failed model again'
@@ -662,13 +662,13 @@ pass 'a plain upgrade finalizes a healthy model after an interrupted validation'
 # Previous installers could clear the marker before validation. A lone retired
 # model still gives a plain upgrade enough information to reverse that switch.
 mkdir -p "$coder_stage" "$modeldir/.colibri-staging/retired-4"
-printf '{"repo": "Justvugg/Qwen3-Coder-30B-A3B-colibri-int4", "revision": "d839110a17d31b4e6fa9f3d973b751f779b6b9c6"}\n' > "$coder_stage/.colibri-download.json"
+printf '{"repo": "Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4", "revision": "d839110a17d31b4e6fa9f3d973b751f779b6b9c6"}\n' > "$coder_stage/.colibri-download.json"
 : > "$coder_stage/config.json"; : > "$coder_stage/model-00000.safetensors"
 find "$modeldir" -mindepth 1 -maxdepth 1 ! -name .colibri-staging -exec mv -t "$modeldir/.colibri-staging/retired-4" -- {} +
 find "$coder_stage" -mindepth 1 -maxdepth 1 -exec mv -t "$modeldir" -- {} +
 rmdir "$coder_stage"
 : > "$log"; : > "$dl_log"
-if rt FAKE_UNHEALTHY_REPO=Justvugg/Qwen3-Coder "$(at_head)" -- --upgrade > "$tmp_root/out" 2>&1; then
+if rt FAKE_UNHEALTHY_REPO=Colibri-Engine/Qwen3-Coder "$(at_head)" -- --upgrade > "$tmp_root/out" 2>&1; then
     fail 'an unmarked unhealthy switch was accepted by a plain upgrade'
 fi
 contains 'the previous model is back' "$tmp_root/out"

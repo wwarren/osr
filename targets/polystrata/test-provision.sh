@@ -100,10 +100,34 @@ has 'POLYSTRATA_KV=int8k'; has '--memory 16384'; has '--rootfs local-lvm:60'
 reject 'does not fit the glm family' POLYSTRATA_FAMILY=glm POLYSTRATA_KV=q8_0
 reject 'does not fit the qwen36 family' POLYSTRATA_FAMILY=qwen36 POLYSTRATA_KV=k8v4
 reject 'is a Strata-engine setting' POLYSTRATA_FAMILY=qwen36 POLYSTRATA_MESSAGE_CACHE=true
-reject 'families.sh has no sizes' POLYSTRATA_FAMILY=hy4-flash
+# Hy4-Flash is in the menu on its own engine: SQ-64 by default, KV auto only.
+plan POLYSTRATA_FAMILY=hy4-flash MEMORY_MB=65536
+has 'POLYSTRATA_FAMILY=hy4-flash'; has 'POLYSTRATA_MODEL=SQ-64'; has 'POLYSTRATA_KV=auto'
 plan POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MODEL=SQ-96
-has 'POLYSTRATA_FAMILY=hy4-flash'; has 'POLYSTRATA_KV=auto'; has 'not in families.sh'
+has 'POLYSTRATA_MODEL=SQ-96'; has 'Warning: hy4-flash SQ-96 wants about 90 GB of RAM'
 reject 'does not fit the hy4-flash family' POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MODEL=SQ-96 POLYSTRATA_KV=fp16
+reject 'is a Strata-engine setting' POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MESSAGE_CACHE=true
+# Qwen4-35B-A3B in two quantization sets: setup's 32 GB recommendation by default.
+plan POLYSTRATA_FAMILY=qwen4
+has 'POLYSTRATA_MODEL=UD-Q4_K_XL'; has 'POLYSTRATA_KV=auto'
+plan POLYSTRATA_FAMILY=qwen4 POLYSTRATA_MODEL=UD-Q8_K_XL POLYSTRATA_KV=fp16
+has 'POLYSTRATA_MODEL=UD-Q8_K_XL'; has 'POLYSTRATA_KV=fp16'
+reject 'does not fit the qwen4 family' POLYSTRATA_FAMILY=qwen4 POLYSTRATA_KV=q8_0
+plan POLYSTRATA_FAMILY=qwen4-gsq
+has 'POLYSTRATA_FAMILY=qwen4-gsq'; has 'POLYSTRATA_MODEL=IQ3_XXS'
+# Inkling's new size and its q8_0 and fp8 caches.
+plan POLYSTRATA_FAMILY=inkling POLYSTRATA_MODEL=IQ3_S POLYSTRATA_KV=fp8
+has 'POLYSTRATA_MODEL=IQ3_S'; has 'POLYSTRATA_KV=fp8'
+plan POLYSTRATA_FAMILY=inkling POLYSTRATA_KV=q8_0
+has 'POLYSTRATA_KV=q8_0'
+reject 'does not fit the inkling family' POLYSTRATA_FAMILY=inkling POLYSTRATA_KV=int8
+# The family menu offers every family families.sh lists, the new ones included.
+menu=$(bash -c 'source "$1/families.sh"; polystrata_menu_families' _ "$here")
+for family in hy4-flash qwen4 qwen4-gsq inkling glm qwen; do
+    grep -q "^$family|" <<< "$menu" || { printf 'FAIL the family menu lacks %s\n%s\n' "$family" "$menu" >&2; exit 1; }
+done
+grep -q '^hy4-flash|.*its own engine' <<< "$menu" || { echo 'FAIL hy4-flash is not marked as its own engine' >&2; exit 1; }
+[[ $(wc -l <<< "$menu") == 23 ]] || { printf 'FAIL the family menu has %s families, not 23\n' "$(wc -l <<< "$menu")" >&2; exit 1; }
 reject 'Unsloth Q8_0 downloads about 188 GB' POLYSTRATA_FAMILY=unsloth POLYSTRATA_MODEL=Q8_0
 plan POLYSTRATA_FAMILY=unsloth POLYSTRATA_MODEL=Q8_0 ROOTFS_GB=200
 has 'Warning: unsloth Q8_0 wants about 136 GB of RAM'
@@ -297,12 +321,10 @@ if output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=flint POLYSTRATA_MESSAGE_CACHE
     printf 'FAIL accepted the message cache for flint\n' >&2; exit 1
 fi
 has 'is a Strata-engine setting'
-if output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=hy4-flash bash "$guest" --dry-run 2>&1); then
-    printf 'FAIL planned hy4-flash without a model\n' >&2; exit 1
-fi
-has 'set POLYSTRATA_MODEL too'
-output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MODEL=SQ-64 bash "$guest" --dry-run 2>&1)
+output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=hy4-flash bash "$guest" --dry-run 2>&1)
 has '[--family hy4-flash] --model SQ-64'
+output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=qwen4-gsq bash "$guest" --dry-run 2>&1)
+has '[--family qwen4-gsq] --model IQ3_XXS'
 passed=$((passed + 1))
 
 output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=coder bash "$guest" --dry-run 2>&1)

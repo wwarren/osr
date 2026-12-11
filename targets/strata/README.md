@@ -6,21 +6,61 @@ Strata's Linux setup without starting the model, and runs the API as the
 hardened `strata` service with an API key generated in the CT. Register it as
 `strata://<CT address>` (`strata+http://<address>:8080`).
 
-Defaults: model `IQ2_XS` (`IQ1_M` for the `coder` family, `UD-IQ4_XS` for
-`unsloth`), context 65536, 8 cores, 64 GiB RAM, 160 GiB disk, port **8080**
+Defaults: family `qwen` (Qwen3.8-Flash-Next) at `IQ2_XS`, context 65536, 8
+cores, 64 GiB RAM, 160 GiB disk, port **8080**
 (`STRATA_PORT=11434` if you prefer). The first install downloads tens of
 gigabytes. Upstream requirements are in Strata's
 [installation guide](https://github.com/Niko1221/Strata/blob/main/docs/INSTALL.md).
 
-Interactive provisioning lists model packs for the selected `STRATA_FAMILY`;
-enter a number or model ID. Enter uses that family's default. Preset
-`STRATA_MODEL` skips the menu. The guest checks the choice against the pinned
-checkout's `setup.sh --help` before downloading.
+Interactive provisioning asks for the model family, then its size, from
+[`families.sh`](families.sh) ([Models](#models)); enter a number or a name, or
+Enter for the default. Preset `STRATA_FAMILY` or `STRATA_MODEL` skips its menu.
+The OSR installer asks the same two questions when it creates Strata. The
+guest checks the choice against the pinned checkout's `setup.sh --help` before
+downloading.
+
+## Models
+
+`families.sh` lists every family Strata's setup offers at the tested commit,
+with setup's own RAM estimate for each size (GB; the download is about as
+large) and the KV cache formats its engine takes. `test-pinned-run-script.py`
+checks it against upstream's `setup.py`, so a pin move that adds, drops or
+renames a family or a size fails there.
+
+| Family | Model | Engine | Sizes (RAM GB) | Default |
+| --- | --- | --- | --- | --- |
+| `qwen` | Qwen3.8-Flash-Next | Flash-Next | Q2_0 48, IQ2_XS 48, IQ3_XXS 60, IQ3_S 62 | IQ2_XS |
+| `swift` | Swift 1.5 (Flash-Next fine-tune) | Flash-Next | IQ2_XS 48, IQ3_XXS 60, IQ3_S 62 | IQ2_XS |
+| `coder` | Qwen3.8-Flash-Next Coder | Flash-Next | IQ1_M 32 | IQ1_M |
+| `unsloth` | Qwen3.8-Flash-Next (Unsloth) | Flash-Next | UD-IQ4_XS, UD-Q4_K_XL and the smaller UD sizes 48; UD-Q5_K_XL 108, UD-Q6_K_XL 118, Q8_0 136 | UD-IQ4_XS |
+| `gyro` | Qwen3.8-Flash-Next (Gyro) | Flash-Next | Gyro-S 28, Gyro-M 35 | Gyro-S |
+| `nvfp4` | Qwen3.8-Flash-Next (NVFP4 experts) | Flash-Next | NVFP4, NVFP4-NVIDIA, NVFP4-QAD 80 | NVFP4 |
+| `qwen36` | Qwen3.6-35B-A3B | strata-q36 | UD-Q4_K_XL 32, UD-Q6_K_XL 44, Q8_0 52 | UD-Q4_K_XL |
+| `ornith` | Ornith 1.5 35B-A3B | strata-q36 | Q4_K_M 22, Q5_K_M 26, Q6_K 30, Q8_0 38 | Q4_K_M |
+| `hy4-flash` | Tencent Hy4-Flash 220B-A12B | strata-hy4 | SQ-64 62, SQ-96 90, SQ-128 114, Q4_K_M_MTP_Q8_0 128, Q4_K_M_MTP_Q8_0_Prune25 96 | SQ-64 |
+| `inkling-2-mini` | Inkling 2 Mini | strata-inkling | SQ-20 20, SQ-15 15, SQ-10 11, GSQ-RCO-IQ3_S 12, UD-Q4_K_XL 18 | SQ-20 |
+| `ling-3.2-air` | inclusionAI Ling-3.2-Air | strata-ling32 | SQ-96 16 | SQ-96 |
+| `qwen4-35b-a3b` | Qwen4-35B-A3B | strata-q4-lite | Compact 24, Balanced 35, Ultra 40, UD-IQ3_XXS 29, UD-IQ4_XS 33, UD-Q4_K_XL 37, UD-Q5_K_XL 44, UD-Q6_K_XL 53, UD-Q8_K_XL 63, GSQ-RCO-IQ2_S 36, GSQ-RCO-Q2_K_XL 37, GSQ-RCO-IQ3_XXS 38, GSQ-RCO-IQ3_S 39 | Compact |
+
+The Flash-Next defaults are the ones this target has always used. For the
+other families the default is setup's own (`Compact`, Ling's one build) or the
+first size it lists; setup's hardware recommendation is not used, because the
+CT always names its size. The provisioner warns when `MEMORY_MB` is below the
+size's estimate or `ROOTFS_GB` is below the estimate plus 30 GB. Switch an
+existing CT to another family or size with a rerun (setup downloads the new
+files; a failed setup rolls back):
+
+```bash
+pct exec <id> -- env STRATA_FAMILY=qwen4-35b-a3b STRATA_MODEL=Balanced bash /root/strata-target-deploy/install-target.sh
+```
+
+A new family without `STRATA_MODEL` or `STRATA_KV` takes that family's
+defaults.
 
 ## Source and setup options
 
 Runs fetch the tested commit
-[`a0116b2782a5b82622358c04a06496485d12b2d6`](https://github.com/Niko1221/Strata/commit/a0116b2782a5b82622358c04a06496485d12b2d6),
+[`7db50583baa0cb355bcb156cd51651260c771546`](https://github.com/Niko1221/Strata/commit/7db50583baa0cb355bcb156cd51651260c771546),
 which the launcher regression test checks. `STRATA_COMMIT=<sha>` selects
 another commit; `STRATA_REF=<name>` (with `STRATA_COMMIT` unset) follows a
 branch or tag, and `STRATA_COMMIT=` follows `main`. Check a moving ref with
@@ -35,8 +75,9 @@ checkout's `setup.sh --help` and:
   or `--host` is missing (without `--host` the API binds to 127.0.0.1);
 - refuses a checkout without `--api-key` unless `STRATA_ALLOW_NO_KEY=true`;
 - checks `STRATA_FAMILY`, `STRATA_MODEL`, `STRATA_KV` and `STRATA_VISION`
-  against the choices `setup.sh` lists (`qwen`, `swift`, `coder`, `unsloth` at
-  the pin), and refuses a `STRATA_KV` other than `int8` without `--kv`.
+  against the choices `setup.sh` lists (the twelve families of
+  [Models](#models) at the pin), and refuses a `STRATA_KV` other than `int8`
+  or `auto` without `--kv`.
 
 `STRATA_PARALLEL=1` is the default. Set it to 2–8 for concurrent requests;
 the guest passes `--parallel` to `setup.sh` and rejects a checkout that lacks
@@ -45,7 +86,22 @@ reruns and restored after a failed upgrade.
 
 ## KV cache
 
-`STRATA_KV` is how Strata stores the text it is working on (its context):
+`STRATA_KV` is how Strata stores the text it is working on (its context). The
+formats depend on the family's engine:
+
+| Engine (families) | `STRATA_KV` | Default |
+| --- | --- | --- |
+| Flash-Next (`qwen`, `swift`, `coder`, `unsloth`, `gyro`, `nvfp4`) | `int8`, `k8v4`, `q4_0` | asked, see below |
+| strata-q36 (`qwen36`, `ornith`) | `auto`, `fp16`, `fp8` | `auto` (the engine's fp32) |
+| strata-hy4 (`hy4-flash`) | `auto`, `int8`, `fp16` | `auto` |
+| strata-inkling (`inkling-2-mini`) | `auto`, `fp16`, `fp8`, `k8v8`, `k8v4` | `auto` |
+| strata-ling32 (`ling-3.2-air`) | `auto` (setup takes no `--kv` for it) | `auto` |
+| strata-q4-lite (`qwen4-35b-a3b`) | `auto`, `int8`, `k8v4`, `q4_0`, `fp8`, `fp16` | `auto` (int8, stepped down to k8v4 and q4_0 while the context does not fit) |
+
+`auto` passes no `--kv`: setup's own choice for the engine. For a family of
+another engine the prompts list its formats with `auto` as the default, and
+ask nothing for Ling-3.2-Air. The rest of this section is about the Flash-Next
+families:
 
 | Value | Keys / values | Size | Trade-off |
 | --- | --- | --- | --- |
@@ -80,7 +136,9 @@ pct exec <id> -- env STRATA_KV=k8v4 bash /root/strata-target-deploy/install-targ
 ```
 
 Installs from before this setting ran `int8` and keep it; their unchanged reruns
-still do nothing. Strata's setup prints `KV cache: 4-bit (Hadamard-rotated)` for
+still do nothing. A saved `int8` is accepted for every family (records from
+before `families.sh` hold it); for a family whose engine has no `int8` the
+installer passes no `--kv`, as setup would ignore it. Strata's setup prints `KV cache: 4-bit (Hadamard-rotated)` for
 `k8v4`, but writes `--kv k8v4`.
 
 ### Message cache
@@ -94,7 +152,9 @@ in the service environment (`/etc/strata-target/strata.env`): one more
 checkpoint before the last message of a prompt of 8,192+ tokens. Upstream
 measured the first edit of a long agent task 33% faster; a fresh long request
 costs about 0.2 s more, which is why it is off by default here too. Both
-prompts ask for it (default `false`); turn it on or off with a rerun:
+prompts ask for it (default `false`) for the Flash-Next families; the other
+engines do not read it, so it stays `false` for them. Turn it on or off with a
+rerun:
 
 ```bash
 pct exec <id> -- env STRATA_MESSAGE_CACHE=true bash /root/strata-target-deploy/install-target.sh
@@ -215,6 +275,7 @@ behaves the same):
 ```bash
 pct push <id> targets/strata/install-target.sh /root/strata-target-deploy/install-target.sh --perms 0755
 pct push <id> targets/strata/strata.service /root/strata-target-deploy/strata.service --perms 0644
+pct push <id> targets/strata/families.sh /root/strata-target-deploy/families.sh --perms 0644
 pct exec <id> -- bash /root/strata-target-deploy/install-target.sh
 pct exec <id> -- env STRATA_REF=main bash /root/strata-target-deploy/install-target.sh   # follow main
 ```
@@ -226,8 +287,8 @@ checkout or roll back.
 
 **Settings record.** Every rerun reuses `/etc/strata-target/installed-env`
 (older installs: the `installed-settings` fingerprint); non-empty environment
-values override it, and a new `STRATA_FAMILY` without `STRATA_MODEL` takes that
-family's default. Only a fresh install uses defaults; it writes `pending-env`
+values override it, and a new `STRATA_FAMILY` without `STRATA_MODEL` or
+`STRATA_KV` takes that family's defaults. Only a fresh install uses defaults; it writes `pending-env`
 before its first change so an interrupted first install resumes with the same
 choices. An existing checkout or unit without a readable record needs every
 setting given explicitly; repair or remove a malformed `installed-env`.
@@ -262,12 +323,16 @@ the engine afresh, in `terminal/engine/`.
 bash targets/strata/test-provision.sh       # dry-run plans, validation
 bash targets/strata/test-install.sh         # end-to-end cases need root
 git init /tmp/strata-src && git -C /tmp/strata-src fetch --depth 1 \
-    https://github.com/Niko1221/Strata.git a0116b2782a5b82622358c04a06496485d12b2d6
+    https://github.com/Niko1221/Strata.git 7db50583baa0cb355bcb156cd51651260c771546
+git -C /tmp/strata-src checkout -q FETCH_HEAD
 python3 targets/strata/test-pinned-run-script.py /tmp/strata-src
 ```
 
 `test-install.sh` covers `setup.sh --help` and launcher handling, installs,
 unchanged and changed reruns, a failed fetch, a pinned upgrade and a rollback
-against stubs. The pinned check runs upstream's real launcher generator for
-both ports; CI runs it as the `strata-upstream` job, so a launcher change is
-caught before the pin moves. None of these downloads a model or needs a GPU.
+against stubs. The pinned check compares `families.sh` with upstream's
+`setup.py` (families, sizes, RAM estimates, defaults and each install path's
+KV formats), checks that every family reaches its own install path, which
+names its launcher before `--no-start` returns, and runs upstream's real
+launcher generator; CI runs it as the `strata-upstream` job, so an upstream
+change is caught before the pin moves. None of these downloads a model or needs a GPU.

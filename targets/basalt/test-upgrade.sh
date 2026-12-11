@@ -58,7 +58,7 @@ exec /usr/bin/python3 "$@"'
 # stops; the build fails on FAKE_BAD_COMMIT, otherwise writes bin/basalt.
 stub cmake 'case $1 in
     --version) echo "cmake version 3.28.3" ;;
-    -S) [[ " $* " == *" -DBASALT_MODELS=qwen4exp "* ]] || { echo "CMake Error: BASALT_MODELS is not set" >&2; exit 1; } ;;
+    -S) [[ " $* " == *" -DBASALT_MODELS="[a-z]* ]] || { echo "CMake Error: BASALT_MODELS is not set" >&2; exit 1; } ;;
     --build) [[ $(< .git/HEAD) != "${FAKE_BAD_COMMIT:-none}" ]] || { rm -f .venv/rollback-marker; echo broken > runtime-from-failed-upgrade; echo "build failed" >&2; exit 1; }
              mkdir -p bin; printf "#!/bin/sh\n" > bin/basalt; chmod +x bin/basalt ;;
 esac
@@ -132,9 +132,9 @@ pass 'the engine build names its models (-DBASALT_MODELS=qwen4exp)'
 # record. Its next run must keep the old fp16, all-VRAM behavior, backfill the
 # new settings instead of rejecting the record, and leave the service running:
 # default KV settings add nothing to the fingerprint.
-grep -Eq '^kv(_resident)?=' "$etc/installed-settings" && fail 'default KV settings were written to the fingerprint'
-sed -i '/^BASALT_KV=/d; /^BASALT_KV_RESIDENT=/d' "$etc/installed-env"
-sed -i '/^kv=/d; /^kv_resident=/d' "$etc/installed-settings"
+grep -Eq '^(kv|kv_resident|build_models)=' "$etc/installed-settings" && fail 'default KV or build settings were written to the fingerprint'
+sed -i '/^BASALT_KV=/d; /^BASALT_KV_RESIDENT=/d; /^BASALT_BUILD_MODELS=/d' "$etc/installed-env"
+sed -i '/^kv=/d; /^kv_resident=/d; /^build_models=/d' "$etc/installed-settings"
 : > "$log"
 BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'legacy KV settings migration'; }
 contains 'nothing to do' "$tmp_root/out"
@@ -142,7 +142,8 @@ grep -q 'systemctl stop' "$log" && fail 'a legacy record without KV settings res
 contains 'BASALT_KV=fp16' "$etc/installed-env"
 contains 'BASALT_KV_RESIDENT=0' "$etc/installed-env"
 contains 'BASALT_VRAM_RESERVE_MIB=700' "$etc/installed-env"
-pass 'an older settings record retains the original KV defaults without a restart'
+contains 'BASALT_BUILD_MODELS=qwen4exp' "$etc/installed-env"
+pass 'an older settings record retains the original KV and build defaults without a restart'
 
 : > "$log"
 BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'no-op rerun'; }
@@ -268,9 +269,14 @@ saved_upgrade() {
         "$@" bash "$target" --upgrade
 }
 reset_tree
-BASALT_PORT=8123 BASALT_MODEL=new.basalt BASALT_CONTEXT=65536 BASALT_KV=int8 BASALT_KV_RESIDENT=32768 BASALT_VRAM_RESERVE_MIB=2048 BASALT_ALIAS=custom CUDA_VERSION=13.1 run_target > "$tmp_root/out" 2>&1 ||
+BASALT_PORT=8123 BASALT_MODEL=new.basalt BASALT_CONTEXT=65536 BASALT_KV=int8 BASALT_KV_RESIDENT=32768 BASALT_VRAM_RESERVE_MIB=2048 BASALT_ALIAS=custom CUDA_VERSION=13.1 \
+    BASALT_BUILD_MODELS=qwen4exp,deepseek41 run_target > "$tmp_root/out" 2>&1 ||
     { cat "$tmp_root/out"; fail 'custom install before saved-settings upgrade'; }
 record=$tree/etc/basalt-target/installed-env
+contains 'BASALT_BUILD_MODELS=qwen4exp;deepseek41' "$record"
+contains 'build_models=qwen4exp;deepseek41' "$tree/etc/basalt-target/installed-settings"
+grep -q '^cmake -S \. -B build .*-DBASALT_MODELS=qwen4exp;deepseek41 ' "$log" || fail 'a custom build list did not reach cmake'
+pass 'a comma BASALT_BUILD_MODELS list is saved and reaches cmake as a cmake list'
 contains 'BASALT_KV=int8' "$record"
 contains 'BASALT_KV_RESIDENT=32768' "$record"
 contains 'BASALT_VRAM_RESERVE_MIB=2048' "$record"
@@ -296,6 +302,14 @@ contains 'Invalid or incomplete' "$tmp_root/out"
 [[ ! -s $log ]] || fail 'invalid saved settings touched the installation'
 mv "$tmp_root/valid-settings" "$record"
 pass 'invalid saved settings are refused before external commands run'
+: > "$log"
+saved_upgrade BASALT_BUILD_MODELS=qwen4exp > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'changing BASALT_BUILD_MODELS'; }
+grep -q 'nothing to do' "$tmp_root/out" && fail 'a changed BASALT_BUILD_MODELS was treated as nothing to do'
+grep -q '^cmake -S \. -B build .*-DBASALT_MODELS=qwen4exp ' "$log" || fail 'a changed BASALT_BUILD_MODELS did not rebuild with the new list'
+contains 'BASALT_BUILD_MODELS=qwen4exp' "$record"
+grep -q 'deepseek41' "$record" && fail 'the old build list stayed in the record'
+pass 'changing BASALT_BUILD_MODELS rebuilds the engine with the new list'
 
 # Every rerun keeps the installation's settings: a plain rerun (the way the
 # README used to document upgrades), an empty value in the environment, and an

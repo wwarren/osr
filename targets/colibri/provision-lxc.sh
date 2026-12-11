@@ -54,7 +54,7 @@ Optional: CT_HOSTNAME=colibri-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
           GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
           NVIDIA_DRIVER_VERSION=auto (loaded host driver; or an exact-version check),
           NVIDIA_GUEST_INSTALLER=<host path to matching LXC helper>,
-          COLIBRI_COMMIT=0a5504a1dc64f86fcd0fe7db298b0448c730e7e6 (tested default),
+          COLIBRI_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7 (tested default),
           COLIBRI_REF=<branch or tag> (explicitly follow it when no commit is set),
           COLIBRI_MODEL_DIR=/var/lib/colibri/model (model destination; absolute
                     path without ".." inside the CT's data directory),
@@ -144,7 +144,7 @@ GPU_GID=${GPU_GID:-44}
 NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION:-auto}
 # Pin an unconfigured install to the source used by the upstream regression
 # test. An explicit ref, or an explicitly empty commit, opts into branch tips.
-COLIBRI_DEFAULT_COMMIT=0a5504a1dc64f86fcd0fe7db298b0448c730e7e6
+COLIBRI_DEFAULT_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
 if [[ ! ${COLIBRI_COMMIT+x} && ! ${COLIBRI_REF+x} ]]; then
     COLIBRI_COMMIT=$COLIBRI_DEFAULT_COMMIT
 else
@@ -457,7 +457,7 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'GPU' "$gpu_label"
 pve_row 'Server' "backend $COLIBRI_BACKEND, host $COLIBRI_HOST, port $COLIBRI_PORT"
-pve_row 'Dashboard' "$( [[ $COLIBRI_DASHBOARD == true ]] && echo "built in the CT (Node.js), at http://<CT>:$COLIBRI_PORT/" || echo 'none (API only)')"
+pve_row 'Dashboard' "$( [[ $COLIBRI_DASHBOARD == true ]] && echo "only with a colibri from before 2026-12 (built with Node.js, at http://<CT>:$COLIBRI_PORT/); the tested commit has none" || echo 'none (API only)')"
 if [[ -n $COLIBRI_MODEL_ID ]]; then
     colibri_model_details "$COLIBRI_MODEL_ID"
     pve_row 'Model' "$COLIBRI_MODEL_NAME ($COLIBRI_MODEL_GB GB) from $COLIBRI_MODEL_REPO into $COLIBRI_MODEL_DIR"
@@ -544,8 +544,8 @@ else
     printf 'No model is downloaded: the service is parked until one is placed (README.md).\n'
 fi
 if [[ $COLIBRI_DASHBOARD == true ]]; then
-    printf 'Dashboard: http://<CT address>:%s/ while a model is served (a parked CT serves nothing);\n' "$COLIBRI_PORT"
-    printf '  paste the API key into its settings.\n'
+    printf 'Dashboard: the tested colibri has none (its chat UI is now coli ui, a server of its own that this\n'
+    printf '  target does not run). A COLIBRI_COMMIT from before 2026-12 builds one at http://<CT address>:%s/.\n' "$COLIBRI_PORT"
 fi
 printf 'Service logs: pct exec %s -- journalctl -u colibri -f\n' "$CT_ID"
 printf 'Change the model later: bash %s/provision-lxc.sh --reconfigure (CT_ID=%s)\n' "$source_dir" "$CT_ID"

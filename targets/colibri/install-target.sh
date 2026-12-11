@@ -603,11 +603,14 @@ generate_run_script() {
             printf 'export COLI_VK_SHADERS=%q\n' "$COLIBRI_DIR/c/shaders"
         fi
         printf 'cd %q\n' "$COLIBRI_DIR"
-        # --gpu auto puts a CUDA chat engine's dense part and experts on the
-        # card; colibri's image engine (a diffusers pipeline: model_index.json
-        # at the root) has no CUDA lane and refuses --gpu, so it runs on the CPU.
+        # --gpu auto puts a CUDA engine's dense part and experts on the card.
+        # colibri's image engine (a diffusers pipeline: model_index.json at the
+        # root) has a GPU lane in newer checkouts; an older one refuses --gpu,
+        # so there it runs on the CPU (colibri_image_gpu reads the checkout).
         printf 'set --\n'
-        if [[ ${colibri_backend:-cpu} == cuda ]]; then
+        if [[ ${colibri_backend:-cpu} == cuda ]] && colibri_image_gpu; then
+            printf 'set -- --gpu auto\n'
+        elif [[ ${colibri_backend:-cpu} == cuda ]]; then
             printf 'if [ -z "$model" ] || [ ! -f "$model/model_index.json" ]; then set -- --gpu auto; fi\n'
         fi
         printf 'exec %q' "$COLIBRI_DIR/bin/coli"
@@ -616,6 +619,16 @@ generate_run_script() {
     } > "$run_script"
     chmod 0700 "$run_script"
     chown "$SERVICE_USER:$SERVICE_USER" "$run_script"
+}
+
+# colibri_image_gpu: does the checked-out colibri give its image family (the
+# Qwen-Image engine) a GPU lane, so coli takes --gpu for it? Read from the
+# registry (c/family_registry.py, the qwen_image descriptor's
+# supports_accelerator): False up to 2026-12, True since.
+colibri_image_gpu() {
+    [[ -r $COLIBRI_DIR/c/family_registry.py ]] || return 1
+    awk '/id="qwen_image"/ { found = 1 } found && /supports_accelerator=/ { print; exit }' \
+        "$COLIBRI_DIR/c/family_registry.py" | grep -q 'supports_accelerator=True'
 }
 
 # run_setup: build and install, then write the launcher.
@@ -1135,7 +1148,7 @@ model_manifest_id() {
     if [[ -f $dir/$MODEL_MANIFEST ]]; then
         repo=$(sed -n 's/.*"repo":[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/$MODEL_MANIFEST" | head -n1)
         revision=$(sed -n 's/.*"revision":[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/$MODEL_MANIFEST" | head -n1)
-        colibri_model_from_manifest "$repo" "$revision" || echo other
+        colibri_model_from_manifest "$repo" "$revision" "$(colibri_manifest_paths "$(< "$dir/$MODEL_MANIFEST")")" || echo other
     elif [[ -n $(find "$dir" -mindepth 1 -maxdepth 1 ! -name '.colibri-*' -print -quit 2>/dev/null) ]]; then
         echo hand
     else
@@ -1240,17 +1253,19 @@ download_model_stage() {
         die "colibri's downloader is missing ($libexec/setup_download.py); rerun this script to rebuild Colibri first."
     install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0750 "$COLIBRI_MODEL_DIR" "$(model_stage_root)" "$stage"
     note "Downloading $COLIBRI_MODEL_NAME ($COLIBRI_MODEL_GB GB, $COLIBRI_MODEL_REPO@$COLIBRI_MODEL_REVISION) into $stage; rerun with COLIBRI_MODEL_ID=$1 to resume if it is interrupted."
-    as_service python3 -I - "$libexec" "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" "$stage" "$COLIBRI_MODEL_EXCLUDE" <<'PY' ||
+    as_service python3 -I - "$libexec" "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" "$stage" "$COLIBRI_MODEL_EXCLUDE" \
+        "$COLIBRI_MODEL_INCLUDE" <<'PY' ||
 import shutil
 import sys
 
-libexec, repo, revision, stage, exclude = sys.argv[1:6]
+libexec, repo, revision, stage, exclude, include = sys.argv[1:7]
 sys.path.insert(0, libexec)
 import setup_download as hub  # noqa: E402  (colibri's own module, from libexec)
 
 try:
     token = hub.hf_token()
-    files = hub.list_repo_files(repo, revision, exclude=tuple(exclude.split()), token=token)
+    files = hub.list_repo_files(repo, revision, include=tuple(include.split()), exclude=tuple(exclude.split()),
+                                token=token)
     if not files:
         raise hub.DownloadError(f"{repo}@{revision} lists no files")
     total = sum(int(spec["size"]) for spec in files)
@@ -1679,7 +1694,7 @@ fi
 # A fresh invocation without a commit or ref uses the tested source. An
 # explicit ref, or an explicitly empty commit, keeps branch-based upgrades
 # available without silently following an upstream change by default.
-COLIBRI_DEFAULT_COMMIT=0a5504a1dc64f86fcd0fe7db298b0448c730e7e6
+COLIBRI_DEFAULT_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
 if [[ ! ${COLIBRI_COMMIT+x} && ! ${COLIBRI_REF+x} ]]; then
     COLIBRI_COMMIT=$COLIBRI_DEFAULT_COMMIT
 else

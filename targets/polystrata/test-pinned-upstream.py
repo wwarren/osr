@@ -34,14 +34,13 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-PIN = "36e654b1b7eb4cb462202445be296ba012c75edf"
+PIN = "a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b"
 HERE = Path(__file__).resolve().parent
 
 # Families upstream lists that families.sh leaves out on purpose:
-# qwen36-strata configures nothing at the pin (setup says the engine does not
-# run it yet); hy4-flash has its own installer and ignores --kv, so it is
-# accepted from the environment (KV auto only) but not offered in the menu.
-NOT_IN_MENU = {"qwen36-strata", "hy4-flash"}
+# qwen36-strata configures nothing at the pin (setup downloads it and says the
+# engine does not run it yet).
+NOT_IN_MENU = {"qwen36-strata"}
 
 passed = 0
 
@@ -96,11 +95,16 @@ spec = importlib.util.spec_from_file_location("ps_setup", root + "/setup.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 fams = {}
-for name, fam in m.FAMILIES.items():
+qwen4 = getattr(m, "QWEN4_FAMILIES", {})
+for name, fam in {**m.FAMILIES, **qwen4}.items():
     sizes = {k: (v.get("ram_gb") if v.get("ram_gb") is not None else v.get("arena_gb"))
              for k, v in m.family_models(name).items()}
     fams[name] = {"engine": fam.get("engine") or "strata", "models": sizes}
+# Hy4-Flash has its own engine (strata-hy4) and size table.
+for name, fam in m.HY4_FAMILIES.items():
+    fams[name] = {"engine": "hy4", "models": {k: v["ram_gb"] for k, v in fam["models"].items()}}
 print(json.dumps({"families": fams, "own": list(m.PREVIEW_FAMILIES), "hy4": list(m.HY4_FAMILIES),
+                  "qwen4": list(qwen4),
                   "poly_kv": {k: list(v) for k, v in m.POLY_KV.items()}, "strata_kv": list(m.STRATA_KV)}))
 """
     with tempfile.TemporaryDirectory(prefix="polystrata-probe-") as cwd:
@@ -138,6 +142,9 @@ def check_help(text, rows, kv):
     kvs = help_choices(text, "--kv")
     visions = help_choices(text, "--vision")
     assert families and models and kvs and visions, "setup.py --help lists no choices for a menu option"
+    # Every family setup offers is in the menu, or left out on purpose.
+    unlisted = set(families) - set(rows) - NOT_IN_MENU
+    assert not unlisted, f"setup.py offers families families.sh does not list: {sorted(unlisted)}"
     for family, (_engine, default, sizes) in rows.items():
         assert family in families, f"setup.py does not accept --family {family}"
         assert default in sizes, f"{family}: default {default} is not one of its sizes"
@@ -152,7 +159,7 @@ def check_help(text, rows, kv):
 
 def check_catalog(up, rows, kv):
     upstream = up["families"]
-    expected = set(upstream) | set(up["own"]) | set(up["hy4"])
+    expected = set(upstream) | set(up["own"]) | set(up["hy4"]) | set(up["qwen4"])
     missing = expected - set(rows) - NOT_IN_MENU
     extra = set(rows) - set(upstream)
     assert not missing, f"families.sh lacks upstream families: {sorted(missing)}"

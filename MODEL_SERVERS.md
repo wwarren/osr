@@ -128,7 +128,7 @@ A Strata you run yourself (not the [Strata target](targets/strata/README.md))
 binds to `127.0.0.1` by default. Run its setup (`./setup.sh`, or
 `START-HERE.bat` on Windows) with `--host` set to a reachable address,
 `--port 11434` if wanted and `--api-key`
-([options at the tested commit](https://github.com/Niko1221/Strata/blob/a0116b2782a5b82622358c04a06496485d12b2d6/docs/INSTALL.md#options-without-questions));
+([options at the tested commit](https://github.com/Niko1221/Strata/blob/7db50583baa0cb355bcb156cd51651260c771546/docs/SOURCE_INSTALL.md#options-without-questions));
 the newer launcher on `main` uses `strata launch --access lan` and
 [creates a key by default](https://github.com/Niko1221/Strata/blob/main/docs/TERMINAL_LAUNCH.md).
 The Strata-style kinds load models themselves (no keep-alive), and the monitor

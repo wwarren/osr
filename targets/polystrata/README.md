@@ -10,9 +10,9 @@ choose without starting the model, and runs the API as the hardened
 PolyStrata is a descendant of [Strata](../strata/README.md): the same
 `setup.sh`, `run-<model>.sh` launchers, OpenAI-, Anthropic- and
 Responses-compatible API and `/health` contract. It serves the
-Qwen3.8-Flash-Next families on the Strata project's engine, and fourteen more
+Qwen3.8-Flash-Next families on the Strata project's engine, sixteen more
 families on an engine written for PolyStrata ("strata-poly"), which upstream
-marks **experimental**. This target is NVIDIA-only; upstream's AMD (HIP),
+marks **experimental**, and Tencent Hy4-Flash on its own engine. This target is NVIDIA-only; upstream's AMD (HIP),
 Intel Arc and Mac paths are not provisioned here.
 
 Defaults: family `qwen`, size `IQ2_XS`, context 65536, KV cache `auto` (the
@@ -35,6 +35,8 @@ is downloaded.
 | --- | --- | --- |
 | Strata | `qwen` (Qwen3.8-Flash-Next), `swift` (Swift 1.5), `coder`, `unsloth`, `gyro`, `nvfp4` | `IQ2_XS`; `IQ1_M` for coder, `UD-IQ4_XS` for unsloth, `Gyro-S`, `NVFP4` |
 | PolyStrata (experimental) | `glm` (GLM 5.3 Flash), `deepseek` (DeepSeek V4 Flash), `lfm25`, `inkling`, `flint`, `kolibri`, `groot`, `qwen36` (Qwen3.6-35B-A3B), `clover`, `ornith`, `gemma4` (Gemma 4 26B-A4B), `tiel`, `minicpmv`, `ornith122` | the first size upstream lists (its own order of preference) |
+| PolyStrata (experimental) | `qwen4` (Qwen4-35B-A3B, Unsloth), `qwen4-gsq` (Qwen4-35B-A3B, GSQ-RCO) | setup's recommendation on a 32 GB PC: `UD-Q4_K_XL`, `IQ3_XXS` |
+| Hy4-Flash's own | `hy4-flash` (Tencent Hy4-Flash 220B-A12B: `SQ-64`, `SQ-96`, `SQ-128`, 62 to 114 GB of RAM) | `SQ-64`; KV cache `auto` only (setup ignores `--kv`) |
 
 Upstream's notes: Qwen3.8-Flash-Next wants a 12 GB card or more; GLM 5.3
 Flash and DeepSeek V4 Flash want a 32 GB card; the smaller PolyStrata-engine
@@ -43,16 +45,15 @@ UD-Q2_K_XL) to 136 GB (Unsloth Q8_0). The provisioner warns when the CT's
 `MEMORY_MB` is below setup's estimate for the chosen size; setup itself then
 reads part of the experts from disk or refuses the size.
 
-`hy4-flash` (Tencent Hy4-Flash) is accepted from the environment with an
-explicit `POLYSTRATA_MODEL` (`SQ-64`, `SQ-96` or `SQ-128`) but is not in the
-menu: it has its own installer upstream and was not checked here.
-`qwen36-strata` is left out: setup configures nothing for it at the pin.
+`qwen36-strata` is left out: setup downloads it but configures nothing at the
+pin (its engine path is in development upstream). Inkling takes `q8_0` and
+`fp8` KV caches besides `fp16`.
 
 ## Source and setup options
 
 Runs fetch the tested commit
-[`36e654b1b7eb4cb462202445be296ba012c75edf`](https://github.com/simplexai-labs/PolyStrata/commit/36e654b1b7eb4cb462202445be296ba012c75edf)
-(2026-11-23). `POLYSTRATA_COMMIT=<sha>` selects another commit;
+[`a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b`](https://github.com/simplexai-labs/PolyStrata/commit/a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b)
+(2026-12-11). `POLYSTRATA_COMMIT=<sha>` selects another commit;
 `POLYSTRATA_REF=<name>` (with `POLYSTRATA_COMMIT` unset) follows a branch or
 tag, and `POLYSTRATA_COMMIT=` follows `main`. Check a moving ref with
 `test-pinned-upstream.py` first ([Checks](#checks)).
@@ -233,7 +234,7 @@ is not copied.
 bash targets/polystrata/test-provision.sh       # dry-run plans, menus, validation
 bash targets/polystrata/test-install.sh         # end-to-end cases need root
 git init /tmp/polystrata-src && git -C /tmp/polystrata-src fetch --depth 1 \
-    https://github.com/simplexai-labs/PolyStrata.git 36e654b1b7eb4cb462202445be296ba012c75edf
+    https://github.com/simplexai-labs/PolyStrata.git a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
 git -C /tmp/polystrata-src checkout -q FETCH_HEAD
 python3 targets/polystrata/test-pinned-upstream.py /tmp/polystrata-src
 ```

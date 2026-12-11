@@ -40,7 +40,7 @@ servers. For it the installer asks:
   (20 GB preferred). GLM-5.2 needs 429 GB of disk. More RAM keeps more experts
   resident.
 - **Model**: a menu of every model in the
-  [tested Colibri catalog](https://github.com/JustVugg/colibri/blob/0a5504a1dc64f86fcd0fe7db298b0448c730e7e6/c/setup_catalog.py),
+  [tested Colibri catalog](https://github.com/JustVugg/colibri/blob/3f367b9bd0b426db1856948c0df94219e1b1a0b7/c/setup_catalog.py),
   in three groups: chat models that run from RAM, large chat models whose
   experts stream from disk, and image models (text to picture). Each is marked
   `fits`, `fits, tight` (below the RAM colibri measured it at) or with what
@@ -143,7 +143,7 @@ after its upgrade (default no; unattended and dry runs keep it).
 
 The installer **pins by default**: with neither `COLIBRI_COMMIT` nor
 `COLIBRI_REF` set it installs `COLIBRI_DEFAULT_COMMIT`
-(`0a5504a1dc64f86fcd0fe7db298b0448c730e7e6`, upstream `main` when this target
+(`3f367b9bd0b426db1856948c0df94219e1b1a0b7`, upstream `main` when this target
 was written and checked; `test-pinned-upstream.py` and the `colibri-upstream`
 CI job check the target against that commit). Set `COLIBRI_REF` to follow a
 branch, or `COLIBRI_COMMIT` to pin another SHA.
@@ -205,6 +205,14 @@ router ([README](../../IMAGE_GENERATION.md#image-generation)).
 
 ## The dashboard
 
+**At the tested commit colibri has no dashboard for this target to build.**
+Since 2026-12 its `web/` app is gone; its chat UI is `ui/` (no build step), a
+server of its own that runs beside the gateway (`coli ui`, or `coli web` with
+the gateway, on the gateway's port + 790) and proxies `/v1/` to it. This target
+does not run that server, so `COLIBRI_DASHBOARD=true` installs the API only
+and says so. The rest of this section applies to a `COLIBRI_COMMIT` from
+before 2026-12.
+
 colibri's own web UI (chat, pictures with an image model, the expert map) is
 served by `coli serve` at **`http://<CT address>:8080/`**, while a model is
 served (a parked CT serves nothing). Open it, paste the key from
@@ -253,10 +261,25 @@ equal to colibri's catalog at the tested pin, groups and ranks included):
 | ID | Model | Download | RAM at least (good) | Repository @ commit |
 |---|---|---|---|---|
 | **Chat, from RAM** | | | | |
-| `qwen3-coder-30b` | Qwen3-Coder-30B-A3B | 19.4 GB | 8 GiB (18) | `Justvugg/Qwen3-Coder-30B-A3B-colibri-int4` @ `d839110a` |
+| `bonsai-4b` | Ternary-Bonsai-2-4B Q2_0 (Prism ML asks for a credit line where it is deployed) | 1.21 GB | 3 GiB (4) | `prism-ml/Ternary-Bonsai-2-4B-gguf` @ `8d655716` |
+| `bonsai-9b` | Ternary-Bonsai-2-9B Q2_0 (Prism ML asks for a credit line where it is deployed) | 2.56 GB | 4 GiB (6) | `prism-ml/Ternary-Bonsai-2-9B-gguf` @ `82265ccc` |
+| `bonsai-27b` | Ternary-Bonsai-2.5-27B Q2_0 (Prism ML asks for a credit line where it is deployed) | 7.91 GB | 10 GiB (12) | `prism-ml/Ternary-Bonsai-2.5-27B-GGUF` @ `28a7093c` |
+| `qwen38-27b-iq2` | Qwen3.8-27B UD-IQ2_XXS | 8.58 GB | 10 GiB (12) | `unsloth/Qwen3.8-27B-GGUF` @ `4af51b35` |
+| `inkling2-mini-iq2` | Inkling-2-Mini UD-IQ2_XXS | 9.1 GB | 4 GiB (12) | `unsloth/Inkling-2-Mini-GGUF` @ `8078d149` |
+| `qwen3-coder-q3` | Qwen3-Coder-30B-A3B UD-Q3_K_XL | 13.81 GB | 7 GiB (15) | `unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF` @ `b17cb02d` |
+| `qwen38-27b` | Qwen3.8-27B UD-Q4_K_XL | 17.66 GB | 20 GiB (24) | `unsloth/Qwen3.8-27B-GGUF` @ `4af51b35` |
+| `qwen3-coder` | Qwen3-Coder-30B-A3B UD-Q4_K_XL | 17.67 GB | 8 GiB (18) | `unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF` @ `b17cb02d` |
+| `inkling2-mini` | Inkling-2-Mini UD-Q4_K_XL | 18.3 GB | 6 GiB (21) | `unsloth/Inkling-2-Mini-GGUF` @ `8078d149` |
+| `flint-q3` | Flint UD-Q3_K_XL | 18.49 GB | 7 GiB (21) | `unsloth/flint-GGUF` @ `20468edf` |
+| `qwen3-coder-30b` | Qwen3-Coder-30B-A3B int4 | 19.4 GB | 8 GiB (18) | `Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4` @ `d839110a` |
 | `qwen36-35b` | Qwen3.6-35B-A3B | 23.1 GB | 10 GiB (20) | `Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64` @ `c619aa59` |
+| `flint` | Flint UD-Q4_K_XL | 25.05 GB | 8 GiB (28) | `unsloth/flint-GGUF` @ `20468edf` |
+| `qwen4-35b` | Qwen4-35B-A3B UD-Q4_K_XL | 37.14 GB | 10 GiB (28) | `unsloth/Qwen4-35B-A3B-GGUF` @ `3260a77d` |
+| `qwen4-35b-iq3` | Qwen4-35B-A3B GSQ-RCO IQ3_XXS | 38.21 GB | 8 GiB (18) | `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` @ `59927ab1` |
 | **Chat, experts from disk** | | | | |
+| `qwen38-flash-next-iq2xs` | Qwen3.8-Flash-Next UD-IQ2_XS | 80.0 GB | 16 GiB (54) | `unsloth/Qwen3.8-Flash-Next-GGUF` @ `f5d175de` |
 | `deepseek-v4-flash-reap` | DeepSeek V4 Flash REAP 150B | 84.7 GB | 16 GiB (32) | `puwaer/DeepSeek-V4-Flash-0731-reap-150b` @ `7c76db22` |
+| `qwen38-flash-next-iq3` | Qwen3.8-Flash-Next UD-IQ3_XXS | 87.8 GB | 16 GiB (62) | `unsloth/Qwen3.8-Flash-Next-GGUF` @ `f5d175de` |
 | `deepseek-v4-flash` | DeepSeek V4 Flash | 166.9 GB | 16 GiB (32) | `deepseek-ai/DeepSeek-V4-Flash-0731` @ `7872f01b` |
 | `mimo-v2.6-flash` | MiMo-V2.6 Flash | 171.8 GB | 32 GiB (52) | `XiaomiMiMo/MiMo-V2.6-Flash-MOPD` @ `5220c3f5` |
 | `qwen38-flash-next` | Qwen3.8-Flash-Next | 185.6 GB | 24 GiB (32) | `Qwen/Qwen3.8-Flash-Next-FP8` @ `bcd9f01d` (upstream's pin) |
@@ -265,20 +288,32 @@ equal to colibri's catalog at the tested pin, groups and ranks included):
 | `inkling` | Inkling | 514.1 GB | 120 GiB (128) | `nbeerbower/Inkling-colibri-int4` @ `3981e658` |
 | `mimo-v2.6-pro` | MiMo-V2.6 Pro | 563.6 GB | 54 GiB (64) | `XiaomiMiMo/MiMo-V2.6-Pro-MOPD` @ `da71ee15` |
 | `kimi-k3` | Kimi K3 | 1561.0 GB | 32 GiB (64) | `moonshotai/Kimi-K3` @ `f831ab66` |
+| `kimi-k3.1-pro` | Kimi K3.1 Pro | 1561.3 GB | 32 GiB (64) | `moonshotai/Kimi-K3.1-Pro` @ `80aff651` |
 | **Images** | | | | |
-| `qwen-image-2.1` | Qwen-Image-2.1 (Qwen Research licence: non-commercial use only) | 33.1 GB | 12 GiB (18) | `Qwen/Qwen-Image-2.1` @ `d26bb612` |
+| `qwen-image-2.1-turbo` | Qwen-Image-2.1-Turbo (non-commercial licence) | 32.5 GB | 12 GiB (18) | `Qwen/Qwen-Image-2.1-Turbo` @ `fc13ba19` |
+| `qwen-image-2.1` | Qwen-Image-2.1 (non-commercial licence) | 33.1 GB | 12 GiB (18) | `Qwen/Qwen-Image-2.1` @ `d26bb612` |
 
 The two MiMo models skip what the engine never reads (`dflash/`,
 `audio_tokenizer/`, `model_mtp.safetensors`), as colibri's catalog does; Kimi
-K3 gets its `tokenizer.json` from colibri's `tools/k3_tokenizer.py` before it
-is published. The large models stream their experts from disk.
+K3 and K3.1 Pro get their `tokenizer.json` from colibri's
+`tools/k3_tokenizer.py` before they are published. The GGUF entries (Bonsai,
+Qwen3.8-27B, Qwen3-Coder, Inkling-2-Mini, Flint, Qwen4-35B-A3B and the
+Qwen3.8-Flash-Next quantizations) download only the files in their catalog
+include list, then run colibri's `tools/gguf_link.py`, which writes
+`gguf.json`. Several share one repository and commit; the download manifest's
+file list tells them apart (`colibri_model_from_manifest`). Qwen3-Coder-30B's
+int4 repository moved to `Colibri-Engine/`; a download made under its former
+name (`Justvugg/`) is still recognised. The large models stream their experts
+from disk.
 
-Qwen-Image-2.1 draws pictures and does not chat: a CT serving it answers
+Qwen-Image-2.1 and its Turbo draw pictures and do not chat: a CT serving one answers
 `POST /v1/images/generations` (the OpenAI images API, `b64_json`, one image
 at a time) and lists the model with `capabilities: ["image_generation"]`.
-colibri's image engine runs on a Vulkan GPU or the CPU (about 2 min 40 s for
-768x512 at 8 steps on 8 Zen 4 cores); it has no CUDA lane, so on an NVIDIA CT
-the launcher leaves `--gpu` off for it and it uses the CPU.
+colibri's image engine runs on a CUDA or Vulkan GPU at the tested commit
+(Turbo, 1024x1024 in 8 steps: 24 s with CUDA, 47 s with Vulkan, by colibri's
+README), or the CPU (minutes a picture). Older colibri checkouts have no CUDA
+lane for it: the launcher reads the checkout's registry (`colibri_image_gpu`)
+and passes `--gpu auto` to an image model only when the image family has one.
 
 Through OSR the router lists it as `qwen-image-2.1-colibri` and answers
 `POST /v1/images/generations` with it (also as the `image` alias, after any
@@ -296,8 +331,8 @@ Each group's `(suggested)` model comes from the CT's RAM, disk and GPU:
   if that one does not).
 - **Chat, experts from disk**: the most capable model (colibri's rank) that
   fits with the RAM colibri measured it at, the smaller download on a tie;
-  with a GPU, models whose engine has a lane for it come first (MiMo has
-  Vulkan only). If none fits that well, the smallest download that fits.
+  with a GPU, models whose engine has a lane for it come first (every
+  catalog model has CUDA and Vulkan lanes at the tested commit). If none fits that well, the smallest download that fits.
 - **Images**: Qwen-Image-2.1 when it fits.
 
 An unattended run without `COLIBRI_MODEL_ID` names the chat-from-RAM

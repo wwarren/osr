@@ -53,8 +53,11 @@ Optional: CT_HOSTNAME=basalt-target, BRIDGE=vmbr0, CORES=8,
           BASALT_HF_REPO=https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt,
           BASALT_MODEL=<pack file; overrides the recommended model>,
           BASALT_ALIAS=qwen3.8-flash-next, BASALT_GPUS=0 (or "0,1"),
+          BASALT_BUILD_MODELS=qwen4exp (engine architectures: qwen4exp,
+                    deepseek41, hy4flash, gemma4, glm5next, or all),
           BASALT_CONTEXT=65536, BASALT_PARALLEL=1 (1 to 64),
-          BASALT_KV=fp16, BASALT_KV_RESIDENT=0,
+          BASALT_KV=fp16 (fp16 passes no --kv; fp8 for DeepSeek, Hy4-flash
+                    and Gemma 4), BASALT_KV_RESIDENT=0,
           BASALT_VRAM_RESERVE_MIB=700,
           BASALT_PORT=8080, BASALT_READY_TIMEOUT=3600,
           BASALT_ALLOW_NO_KEY=false.
@@ -130,6 +133,8 @@ BASALT_COMMIT=${BASALT_COMMIT:-}
 BASALT_HF_REPO=${BASALT_HF_REPO:-https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt}
 BASALT_MODEL=${BASALT_MODEL:-}
 BASALT_ALIAS=${BASALT_ALIAS:-qwen3.8-flash-next}
+BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS:-qwen4exp}
+BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS//,/;}
 BASALT_GPUS=${BASALT_GPUS:-0}
 BASALT_CONTEXT=${BASALT_CONTEXT:-65536}
 BASALT_PARALLEL=${BASALT_PARALLEL:-1}
@@ -176,11 +181,13 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 [[ -z $BASALT_COMMIT || $BASALT_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'BASALT_COMMIT must be a full 40-digit SHA-1.'
 [[ $BASALT_HF_REPO =~ ^https://[A-Za-z0-9._/-]+$ ]] || die 'Invalid BASALT_HF_REPO (must be an https URL).'
 [[ $BASALT_ALIAS =~ ^[A-Za-z0-9._:-]{1,128}$ ]] || die 'Invalid BASALT_ALIAS.'
+[[ $BASALT_BUILD_MODELS =~ ^(all|[a-z0-9]+(;[a-z0-9]+)*)$ ]] ||
+    die 'BASALT_BUILD_MODELS must be Basalt architecture ids such as qwen4exp,deepseek41, or all.'
 [[ $BASALT_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'BASALT_GPUS must be a GPU list like 0 or 0,1.'
 positive_int BASALT_CONTEXT "$BASALT_CONTEXT"
 [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'BASALT_CONTEXT must be at most 999999 tokens (six digits).'
 [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
-[[ $BASALT_KV =~ ^(fp16|int8|q4_0|k8v4)$ ]] || die 'BASALT_KV must be fp16, int8, q4_0 or k8v4.'
+[[ $BASALT_KV =~ ^(fp16|fp8|int8|q4_0|k8v4)$ ]] || die 'BASALT_KV must be fp16, fp8, int8, q4_0 or k8v4.'
 [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'BASALT_KV_RESIDENT must be zero or a positive number of cells.'
 if (( BASALT_KV_RESIDENT > 0 )); then
     (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT )) ||
@@ -267,6 +274,11 @@ if basalt_model_choice "$BASALT_MODEL" && [[ $BASALT_MODEL != *.basalt ]]; then
     BASALT_MODEL=$(basalt_model_file "$BASALT_MODEL")
 fi
 [[ $BASALT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $BASALT_MODEL == *.basalt ]] || die 'BASALT_MODEL must be a .basalt file name.'
+# A recognised pack's architecture must be built and take these settings
+# (KV format, streaming, several requests, context): model-select.sh.
+pack_problem=$(basalt_settings_problem "$BASALT_MODEL")
+[[ -z $pack_problem ]] || die "$pack_problem"
+pack_gib=$(basalt_pack_file_gib "$BASALT_MODEL")
 
 ostype=debian
 [[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
@@ -315,6 +327,13 @@ pve_row 'Basalt CT' "$CT_ID ($CT_HOSTNAME), $CORES cores, ${MEMORY_MB} MiB, ${RO
 pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Model' "${BASALT_MODEL} (context ${BASALT_CONTEXT}, parallel ${BASALT_PARALLEL}, KV ${BASALT_KV}, resident ${BASALT_KV_RESIDENT}, VRAM reserve ${BASALT_VRAM_RESERVE_MIB} MiB, port ${BASALT_PORT})"
+pve_row 'Engine models' "${BASALT_BUILD_MODELS//;/, }"
+# 30 GiB beside the pack for the OS, CUDA, the source and the build (the model
+# recommendation's budget). A warning: the pack may be placed by hand.
+if [[ -n $pack_gib ]] && (( ROOTFS_GB < pack_gib + 30 )); then
+    printf 'Warning: %s is about %s GiB; with 30 GiB for the OS, CUDA and the build that needs ROOTFS_GB of at least %s, more than the %s GiB planned. The download will run out of disk; raise ROOTFS_GB.\n' \
+        "$BASALT_MODEL" "$pack_gib" "$(( pack_gib + 30 ))" "$ROOTFS_GB" >&2
+fi
 if (( kv_host_mib > 0 )); then
     kv_slots=''
     (( BASALT_PARALLEL == 1 )) || kv_slots=" in each of $BASALT_PARALLEL slots"
@@ -366,6 +385,7 @@ nvidia_lxc_install_guest "$CT_ID" "$NVIDIA_DRIVER_VERSION" /root/basalt-target-d
 # does not leave a half-configured service).
 run pct exec "$CT_ID" -- env \
     "BASALT_URL=$BASALT_URL" "BASALT_REF=$BASALT_REF" "BASALT_COMMIT=$BASALT_COMMIT" \
+    "BASALT_BUILD_MODELS=$BASALT_BUILD_MODELS" \
     "BASALT_HF_REPO=$BASALT_HF_REPO" "BASALT_MODEL=$BASALT_MODEL" "BASALT_ALIAS=$BASALT_ALIAS" \
     "BASALT_GPUS=$BASALT_GPUS" "BASALT_CONTEXT=$BASALT_CONTEXT" "BASALT_PARALLEL=$BASALT_PARALLEL" \
     "BASALT_KV=$BASALT_KV" "BASALT_KV_RESIDENT=$BASALT_KV_RESIDENT" \

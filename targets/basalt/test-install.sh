@@ -79,6 +79,9 @@ grep -q -- '--max-context 32768' "$run_script"
 ! grep -q -- '--kv-resident' "$run_script"
 ! grep -q -- '--vram-reserve-mib' "$run_script"
 grep -q -- '--api-key secret-for-test' "$run_script"
+BASALT_KV=fp8
+generate_run_script
+grep -q -- '--kv fp8' "$run_script" || { echo 'FAIL BASALT_KV=fp8 did not reach the launcher' >&2; exit 1; }
 BASALT_KV=int8 BASALT_KV_RESIDENT=32768 BASALT_VRAM_RESERVE_MIB=2048
 generate_run_script
 grep -q -- '--kv int8 --kv-resident 32768' "$run_script"

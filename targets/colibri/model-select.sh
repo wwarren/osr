@@ -4,9 +4,9 @@
 # and install-target.sh (in the CT).
 #
 # Every model of colibri's own catalog at the tested pin
-# 0a5504a1dc64f86fcd0fe7db298b0448c730e7e6 (c/setup_catalog.py: id, name,
-# repo, disk_gb, ram_min_gb, ram_good_gb, rank, size_class, modality, exclude,
-# post_install), in three groups, each smallest first:
+# 3f367b9bd0b426db1856948c0df94219e1b1a0b7 (c/setup_catalog.py: id, name,
+# repo, disk_gb, ram_min_gb, ram_good_gb, rank, size_class, modality, include,
+# exclude, post_install), in three groups, each smallest first:
 #   chat-ram   chat models that run from RAM (size_class small)
 #   chat-disk  chat models whose experts stream from disk (size_class large)
 #   image      text-to-image models (modality image), served on
@@ -14,23 +14,34 @@
 # Each is pinned to a Hugging Face commit (the catalog follows main except for
 # Qwen3.8-Flash-Next, whose pin is upstream's), so a download is always the
 # same files; colibri's downloader checks every file against that commit's
-# SHA-256 listing. test-pinned-upstream.py keeps this table equal to the
-# catalog. Move a pin only after checking the new commit with this target.
+# SHA-256 listing. A model with an include list takes only those files of its
+# repository (several GGUF quantizations share one repository and commit; the
+# download manifest's file list tells them apart). test-pinned-upstream.py
+# keeps this table equal to the catalog. Move a pin only after checking the new
+# commit with this target.
 #
 # One model is served at a time (coli serve runs one per process); picking
 # another replaces it, whatever its group.
 
-COLIBRI_MODEL_IDS=(qwen3-coder-30b qwen36-35b
-                   deepseek-v4-flash-reap deepseek-v4-flash mimo-v2.6-flash qwen38-flash-next
-                   glm-5.3 glm-5.2 inkling mimo-v2.6-pro kimi-k3
-                   qwen-image-2.1)
+COLIBRI_MODEL_IDS=(bonsai-4b bonsai-9b bonsai-27b qwen38-27b-iq2
+                   inkling2-mini-iq2 qwen3-coder-q3 qwen38-27b qwen3-coder
+                   inkling2-mini flint-q3 qwen3-coder-30b qwen36-35b flint
+                   qwen4-35b qwen4-35b-iq3
+                   qwen38-flash-next-iq2xs deepseek-v4-flash-reap
+                   qwen38-flash-next-iq3 deepseek-v4-flash mimo-v2.6-flash
+                   qwen38-flash-next glm-5.3 glm-5.2 inkling mimo-v2.6-pro
+                   kimi-k3 kimi-k3.1-pro
+                   qwen-image-2.1-turbo qwen-image-2.1)
 COLIBRI_MODEL_GROUPS=(chat-ram chat-disk image)
 
 # colibri_model_details ID: set COLIBRI_MODEL_NAME, _REPO, _REVISION, _GB (the
 # download, GB of 10^9 bytes), _MIN_MIB and _GOOD_MIB (the catalog's RAM in GB,
 # counted as GiB), _TYPE (its group), _RANK (the catalog's: higher is more
-# capable), _EXCLUDE (repository paths the engine never reads, space-separated
-# globs), _POST (tool:file, a step after the download), _NOTE (a licence
+# capable), _INCLUDE (the only repository paths downloaded, space-separated
+# globs; empty: the whole repository), _EXCLUDE (repository paths the engine
+# never reads, space-separated globs), _FORMER_REPOS (names the repository had
+# in an earlier catalog, for downloads made then), _POST (tool:file, a step
+# after the download), _NOTE (a licence
 # limit worth showing), _LANES (the GPU backends its engine has, from the
 # GPU column of colibri's README model tables; the CPU always works) and
 # _SERVED (for an image model, the id colibri serves it as: the router's
@@ -38,94 +49,244 @@ COLIBRI_MODEL_GROUPS=(chat-ram chat-disk image)
 # The COLIBRI_MODEL_* values are read by the scripts that source this file.
 # shellcheck disable=SC2034
 colibri_model_details() {
-    COLIBRI_MODEL_EXCLUDE='' COLIBRI_MODEL_POST='' COLIBRI_MODEL_NOTE='' COLIBRI_MODEL_TYPE=chat-disk COLIBRI_MODEL_LANES='cuda vulkan'
+    COLIBRI_MODEL_INCLUDE='' COLIBRI_MODEL_EXCLUDE='' COLIBRI_MODEL_FORMER_REPOS='' COLIBRI_MODEL_POST='' COLIBRI_MODEL_NOTE=''
+    COLIBRI_MODEL_TYPE=chat-disk COLIBRI_MODEL_LANES='cuda vulkan'
     COLIBRI_MODEL_SERVED=''
     case $1 in
+        bonsai-4b)
+            COLIBRI_MODEL_NAME='Ternary-Bonsai-2-4B Q2_0'
+            COLIBRI_MODEL_REPO=prism-ml/Ternary-Bonsai-2-4B-gguf
+            COLIBRI_MODEL_REVISION=8d6557168168f91ea6697a4a49ed2ef622b53adb
+            COLIBRI_MODEL_GB=1.21 COLIBRI_MODEL_MIN_MIB=3072 COLIBRI_MODEL_GOOD_MIB=4096 COLIBRI_MODEL_RANK=12 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Ternary-Bonsai-2-4B-Q2_0.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json COLIBRI_MODEL_NOTE='Prism ML asks for a credit line where it is deployed' ;;
+        bonsai-9b)
+            COLIBRI_MODEL_NAME='Ternary-Bonsai-2-9B Q2_0'
+            COLIBRI_MODEL_REPO=prism-ml/Ternary-Bonsai-2-9B-gguf
+            COLIBRI_MODEL_REVISION=82265ccc78ddaac4700286a35e9badcc32376dd9
+            COLIBRI_MODEL_GB=2.56 COLIBRI_MODEL_MIN_MIB=4096 COLIBRI_MODEL_GOOD_MIB=6144 COLIBRI_MODEL_RANK=18 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Ternary-Bonsai-2-9B-Q2_0.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json COLIBRI_MODEL_NOTE='Prism ML asks for a credit line where it is deployed' ;;
+        bonsai-27b)
+            COLIBRI_MODEL_NAME='Ternary-Bonsai-2.5-27B Q2_0'
+            COLIBRI_MODEL_REPO=prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+            COLIBRI_MODEL_REVISION=28a7093cc25bc151cc2b284c5570f12ce343fdcf
+            COLIBRI_MODEL_GB=7.91 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=35 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json COLIBRI_MODEL_NOTE='Prism ML asks for a credit line where it is deployed' ;;
+        qwen38-27b-iq2)
+            COLIBRI_MODEL_NAME='Qwen3.8-27B UD-IQ2_XXS'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3.8-27B-GGUF
+            COLIBRI_MODEL_REVISION=4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+            COLIBRI_MODEL_GB=8.58 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=30 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE='Qwen3.8-27B-UD-IQ2_XXS.gguf MTP/mtp-Qwen3.8-27B-Q4_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        inkling2-mini-iq2)
+            COLIBRI_MODEL_NAME='Inkling-2-Mini UD-IQ2_XXS'
+            COLIBRI_MODEL_REPO=unsloth/Inkling-2-Mini-GGUF
+            COLIBRI_MODEL_REVISION=8078d149286eec7193795413b9e0643da6d11fa1
+            COLIBRI_MODEL_GB=9.1 COLIBRI_MODEL_MIN_MIB=4096 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=25 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE='Inkling-2-Mini-UD-IQ2_XXS.gguf mmproj-F16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen3-coder-q3)
+            COLIBRI_MODEL_NAME='Qwen3-Coder-30B-A3B UD-Q3_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF
+            COLIBRI_MODEL_REVISION=b17cb02dd882d5b6ab62fc777ad2995f19668350
+            COLIBRI_MODEL_GB=13.81 COLIBRI_MODEL_MIN_MIB=7168 COLIBRI_MODEL_GOOD_MIB=15360 COLIBRI_MODEL_RANK=18 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Qwen3-Coder-30B-A3B-Instruct-UD-Q3_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen38-27b)
+            COLIBRI_MODEL_NAME='Qwen3.8-27B UD-Q4_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3.8-27B-GGUF
+            COLIBRI_MODEL_REVISION=4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+            COLIBRI_MODEL_GB=17.66 COLIBRI_MODEL_MIN_MIB=20480 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=38 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Qwen3.8-27B-UD-Q4_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen3-coder)
+            COLIBRI_MODEL_NAME='Qwen3-Coder-30B-A3B UD-Q4_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF
+            COLIBRI_MODEL_REVISION=b17cb02dd882d5b6ab62fc777ad2995f19668350
+            COLIBRI_MODEL_GB=17.67 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=20 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        inkling2-mini)
+            COLIBRI_MODEL_NAME='Inkling-2-Mini UD-Q4_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/Inkling-2-Mini-GGUF
+            COLIBRI_MODEL_REVISION=8078d149286eec7193795413b9e0643da6d11fa1
+            COLIBRI_MODEL_GB=18.3 COLIBRI_MODEL_MIN_MIB=6144 COLIBRI_MODEL_GOOD_MIB=21504 COLIBRI_MODEL_RANK=30 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE='Inkling-2-Mini-UD-Q4_K_XL.gguf mmproj-F16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        flint-q3)
+            COLIBRI_MODEL_NAME='Flint UD-Q3_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/flint-GGUF
+            COLIBRI_MODEL_REVISION=20468edfc38ab43d6914cc88b08cbecb05d0fc62
+            COLIBRI_MODEL_GB=18.49 COLIBRI_MODEL_MIN_MIB=7168 COLIBRI_MODEL_GOOD_MIB=21504 COLIBRI_MODEL_RANK=27 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=flint-UD-Q3_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         qwen3-coder-30b)
-            COLIBRI_MODEL_NAME=Qwen3-Coder-30B-A3B
-            COLIBRI_MODEL_REPO=Justvugg/Qwen3-Coder-30B-A3B-colibri-int4
+            COLIBRI_MODEL_NAME='Qwen3-Coder-30B-A3B int4'
+            COLIBRI_MODEL_REPO=Colibri-Engine/Qwen3-Coder-30B-A3B-colibri-int4
             COLIBRI_MODEL_REVISION=d839110a17d31b4e6fa9f3d973b751f779b6b9c6
-            COLIBRI_MODEL_GB=19.4 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=2 COLIBRI_MODEL_TYPE=chat-ram ;;
+            COLIBRI_MODEL_GB=19.4 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=20 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_FORMER_REPOS=Justvugg/Qwen3-Coder-30B-A3B-colibri-int4 ;;
         qwen36-35b)
             COLIBRI_MODEL_NAME=Qwen3.6-35B-A3B
             COLIBRI_MODEL_REPO=Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64
             COLIBRI_MODEL_REVISION=c619aa594ad1e70af82168fb6b4878427896e21c
-            COLIBRI_MODEL_GB=23.1 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=20480 COLIBRI_MODEL_RANK=3 COLIBRI_MODEL_TYPE=chat-ram ;;
+            COLIBRI_MODEL_GB=23.1 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=20480 COLIBRI_MODEL_RANK=30 COLIBRI_MODEL_TYPE=chat-ram ;;
+        flint)
+            COLIBRI_MODEL_NAME='Flint UD-Q4_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/flint-GGUF
+            COLIBRI_MODEL_REVISION=20468edfc38ab43d6914cc88b08cbecb05d0fc62
+            COLIBRI_MODEL_GB=25.05 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=28672 COLIBRI_MODEL_RANK=29 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE=flint-UD-Q4_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen4-35b)
+            COLIBRI_MODEL_NAME='Qwen4-35B-A3B UD-Q4_K_XL'
+            COLIBRI_MODEL_REPO=unsloth/Qwen4-35B-A3B-GGUF
+            COLIBRI_MODEL_REVISION=3260a77d6f04ad2a5b227b1915b6a1d148140fad
+            COLIBRI_MODEL_GB=37.14 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=28672 COLIBRI_MODEL_RANK=41 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE='UD-Q4_K_XL/* mmproj-F16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen4-35b-iq3)
+            COLIBRI_MODEL_NAME='Qwen4-35B-A3B GSQ-RCO IQ3_XXS'
+            COLIBRI_MODEL_REPO=ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF
+            COLIBRI_MODEL_REVISION=59927ab1c064e8e822557d052bc92023ec7e26c3
+            COLIBRI_MODEL_GB=38.21 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=40 COLIBRI_MODEL_TYPE=chat-ram
+            COLIBRI_MODEL_INCLUDE='Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf mmproj-Qwen4-35B-A3B-BF16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+        qwen38-flash-next-iq2xs)
+            COLIBRI_MODEL_NAME='Qwen3.8-Flash-Next UD-IQ2_XS'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
+            COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
+            COLIBRI_MODEL_GB=80.0 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=55296 COLIBRI_MODEL_RANK=44
+            COLIBRI_MODEL_INCLUDE='UD-IQ2_XS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         deepseek-v4-flash-reap)
             COLIBRI_MODEL_NAME='DeepSeek V4 Flash REAP 150B'
             COLIBRI_MODEL_REPO=puwaer/DeepSeek-V4-Flash-0731-reap-150b
             COLIBRI_MODEL_REVISION=7c76db22034eb30ea6b22018da29b514fb5bb983
-            COLIBRI_MODEL_GB=84.7 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=4 ;;
+            COLIBRI_MODEL_GB=84.7 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=40 ;;
+        qwen38-flash-next-iq3)
+            COLIBRI_MODEL_NAME='Qwen3.8-Flash-Next UD-IQ3_XXS'
+            COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
+            COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
+            COLIBRI_MODEL_GB=87.8 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=63488 COLIBRI_MODEL_RANK=47
+            COLIBRI_MODEL_INCLUDE='UD-IQ3_XXS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         deepseek-v4-flash)
             COLIBRI_MODEL_NAME='DeepSeek V4 Flash'
             COLIBRI_MODEL_REPO=deepseek-ai/DeepSeek-V4-Flash-0731
             COLIBRI_MODEL_REVISION=7872f01b1d1fe23eabc4c98b48bffcef5a386062
-            COLIBRI_MODEL_GB=166.9 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=5 ;;
+            COLIBRI_MODEL_GB=166.9 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=50 ;;
         mimo-v2.6-flash)
             COLIBRI_MODEL_NAME='MiMo-V2.6 Flash'
             COLIBRI_MODEL_REPO=XiaomiMiMo/MiMo-V2.6-Flash-MOPD
             COLIBRI_MODEL_REVISION=5220c3f513065a0426be5e094571cbed0983386e
-            COLIBRI_MODEL_GB=171.8 COLIBRI_MODEL_MIN_MIB=32768 COLIBRI_MODEL_GOOD_MIB=53248 COLIBRI_MODEL_RANK=6 COLIBRI_MODEL_LANES=vulkan
+            COLIBRI_MODEL_GB=171.8 COLIBRI_MODEL_MIN_MIB=32768 COLIBRI_MODEL_GOOD_MIB=53248 COLIBRI_MODEL_RANK=60
             COLIBRI_MODEL_EXCLUDE='dflash/* audio_tokenizer/* model_mtp.safetensors' ;;
         qwen38-flash-next)
             COLIBRI_MODEL_NAME=Qwen3.8-Flash-Next
             COLIBRI_MODEL_REPO=Qwen/Qwen3.8-Flash-Next-FP8
             COLIBRI_MODEL_REVISION=bcd9f01ddc9cff2316eb84281bebcd5b058bddce
-            COLIBRI_MODEL_GB=185.6 COLIBRI_MODEL_MIN_MIB=24576 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=5 ;;
+            COLIBRI_MODEL_GB=185.6 COLIBRI_MODEL_MIN_MIB=24576 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=50 ;;
         glm-5.3)
             COLIBRI_MODEL_NAME=GLM-5.3
             COLIBRI_MODEL_REPO=Justvugg/GLM-5.3-colibri-int4-g64
             COLIBRI_MODEL_REVISION=3930f4bb756e6586e6103d57b42c9b0a7bbf6f4c
-            COLIBRI_MODEL_GB=419.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=8 ;;
+            COLIBRI_MODEL_GB=419.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=80 ;;
         glm-5.2)
             COLIBRI_MODEL_NAME=GLM-5.2
             COLIBRI_MODEL_REPO=mastouri/GLM-5.2-colibri-int4-g64-with-int8-mtp
             COLIBRI_MODEL_REVISION=6bbb01ed3e515a8730b694dfae73aadfd6774581
-            COLIBRI_MODEL_GB=429.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=8 ;;
+            COLIBRI_MODEL_GB=429.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=80 ;;
         inkling)
             COLIBRI_MODEL_NAME=Inkling
             COLIBRI_MODEL_REPO=nbeerbower/Inkling-colibri-int4
             COLIBRI_MODEL_REVISION=3981e658ed68ec681554d48a62f9a29dd9e61543
-            COLIBRI_MODEL_GB=514.1 COLIBRI_MODEL_MIN_MIB=122880 COLIBRI_MODEL_GOOD_MIB=131072 COLIBRI_MODEL_RANK=9 ;;
+            COLIBRI_MODEL_GB=514.1 COLIBRI_MODEL_MIN_MIB=122880 COLIBRI_MODEL_GOOD_MIB=131072 COLIBRI_MODEL_RANK=90 ;;
         mimo-v2.6-pro)
             COLIBRI_MODEL_NAME='MiMo-V2.6 Pro'
             COLIBRI_MODEL_REPO=XiaomiMiMo/MiMo-V2.6-Pro-MOPD
             COLIBRI_MODEL_REVISION=da71ee15e76a8849bd1a9610195c452007a79678
-            COLIBRI_MODEL_GB=563.6 COLIBRI_MODEL_MIN_MIB=55296 COLIBRI_MODEL_GOOD_MIB=65536 COLIBRI_MODEL_RANK=9 COLIBRI_MODEL_LANES=vulkan
+            COLIBRI_MODEL_GB=563.6 COLIBRI_MODEL_MIN_MIB=55296 COLIBRI_MODEL_GOOD_MIB=65536 COLIBRI_MODEL_RANK=90
             COLIBRI_MODEL_EXCLUDE='dflash/* audio_tokenizer/* model_mtp.safetensors' ;;
         kimi-k3)
             COLIBRI_MODEL_NAME='Kimi K3'
             COLIBRI_MODEL_REPO=moonshotai/Kimi-K3
             COLIBRI_MODEL_REVISION=f831ab66814297da540d832a5235f8e904f29d06
-            COLIBRI_MODEL_GB=1561.0 COLIBRI_MODEL_MIN_MIB=32768 COLIBRI_MODEL_GOOD_MIB=65536 COLIBRI_MODEL_RANK=10
+            COLIBRI_MODEL_GB=1561.0 COLIBRI_MODEL_MIN_MIB=32768 COLIBRI_MODEL_GOOD_MIB=65536 COLIBRI_MODEL_RANK=100
             COLIBRI_MODEL_POST=k3_tokenizer:tokenizer.json ;;
+        kimi-k3.1-pro)
+            COLIBRI_MODEL_NAME='Kimi K3.1 Pro'
+            COLIBRI_MODEL_REPO=moonshotai/Kimi-K3.1-Pro
+            COLIBRI_MODEL_REVISION=80aff651e9b2d2f5b9f70f92a0a7a77054418e16
+            COLIBRI_MODEL_GB=1561.3 COLIBRI_MODEL_MIN_MIB=32768 COLIBRI_MODEL_GOOD_MIB=65536 COLIBRI_MODEL_RANK=110
+            COLIBRI_MODEL_POST=k3_tokenizer:tokenizer.json ;;
+        qwen-image-2.1-turbo)
+            COLIBRI_MODEL_NAME=Qwen-Image-2.1-Turbo
+            COLIBRI_MODEL_REPO=Qwen/Qwen-Image-2.1-Turbo
+            COLIBRI_MODEL_REVISION=fc13ba1986fcb905854dc8de2f52eee395f49b5b
+            COLIBRI_MODEL_GB=32.5 COLIBRI_MODEL_MIN_MIB=12288 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=10 COLIBRI_MODEL_TYPE=image
+            COLIBRI_MODEL_NOTE='non-commercial licence' COLIBRI_MODEL_SERVED=qwen-image-2.1-colibri ;;
         qwen-image-2.1)
             COLIBRI_MODEL_NAME=Qwen-Image-2.1
             COLIBRI_MODEL_REPO=Qwen/Qwen-Image-2.1
             COLIBRI_MODEL_REVISION=d26bb61231c349cf6b7896fa83353113880e1ba3
-            COLIBRI_MODEL_GB=33.1 COLIBRI_MODEL_MIN_MIB=12288 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=1 COLIBRI_MODEL_TYPE=image COLIBRI_MODEL_LANES=vulkan
+            COLIBRI_MODEL_GB=33.1 COLIBRI_MODEL_MIN_MIB=12288 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=10 COLIBRI_MODEL_TYPE=image
             COLIBRI_MODEL_NOTE='non-commercial licence' COLIBRI_MODEL_SERVED=qwen-image-2.1-colibri ;;
         *) return 1 ;;
     esac
 }
 
-# colibri_model_bytes ID: the download in bytes (its GB, one decimal, x 10^9).
-colibri_model_bytes() {
-    colibri_model_details "$1" || return 1
-    printf '%s\n' "$(( ${COLIBRI_MODEL_GB/./} * 100000000 ))"
+# colibri_centi_gb GB: a catalog size (GB with up to two decimals) in
+# hundredths of a GB, an integer to compare and multiply.
+colibri_centi_gb() {
+    local whole=${1%%.*} fraction=''
+    [[ $1 != *.* ]] || fraction=${1#*.}
+    fraction=${fraction}00
+    printf '%s\n' "$(( 10#$whole * 100 + 10#${fraction:0:2} ))"
 }
 
-# colibri_model_from_manifest REPO REVISION: the catalog ID of a downloaded
-# model (from its .colibri-download.json), or nothing.
+# colibri_model_bytes ID: the download in bytes (its GB x 10^9).
+colibri_model_bytes() {
+    colibri_model_details "$1" || return 1
+    printf '%s\n' "$(( $(colibri_centi_gb "$COLIBRI_MODEL_GB") * 10000000 ))"
+}
+
+# colibri_manifest_paths MANIFEST: the file paths a download manifest's
+# (.colibri-download.json, as text) file list names, one per line.
+colibri_manifest_paths() {
+    grep -o '"path":[[:space:]]*"[^"]*"' <<< "$1" | sed 's/.*"path":[[:space:]]*"\([^"]*\)"/\1/'
+}
+
+# colibri_include_matches PATHS: do the downloaded PATHS (one per line) match
+# COLIBRI_MODEL_INCLUDE: every path one of its globs, every glob some path?
+colibri_include_matches() {
+    local path glob hit
+    [[ -n $1 ]] || return 1
+    while IFS= read -r path; do
+        hit=false
+        for glob in $COLIBRI_MODEL_INCLUDE; do
+            # shellcheck disable=SC2053  # the glob is a pattern
+            if [[ $path == $glob ]]; then hit=true; break; fi
+        done
+        [[ $hit == true ]] || return 1
+    done <<< "$1"
+    for glob in $COLIBRI_MODEL_INCLUDE; do
+        hit=false
+        while IFS= read -r path; do
+            # shellcheck disable=SC2053
+            if [[ $path == $glob ]]; then hit=true; break; fi
+        done <<< "$1"
+        [[ $hit == true ]] || return 1
+    done
+}
+
+# colibri_model_from_manifest REPO REVISION [PATHS]: the catalog ID of a
+# downloaded model (from its .colibri-download.json), or nothing. Models that
+# share a repository and commit (include lists) are told apart by the
+# manifest's file PATHS (colibri_manifest_paths); a repository's former name
+# (_FORMER_REPOS) still names its model.
 colibri_model_from_manifest() {
-    local id
+    local id fallback=''
     for id in "${COLIBRI_MODEL_IDS[@]}"; do
         colibri_model_details "$id"
-        if [[ $COLIBRI_MODEL_REPO == "$1" && $COLIBRI_MODEL_REVISION == "$2" ]]; then
+        [[ $COLIBRI_MODEL_REVISION == "$2" ]] || continue
+        [[ $COLIBRI_MODEL_REPO == "$1" || " $COLIBRI_MODEL_FORMER_REPOS " == *" $1 "* ]] || continue
+        if [[ -z $COLIBRI_MODEL_INCLUDE ]]; then
+            [[ -n $fallback ]] || fallback=$id
+        elif colibri_include_matches "${3-}"; then
             printf '%s\n' "$id"; return 0
         fi
     done
-    return 1
+    [[ -n $fallback ]] || return 1
+    printf '%s\n' "$fallback"
 }
 
 # Use Colibri's small-model RAM guidance. A CPU target gets the larger general
@@ -192,10 +353,10 @@ colibri_model_suggest() {
         colibri_model_details "$id"
         if [[ $status == good || ( $group != chat-disk && $status == tight ) ]]; then
             if (( COLIBRI_MODEL_RANK > best_rank )) ||
-               { (( COLIBRI_MODEL_RANK == best_rank )) && (( ${COLIBRI_MODEL_GB/./} < ${best_gb/./} )); }; then
+               { (( COLIBRI_MODEL_RANK == best_rank )) && (( $(colibri_centi_gb "$COLIBRI_MODEL_GB") < $(colibri_centi_gb "$best_gb") )); }; then
                 best=$id best_rank=$COLIBRI_MODEL_RANK best_gb=$COLIBRI_MODEL_GB
             fi
-        elif [[ $status == tight ]] && { [[ -z $tight ]] || (( ${COLIBRI_MODEL_GB/./} < ${tight_gb/./} )); }; then
+        elif [[ $status == tight ]] && { [[ -z $tight ]] || (( $(colibri_centi_gb "$COLIBRI_MODEL_GB") < $(colibri_centi_gb "$tight_gb") )); }; then
             tight=$id tight_gb=$COLIBRI_MODEL_GB
         fi
     done
@@ -235,7 +396,7 @@ colibri_group_heading() {
             printf 'Images: text to picture on POST /v1/images/generations, not chat; %s\n' "$(
                 case $2 in
                     vulkan) printf 'on this CT the GPU draws them (Vulkan)' ;;
-                    cuda) printf 'on this CT the CPU draws them (colibri'"'"'s image engine has no CUDA lane), minutes per picture' ;;
+                    cuda) printf 'on this CT the GPU draws them (CUDA)' ;;
                     *) printf 'on this CT the CPU draws them, minutes per picture' ;;
                 esac)" ;;
     esac
@@ -274,7 +435,7 @@ colibri_model_menu() {
             [[ $id != "$current" ]] || mark=' (current)'
             [[ $backend == cpu || " $COLIBRI_MODEL_LANES " == *" $backend "* ]] || mark+="; CPU only here (no ${backend^^} lane)"
             [[ -z $COLIBRI_MODEL_NOTE ]] || mark+="; $COLIBRI_MODEL_NOTE"
-            printf '   %2d) %-23s %-28s %7s GB  RAM %3s-%3s GiB  %s%s\n' "$i" "$id" "$COLIBRI_MODEL_NAME" "$COLIBRI_MODEL_GB" \
+            printf '   %2d) %-23s %-30s %7s GB  RAM %3s-%3s GiB  %s%s\n' "$i" "$id" "$COLIBRI_MODEL_NAME" "$COLIBRI_MODEL_GB" \
                 "$(( COLIBRI_MODEL_MIN_MIB / 1024 ))" "$(( COLIBRI_MODEL_GOOD_MIB / 1024 ))" "$why" "$mark" >&2
         done
     done
@@ -382,7 +543,8 @@ colibri_ct_facts() {
     if [[ -n $manifest ]]; then
         repo=$(sed -n 's/.*"repo":[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$manifest" | head -n1)
         revision=$(sed -n 's/.*"revision":[[:space:]]*"\([^"]*\)".*/\1/p' <<< "$manifest" | head -n1)
-        COLIBRI_CT_CURRENT=$(colibri_model_from_manifest "$repo" "$revision") || COLIBRI_CT_CURRENT=other
+        COLIBRI_CT_CURRENT=$(colibri_model_from_manifest "$repo" "$revision" "$(colibri_manifest_paths "$manifest")") ||
+            COLIBRI_CT_CURRENT=other
     elif pct exec "$id" -- find "$dir" -mindepth 1 -maxdepth 1 ! -name '.colibri-*' -print -quit 2>/dev/null </dev/null | grep -q .; then
         COLIBRI_CT_CURRENT=hand
     fi

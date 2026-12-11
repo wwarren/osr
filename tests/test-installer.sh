@@ -183,9 +183,11 @@ _parallel="${OLLAMA_NUM_PARALLEL:-}|${PARALLEL_SLOTS:-}|${STRATA_PARALLEL:-}|${B
 [[ $_parallel == '||||||' ]] || printf 'parallel-env %s\n' "$_parallel" >> "$MOCK_LOG"
 [[ -z ${STRATA_KV:-} ]] || printf 'strata-kv %s\n' "$STRATA_KV" >> "$MOCK_LOG"
 [[ -z ${STRATA_MESSAGE_CACHE:-} ]] || printf 'strata-message-cache %s\n' "$STRATA_MESSAGE_CACHE" >> "$MOCK_LOG"
+[[ -z ${STRATA_FAMILY:-}${STRATA_MODEL:-} ]] || printf 'strata-model %s|%s\n' "${STRATA_FAMILY:-}" "${STRATA_MODEL:-}" >> "$MOCK_LOG"
 [[ -z ${BASALT_MODEL:-} ]] || printf 'basalt-model %s\n' "$BASALT_MODEL" >> "$MOCK_LOG"
 [[ -z ${BASALT_KV:-} ]] || printf 'basalt-kv %s\n' "$BASALT_KV" >> "$MOCK_LOG"
 [[ -z ${BASALT_KV_RESIDENT:-} ]] || printf 'basalt-kv-resident %s\n' "$BASALT_KV_RESIDENT" >> "$MOCK_LOG"
+[[ -z ${BASALT_BUILD_MODELS:-} ]] || printf 'basalt-build-models %s\n' "$BASALT_BUILD_MODELS" >> "$MOCK_LOG"
 [[ -z ${MEMORY_MB:-} ]] || printf 'memory-env %s\n' "$MEMORY_MB" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != opencode ]] ||
   printf 'opencode-env %s|%s\n' "${OPENCODE_MODEL:-}" "${OPENCODE_ACCESS_CIDR:-}" >> "$MOCK_LOG"
@@ -468,14 +470,14 @@ _out="$(mktemp)"
 prompt_colibri_model > "$_out" 2>&1 <<< ''
 assert_eq "Enter downloads nothing" '' "$COLIBRI_MODEL_ID"
 assert_contains "GPU and 12 GiB suggest the general model" '23.1 GB  RAM  10- 20 GiB  fits, tight (best with 20 GiB) (suggested)' "$(cat "$_out")"
-assert_contains "the image model is offered in its own group" '12) qwen-image-2.1' "$(cat "$_out")"
+assert_contains "the image models are offered in their own group" '29) qwen-image-2.1  ' "$(cat "$_out")"
 assert_contains "the whole text catalog is listed" 'kimi-k3                 Kimi K3' "$(cat "$_out")"
 assert_contains "a model needing more RAM is marked" 'needs 16 GiB RAM' "$(cat "$_out")"
 COLIBRI_MODEL_ID=''
-prompt_colibri_model > "$_out" 2>&1 <<< '2'
+prompt_colibri_model > "$_out" 2>&1 <<< '12'
 assert_eq "a number picks that model" qwen36-35b "$COLIBRI_MODEL_ID"
 COLIBRI_MODEL_ID=''; GPU_RESULT_COLIBRI='declined||||'
-prompt_colibri_model > "$_out" 2>&1 <<< $'4\nqwen3-coder-30b'
+prompt_colibri_model > "$_out" 2>&1 <<< $'19\nqwen3-coder-30b'
 assert_eq "an ID picks that model" qwen3-coder-30b "$COLIBRI_MODEL_ID"
 assert_contains "CPU and 12 GiB suggest the coding model" '19.4 GB  RAM   8- 18 GiB  fits, tight (best with 18 GiB) (suggested)' "$(cat "$_out")"
 assert_contains "a model that does not fit is refused" 'deepseek-v4-flash does not fit this CT' "$(cat "$_out")"
@@ -1224,18 +1226,22 @@ assert_eq "accepts the alternate template location" \
 assert_eq "Strata's CT RAM defaults to the provisioner's 64 GiB" 65536 "$STRATA_MEMORY_MB"
 _meminfo="$(mktemp)"; printf 'MemTotal:       98304000 kB\nMemFree:        1 kB\n' > "$_meminfo"
 unset STRATA_MEMORY_MB
-HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n8192\n90112\n'
+HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n\n\n8192\n90112\n'
 assert_contains "the host's RAM is shown" "This host has 96000 MiB" "$(cat "$_out")"
-assert_contains "and what the models need" "about 48 GB for IQ2_XS, 60 for IQ3_XXS and 62 for IQ3_S" "$(cat "$_out")"
+assert_contains "and what the chosen model needs" "Strata's setup estimates about 48 GB of RAM for qwen IQ2_XS;" "$(cat "$_out")"
+assert_eq "the family is asked first (without the catalog: qwen)" qwen "$STRATA_FAMILY"
+assert_eq "and its size (without the catalog: Strata's first default)" IQ2_XS "$STRATA_MODEL"
 assert_contains "less than 32768 MiB is asked again" "Not a valid value: '8192'" "$(cat "$_out")"
 assert_eq "the chosen RAM is kept" 90112 "$STRATA_MEMORY_MB"
 assert_not_contains "within the host, no warning" "WARNING" "$(cat "$_out")"
-HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n131072\n'
+unset STRATA_FAMILY STRATA_MODEL
+HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n\n\n131072\n'
 assert_contains "more than the host has is flagged" "131072 MiB is more than this host's 96000 MiB" "$(cat "$_out")"
 STRATA_MEMORY_MB=90112
-HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n\n'
+unset STRATA_FAMILY STRATA_MODEL
+HOST_MEMINFO="$_meminfo" prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\n\n\n\n\n'
 assert_eq "a preset is the default" 90112 "$STRATA_MEMORY_MB"
-unset STRATA_MEMORY_MB
+unset STRATA_MEMORY_MB STRATA_FAMILY STRATA_MODEL
 TARGETS=avalon; AVALON_CT_ID=932; AVALON_IP_CIDR=192.0.2.94/24; AVALON_STORAGE=router-store; AVALON_TEMPLATE=""
 prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\nlocal:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst\n\n'
 assert_contains "a Debian template is refused for Avalon" "Not a valid value: 'local:vztmpl/debian-13" "$(cat "$_out")"
@@ -1781,7 +1787,8 @@ assert_eq "an unknown size: none" "" "$(polystrata_model_ram_gb_safe glm Q9)"
 describe polystrata_engine
 assert_eq "qwen runs on the Strata engine" strata "$(POLYSTRATA_FAMILY=qwen polystrata_engine)"
 assert_eq "gemma4 on PolyStrata's" poly "$(POLYSTRATA_FAMILY=gemma4 polystrata_engine)"
-assert_eq "a family the catalog does not list: none" "" "$(POLYSTRATA_FAMILY=hy4-flash polystrata_engine)"
+assert_eq "hy4-flash on its own" hy4 "$(POLYSTRATA_FAMILY=hy4-flash polystrata_engine)"
+assert_eq "a family the catalog does not list: none" "" "$(POLYSTRATA_FAMILY=newer-family polystrata_engine)"
 
 describe valid_polystrata_family
 assert_ok "a family name" valid_polystrata_family qwen36
@@ -1881,6 +1888,90 @@ assert_eq "8192 tokens or less: not asked" "" "$(prompt_polystrata_message_cache
 unset POLYSTRATA_FAMILY POLYSTRATA_CONTEXT POLYSTRATA_MESSAGE_CACHE
 TARGETS=""
 _polystrata_reset "$_fake_targets"
+
+# Strata reads its families from targets/strata/families.sh the same way;
+# without it (the fixture) the Qwen3.8-Flash-Next defaults above apply.
+_strata_reset() { unset -f strata_catalog 2>/dev/null; TARGETS_DIR="$1"; }
+
+describe strata_catalog_ready
+_strata_reset "$_fake_targets"
+assert_fail "a copy without targets/ has no catalog" strata_catalog_ready
+assert_eq "and keeps the Flash-Next formats" "int8 k8v4 q4_0" "$(STRATA_FAMILY=qwen36 strata_kv_formats)"
+_strata_reset "$_real_targets"
+assert_ok "the targets' families.sh is loaded" strata_catalog_ready
+
+describe strata_engine
+assert_eq "qwen runs on Flash-Next" flash "$(STRATA_FAMILY=qwen strata_engine)"
+assert_eq "the default family too" flash "$(unset STRATA_FAMILY; strata_engine)"
+assert_eq "qwen4-35b-a3b on its own" qwen4 "$(STRATA_FAMILY=qwen4-35b-a3b strata_engine)"
+assert_eq "a family the catalog does not list: none" "" "$(STRATA_FAMILY=newer strata_engine)"
+
+describe "valid_strata_kv (families.sh)"
+STRATA_FAMILY=qwen36
+assert_ok "qwen36 takes fp8" valid_strata_kv fp8
+assert_ok "and auto" valid_strata_kv auto
+assert_fail "not k8v4" valid_strata_kv k8v4
+STRATA_FAMILY=inkling-2-mini
+assert_ok "inkling takes k8v8" valid_strata_kv k8v8
+STRATA_FAMILY=qwen
+assert_fail "qwen takes no auto" valid_strata_kv auto
+unset STRATA_FAMILY
+
+describe "strata_model_ram_gb (families.sh)"
+assert_eq "the default family's IQ2_XS" 48 "$(unset STRATA_FAMILY; strata_model_ram_gb IQ2_XS)"
+assert_eq "hy4-flash SQ-96" 90 "$(STRATA_FAMILY=hy4-flash strata_model_ram_gb SQ-96)"
+assert_eq "a size of another family: none" "" "$(STRATA_FAMILY=qwen strata_model_ram_gb SQ-96)"
+assert_eq "qwen4's default size" Compact "$(unset STRATA_MODEL; STRATA_FAMILY=qwen4-35b-a3b strata_target_model)"
+assert_eq "gyro's" Gyro-S "$(unset STRATA_MODEL; STRATA_FAMILY=gyro strata_target_model)"
+
+describe valid_strata_family
+assert_ok "a family name with a dot" valid_strata_family ling-3.2-air
+assert_ok "or a menu number" valid_strata_family 12
+assert_fail "not junk" valid_strata_family 'Qwen;x'
+
+describe prompt_strata_model
+unset STRATA_FAMILY STRATA_MODEL
+prompt_strata_model > "$_out" 2>&1 <<< $'\n\n'
+assert_eq "Enter takes qwen" qwen "$STRATA_FAMILY"
+assert_eq "and its default size" IQ2_XS "$STRATA_MODEL"
+assert_contains "the menu numbers the families" "9) hy4-flash - Tencent Hy4-Flash 220B-A12B, its own engine" "$(cat "$_out")"
+assert_contains "and the sizes, with setup's RAM" "4) IQ3_S (~62 GB RAM)" "$(cat "$_out")"
+unset STRATA_FAMILY STRATA_MODEL
+prompt_strata_model > "$_out" 2>&1 <<< $'12\n2\n'
+assert_eq "numbers pick the family" qwen4-35b-a3b "$STRATA_FAMILY"
+assert_eq "and the size" Balanced "$STRATA_MODEL"
+unset STRATA_MODEL
+prompt_strata_model > "$_out" 2>&1 <<< $'ling-3.2-air\n\n'
+assert_eq "a name picks the family" ling-3.2-air "$STRATA_FAMILY"
+assert_eq "Enter its one size" SQ-96 "$STRATA_MODEL"
+unset STRATA_FAMILY STRATA_MODEL
+assert_fail "a family number out of range" prompt_strata_model <<< $'99\n'
+NONINTERACTIVE=true STRATA_FAMILY=coder
+prompt_strata_model > "$_out" 2>&1
+assert_eq "unattended: the preset family's default size" IQ1_M "$STRATA_MODEL"
+NONINTERACTIVE=false
+unset STRATA_FAMILY STRATA_MODEL
+
+describe "prompt_strata_kv_cache (other engines)"
+TARGETS="strata"
+STRATA_FAMILY=qwen4-35b-a3b STRATA_CONTEXT=131072
+prompt_strata_kv_cache > "$_out" 2>&1 <<< $'q8\n\n'
+assert_contains "its own formats are listed" "other formats for this family: int8 k8v4 q4_0 fp8 fp16" "$(cat "$_out")"
+assert_contains "a format it lacks is asked again" "Not a valid value: 'q8'" "$(cat "$_out")"
+assert_eq "Enter takes auto" auto "$STRATA_KV"
+unset STRATA_KV
+STRATA_FAMILY=qwen36
+prompt_strata_kv_cache > "$_out" 2>&1 <<< $'fp8\n'
+assert_eq "qwen36 takes fp8" fp8 "$STRATA_KV"
+unset STRATA_KV
+STRATA_FAMILY=ling-3.2-air
+assert_eq "an engine without --kv: nothing asked" "" "$(prompt_strata_kv_cache)"
+assert_eq "and nothing chosen" "" "${STRATA_KV:-}"
+STRATA_FAMILY=hy4-flash
+assert_eq "no message cache for another engine" "" "$(prompt_strata_message_cache)"
+unset STRATA_FAMILY STRATA_CONTEXT STRATA_KV
+TARGETS=""
+_strata_reset "$_fake_targets"
 unset _real_targets _fake_targets
 
 describe run_target_provisioner
@@ -1929,6 +2020,11 @@ run_target_provisioner basalt
 assert_contains "BASALT_KV reaches the Basalt provisioner" "basalt-kv int8" "$(mock_calls)"
 assert_contains "BASALT_KV_RESIDENT reaches the Basalt provisioner" "basalt-kv-resident 32768" "$(mock_calls)"
 unset BASALT_KV BASALT_KV_RESIDENT
+mock_reset_log
+declare +x BASALT_BUILD_MODELS='qwen4exp;deepseek41'
+run_target_provisioner basalt
+assert_contains "BASALT_BUILD_MODELS reaches the Basalt provisioner" "basalt-build-models qwen4exp;deepseek41" "$(mock_calls)"
+unset BASALT_BUILD_MODELS
 mock_reset_log
 run_target_provisioner basalt
 assert_not_contains "unset KV settings are not invented" "basalt-kv" "$(mock_calls)"
@@ -2081,6 +2177,7 @@ assert_contains "llama.cpp keeps its parallel slots" "parallel-env |3|||||" "$(m
 mock_reset_log
 run_target_provisioner strata
 assert_not_contains "no KV cache was chosen, none is passed" "strata-kv" "$(mock_calls)"
+assert_not_contains "nor a family" "strata-model" "$(mock_calls)"
 STRATA_KV=k8v4
 mock_reset_log
 run_target_provisioner strata
@@ -2094,6 +2191,14 @@ run_target_provisioner ollama
 assert_not_contains "another target does not" "strata-kv" "$(mock_calls)"
 assert_not_contains "nor the message cache" "strata-message-cache" "$(mock_calls)"
 unset STRATA_KV STRATA_MESSAGE_CACHE
+STRATA_FAMILY=qwen4-35b-a3b STRATA_MODEL=Balanced
+mock_reset_log
+run_target_provisioner strata
+assert_contains "Strata gets the family and size chosen for it" "strata-model qwen4-35b-a3b|Balanced" "$(mock_calls)"
+mock_reset_log
+run_target_provisioner ollama
+assert_not_contains "another target does not" "strata-model" "$(mock_calls)"
+unset STRATA_FAMILY STRATA_MODEL
 STRATA_MEMORY_MB=90112
 mock_reset_log
 MEMORY_MB=4096 run_target_provisioner strata

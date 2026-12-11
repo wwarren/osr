@@ -27,9 +27,10 @@ RAM (floor 64 GiB: the expert arena is pinned host RAM), 200 GiB disk.
 Basalt needs a Blackwell GPU (sm_120: RTX 50 or RTX PRO
 Blackwell), CUDA 13 and CMake 3.24+ (installed into its venv if the system's
 is older).
-The engine is built with `-DBASALT_MODELS=qwen4exp`, which Basalt requires
-since 2026-11-25: that architecture covers Qwen3.8-Flash-Next and
-Qwen4-35B-A3B, and leaving the other models out shortens the build.
+The engine is built with `-DBASALT_MODELS="$BASALT_BUILD_MODELS"`, which
+Basalt requires since 2026-11-25. The default, `qwen4exp`, covers
+Qwen3.8-Flash-Next and Qwen4-35B-A3B; leaving the other models out shortens
+the build. See [Other models](#other-models) for adding one.
 
 ## Requirements
 
@@ -175,6 +176,71 @@ health-checks the restarted service. It may also fetch a newer Basalt commit
 when `BASALT_REF` is unpinned; set `BASALT_COMMIT` to the installed commit to
 keep the engine version. The native context limit of Qwen3.8-Flash-Next is
 262,144 tokens.
+
+## Other models
+
+Besides the Qwen packs, Basalt runs these architectures. `BASALT_BUILD_MODELS`
+lists the ones compiled into the engine, as Basalt ids separated by commas, or
+`all`. It is saved like the other settings, and changing it rebuilds the
+engine. The default `qwen4exp` adds nothing to the settings record, so
+existing installs are unaffected.
+
+| Model | Build id | Pack (Hugging Face) | KV | Several requests | Context |
+|---|---|---|---|---|---|
+| DeepSeek-V4.1-Flash | `deepseek41` | [jesdga/DeepSeek-V4.1-Flash-1017-Basalt](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1017-Basalt): `-UD-IQ1_M` 260 GB, `-UD-IQ2_XXS` 285 GB, `-NVFP4` 428 GB | its own fp8 (`fp16` passes none), `fp8` | yes | up to 999999 here |
+| Hy4-flash | `hy4flash` | [jesdga/Hy4-flash-Basalt](https://huggingface.co/jesdga/Hy4-flash-Basalt): `Hy4-flash-NVFP4.basalt` 158.7 GB | `fp16`, `fp8` | yes | up to 999999 here |
+| Gemma 4 | `gemma4` | [jesdga/Gemma-4-Basalt](https://huggingface.co/jesdga/Gemma-4-Basalt): `Gemma-4-26B-A4B-it-NVFP4-F8` 18.4 GB, `Gemma-4-31B-it-NVFP4-F8` 26.1 GB, `Gemma-4-12B-it-F8` 14.4 GB | `fp16`, `fp8` | yes | up to 262144 |
+| GLM-5.3-Flash | `glm5next` | none: converted from [unsloth/GLM-5.3-Flash-GGUF](https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF) (UD-IQ1_S 93.3 GB) | `fp16` | no (`BASALT_PARALLEL=1`) | the pack's own |
+
+The installer recognises these pack names (`Qwen3.8-FN-*`, `Qwen4-35B-A3B*`,
+`DeepSeek-V4.1-Flash*`, `Hy4-flash*`, `Gemma-4-*`, `GLM5.3-Flash*` and
+`GLM-5.3-Flash*`) and refuses, before changing anything, a build list that
+lacks the pack's architecture or a setting the model does not take. KV
+streaming (`BASALT_KV_RESIDENT`) is for the Qwen packs only; `fp8` is for the
+models above that list it. A pack with another name is not checked.
+
+Memory, from Basalt's guides: DeepSeek's community STQ packs (254 and 279 GiB,
+about 121 and 146 GiB loaded) suit 128 to 192 GB of RAM; Hy4-flash-NVFP4
+loads about 78 GiB of experts into RAM (128 GB of system RAM, 96 GB tight);
+Gemma 4 runs on the card (the 31B needs a 32 GB card), with the 26B A4B's
+experts in RAM when the card cannot hold them; GLM-5.3-Flash keeps its 78 GiB
+of routed experts in RAM. Experts that fit neither the card nor RAM are read
+from the pack, which is slow. The provisioner warns when `ROOTFS_GB` is
+smaller than a known pack plus 30 GiB.
+
+A CT for one of them, from the repository clone on the Proxmox host (here
+Hy4-flash; set `BASALT_HF_REPO`, `BASALT_MODEL` and `BASALT_ALIAS` for the
+others, keeping `qwen4exp` in the list if a rollback may return to a Qwen
+pack):
+
+```bash
+BASALT_BUILD_MODELS=qwen4exp,hy4flash \
+BASALT_HF_REPO=https://huggingface.co/jesdga/Hy4-flash-Basalt \
+BASALT_MODEL=Hy4-flash-NVFP4.basalt BASALT_ALIAS=hy4-flash BASALT_KV=fp8 \
+ROOTFS_GB=200 MEMORY_MB=131072 BASALT_READY_TIMEOUT=7200 \
+    bash targets/basalt/provision-lxc.sh
+```
+
+GLM-5.3-Flash has no download: convert the pack inside the CT and place it in
+`/var/lib/basalt/models` before the installer runs (it then skips the
+download; `BASALT_HF_REPO` may be any https URL). Allow disk for the GGUF and
+the pack together:
+
+```bash
+pct exec <id> -- runuser -u basalt -- bash -c '
+  python3 -m venv /var/lib/basalt/hf-cli && /var/lib/basalt/hf-cli/bin/pip install -q -U huggingface_hub
+  /var/lib/basalt/hf-cli/bin/hf download unsloth/GLM-5.3-Flash-GGUF --include "UD-IQ1_S/*" \
+      --local-dir /var/lib/basalt/gguf
+  cd /opt/basalt && .venv/bin/python tools/convert/convert.py \
+      --gguf /var/lib/basalt/gguf/UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-0000N.gguf \
+      --out /var/lib/basalt/models/GLM5.3-Flash-UD-IQ1_S.basalt'
+```
+
+(replace `0000N` with the shard count in the download). For an existing CT,
+download or convert the pack into `/var/lib/basalt/models` first, so the
+running model keeps serving, then rerun `install-target.sh` with the new
+settings. Router registration is the same as for any Basalt CT; add a
+`[model_sizes]` line for the alias.
 
 ## Compaction from clients
 

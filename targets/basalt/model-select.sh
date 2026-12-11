@@ -98,6 +98,87 @@ basalt_model_experts_mib() {
     done < <(basalt_model_rows)
 }
 
+# The pack's architecture and what Basalt takes for it; install-target.sh holds
+# an identical copy (test-provision.sh checks it).
+# BEGIN shared pack architecture
+# basalt_pack_arch MODEL: the Basalt architecture id an official pack needs in
+# the engine, from its file name; nothing for a name this script does not know.
+basalt_pack_arch() {
+    case $1 in
+        Qwen3.8-FN-*|Qwen4-35B-A3B*) echo qwen4exp ;;
+        DeepSeek-V4.1-Flash*) echo deepseek41 ;;
+        Hy4-flash*) echo hy4flash ;;
+        Gemma-4-*) echo gemma4 ;;
+        GLM5.3-Flash*|GLM-5.3-Flash*) echo glm5next ;;
+    esac
+}
+
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-10) gives ARCH,
+# as KV formats|KV streaming|several requests|most context tokens (empty: the
+# installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
+# keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
+basalt_arch_limits() {
+    case $1 in
+        qwen4exp) echo 'fp16 int8 q4_0 k8v4|yes|yes|' ;;
+        deepseek41) echo 'fp16 fp8|no|yes|' ;;
+        hy4flash) echo 'fp16 fp8|no|yes|' ;;
+        gemma4) echo 'fp16 fp8|no|yes|262144' ;;
+        glm5next) echo 'fp16|no|no|' ;;
+    esac
+}
+
+# basalt_settings_problem MODEL: why the BASALT_* settings do not suit MODEL's
+# architecture, as one line; nothing when they do or MODEL is not recognised.
+basalt_settings_problem() {
+    local arch kv stream slots most
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    if [[ $BASALT_BUILD_MODELS != all && ";$BASALT_BUILD_MODELS;" != *";$arch;"* ]]; then
+        echo "$1 needs the $arch architecture: add it to BASALT_BUILD_MODELS (e.g. BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS//;/,},$arch)."
+        return 0
+    fi
+    IFS='|' read -r kv stream slots most <<< "$(basalt_arch_limits "$arch")"
+    if [[ " $kv " != *" $BASALT_KV "* ]]; then
+        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
+    elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
+        echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
+    elif [[ $slots == no ]] && (( BASALT_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time: set BASALT_PARALLEL=1."
+    elif [[ -n $most ]] && (( BASALT_CONTEXT > most )); then
+        echo "$1 takes at most $most context tokens: lower BASALT_CONTEXT."
+    fi
+}
+# END shared pack architecture
+
+# basalt_pack_file_gib MODEL: the pack file's size in GiB, rounded up, for a
+# listed Flash-Next pack or a published pack of another model (Hugging Face
+# sizes: DeepSeek UD-IQ1_M 260 GB, UD-IQ2_XXS 285 GB, NVFP4 428 GB, the
+# community STQ packs 254.1 and 278.7 GiB; Hy4-flash-NVFP4 158.7 GB; Gemma 4
+# 26B A4B 18.4 GB, 31B 26.1 GB, 12B 14.4 GB; GLM-5.3-Flash, built locally:
+# UD-IQ1_S 93.3 GB as its GGUF, NVFP4 170.1 GiB); nothing for another file.
+basalt_pack_file_gib() {
+    local suffix file experts
+    case $1 in
+        DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt) echo 243; return 0 ;;
+        DeepSeek-V4.1-Flash-1017-UD-IQ2_XXS.basalt) echo 266; return 0 ;;
+        DeepSeek-V4.1-Flash-1017-NVFP4.basalt) echo 399; return 0 ;;
+        DeepSeek-V4.1-Flash-1017-STQ-1.75bpw-Q8Trunk.basalt) echo 255; return 0 ;;
+        DeepSeek-V4.1-Flash-1017-STQ-FullLoopCoda.basalt) echo 279; return 0 ;;
+        Hy4-flash-NVFP4.basalt) echo 148; return 0 ;;
+        Gemma-4-26B-A4B-it-NVFP4-F8.basalt) echo 18; return 0 ;;
+        Gemma-4-31B-it-NVFP4-F8.basalt) echo 25; return 0 ;;
+        Gemma-4-12B-it-F8.basalt) echo 14; return 0 ;;
+        GLM-5.3-Flash-NVFP4.basalt) echo 171; return 0 ;;
+        GLM5.3-Flash-UD-IQ1_S.basalt) echo 87; return 0 ;;
+    esac
+    while IFS='|' read -r suffix file experts; do
+        if [[ $1 == "$suffix" || $1 == "$(basalt_model_file "$suffix")" ]]; then
+            printf '%s\n' "$(( (file + 9) / 10 ))"
+            return 0
+        fi
+    done < <(basalt_model_rows)
+}
+
 # --- Streamed KV cache RAM ----------------------------------------------------
 # install-target.sh carries identical copies of the functions below, so a run
 # inside the CT warns the same way; test-provision.sh checks that they match.

@@ -76,15 +76,20 @@ Reruns, with or without --upgrade, keep the settings of the existing installatio
 (installed-env, or installed-settings for older installs); explicit, non-empty
 environment values override them. A fresh install uses the defaults below.
 
-Environment: STRATA_COMMIT=a0116b2782a5b82622358c04a06496485d12b2d6 (tested default),
+Environment: STRATA_COMMIT=7db50583baa0cb355bcb156cd51651260c771546 (tested default),
 STRATA_REF=<branch or tag> (follow it when no commit is set); STRATA_COMMIT=
 explicitly follows main,
-STRATA_MODEL=IQ2_XS (IQ1_M for coder, UD-IQ4_XS for unsloth), STRATA_FAMILY=qwen (any family the
-checkout's setup.sh lists, e.g. swift, coder, unsloth), STRATA_CONTEXT=65536,
+STRATA_FAMILY=qwen (families.sh lists the tested commit's families: qwen,
+swift, coder, unsloth, gyro, nvfp4, qwen36, ornith, hy4-flash, inkling-2-mini,
+ling-3.2-air, qwen4-35b-a3b; another family the checkout's setup.sh lists is
+also taken), STRATA_MODEL=<the family's default in families.sh, e.g. IQ2_XS for
+qwen>, STRATA_CONTEXT=65536,
 STRATA_PARALLEL=1 (concurrent requests; requires checkout --parallel above 1),
-STRATA_KV=int8 (the KV cache: int8, k8v4 = 8-bit keys and 4-bit values, or
-q4_0; used above an 8192-token context; installs from before this setting keep
-int8), STRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
+STRATA_KV=<the family's default> (the KV cache. Qwen3.8-Flash-Next families:
+int8 (default), k8v4 = 8-bit keys and 4-bit values, or q4_0, used above an
+8192-token context. Other families: auto (default: pass no --kv, setup's own
+choice) or the formats families.sh lists for them, e.g. fp8 for qwen36.
+Installs from before this setting keep int8), STRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
 before its last message, for agents that rewrite it; Strata's
 STRATA_CACHE_MESSAGE_BOUNDARY=1 in the service environment),
 STRATA_VISION=no, STRATA_PORT=8080, STRATA_READY_TIMEOUT=900 (seconds),
@@ -131,11 +136,20 @@ validate_setup_options() {
     check_choice --model "$STRATA_MODEL"
     check_choice --vision "$STRATA_VISION"
     # A checkout without --kv keeps Strata's 8-bit cache, which is what int8 asks for.
-    help_has --kv || [[ $STRATA_KV == int8 ]] ||
+    help_has --kv || [[ $STRATA_KV == int8 || $STRATA_KV == auto ]] ||
         die "This Strata checkout has no --kv option, so STRATA_KV=$STRATA_KV cannot be selected (it always uses the 8-bit cache). Set STRATA_KV=int8, or pin STRATA_REF/STRATA_COMMIT to a release that has --kv."
-    check_choice --kv "$STRATA_KV"
+    if strata_kv_passed; then check_choice --kv "$STRATA_KV"; fi
     help_has --parallel || [[ $STRATA_PARALLEL == 1 ]] ||
         die 'This Strata checkout has no --parallel option; choose STRATA_PARALLEL=1 or a newer STRATA_COMMIT.'
+}
+
+# strata_kv_passed: is --kv STRATA_KV given to setup? Not for auto (setup's
+# own choice), and not for int8 on a family whose engine has no int8 format:
+# int8 is what installs from before STRATA_KV, and before families.sh, saved,
+# and setup would only warn and keep its default there.
+strata_kv_passed() {
+    [[ $STRATA_KV != auto ]] || return 1
+    [[ " $(strata_kv_choices "$STRATA_FAMILY") " == *" $STRATA_KV "* ]]
 }
 
 # setup_args: setup.sh arguments, one per line, for installing or refreshing
@@ -148,7 +162,7 @@ setup_args() {
     if help_has --family; then printf '%s\n' --family "$STRATA_FAMILY"; fi
     printf '%s\n' --model "$STRATA_MODEL"
     if help_has --context; then printf '%s\n' --context "$STRATA_CONTEXT"; fi
-    if help_has --kv; then printf '%s\n' --kv "$STRATA_KV"; fi
+    if help_has --kv && strata_kv_passed; then printf '%s\n' --kv "$STRATA_KV"; fi
     if help_has --parallel && (( STRATA_PARALLEL > 1 )); then printf '%s\n' --parallel "$STRATA_PARALLEL"; fi
     if help_has --vision; then printf '%s\n' --vision "$STRATA_VISION"; fi
     printf '%s\n' --host 0.0.0.0 --port "$STRATA_PORT"
@@ -243,11 +257,16 @@ required_setting_keys() {
 # validate_settings: die unless every setting has a value this script accepts.
 # (Family, model and vision are also checked against setup.sh --help later.)
 validate_settings() {
-    [[ $STRATA_FAMILY =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || die 'Invalid STRATA_FAMILY.'
+    [[ $STRATA_FAMILY =~ ^[a-z][a-z0-9._-]{0,31}$ ]] || die 'Invalid STRATA_FAMILY.'
     [[ $STRATA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid STRATA_MODEL.'
     [[ $STRATA_CONTEXT =~ ^[1-9][0-9]{0,8}$ ]] || die 'Invalid STRATA_CONTEXT.'
     [[ $STRATA_PARALLEL =~ ^[1-8]$ ]] || die 'STRATA_PARALLEL must be 1 to 8.'
-    [[ $STRATA_KV =~ ^(int8|k8v4|q4_0)$ ]] || die 'STRATA_KV must be int8, k8v4 or q4_0.'
+    [[ " $(strata_all_kv) " == *" $STRATA_KV "* ]] ||
+        die "STRATA_KV must be one of: $(strata_all_kv) (the family's formats in families.sh)."
+    # int8 is always taken: older records hold it for every family (see
+    # strata_kv_passed).
+    [[ $STRATA_KV == int8 || " $(strata_kv_choices "$STRATA_FAMILY") " == *" $STRATA_KV "* ]] ||
+        die "STRATA_KV=$STRATA_KV does not fit the $STRATA_FAMILY family; choose one of: $(strata_kv_choices "$STRATA_FAMILY")."
     [[ $STRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'STRATA_MESSAGE_CACHE must be true or false.'
     [[ $STRATA_VISION =~ ^(yes|no|gpu|cpu)$ ]] || die 'Invalid STRATA_VISION.'
     [[ $STRATA_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( STRATA_PORT <= 65535 )) || die 'Invalid STRATA_PORT.'
@@ -354,11 +373,12 @@ saved_settings() {
             done
         fi
     fi
-    # A different family needs its own default model unless one is given (the
-    # saved model may not exist for it, and setup would fail after the stop).
-    if [[ -v overrides[STRATA_FAMILY] && ! -v overrides[STRATA_MODEL] &&
-          ${overrides[STRATA_FAMILY]} != "${STRATA_FAMILY:-}" ]]; then
-        unset STRATA_MODEL
+    # A different family needs its own default model and KV cache unless they
+    # are given (the saved ones may not exist for it, and setup would fail
+    # after the stop).
+    if [[ -v overrides[STRATA_FAMILY] && ${overrides[STRATA_FAMILY]} != "${STRATA_FAMILY:-}" ]]; then
+        [[ -v overrides[STRATA_MODEL] ]] || unset STRATA_MODEL
+        [[ -v overrides[STRATA_KV] ]] || unset STRATA_KV
     fi
     for key in "${!overrides[@]}"; do printf -v "$key" '%s' "${overrides[$key]}"; done
 }
@@ -510,8 +530,10 @@ NO_SUDO
                 break
             fi
         fi
+        # The message's list of systems grows between releases ("... on Ubuntu
+        # 22.04 / 24.04 only", later "... and Debian 12 / 13 only"): match its start.
         if (( attempt == 1 )) &&
-            { grep -Fq 'the CUDA Toolkit can be installed automatically on Ubuntu 22.04 / 24.04 only' "$setup_log" ||
+            { grep -Fq 'the CUDA Toolkit can be installed automatically on Ubuntu' "$setup_log" ||
               grep -Fq 'strata-target: upstream setup requested sudo' "$setup_log"; } &&
             cuda_toolkit_target >/dev/null; then
             install_cuda_toolkit
@@ -715,8 +737,9 @@ do_install() {
         printf '+ create the %s service account; add it to the groups of %s\n' "$SERVICE_USER" "$GPU_NODES"
         printf '+ git fetch --depth 1 %s %s into %s (as %s)\n' "$STRATA_URL" "${STRATA_COMMIT:-$STRATA_REF}" "$STRATA_DIR" "$SERVICE_USER"
         printf '+ bash setup.sh --help: keep only the options this checkout supports\n'
-        printf '+ bash setup.sh --setup --no-start --yes [--no-browser] [--family %s] --model %s [--context %s] [--kv %s] [--vision %s] --host 0.0.0.0 --port %s [--data-dir %s] --api-key [redacted]\n' \
-            "$STRATA_FAMILY" "$STRATA_MODEL" "$STRATA_CONTEXT" "$STRATA_KV" "$STRATA_VISION" "$STRATA_PORT" "$STRATA_DATA_DIR"
+        printf '+ bash setup.sh --setup --no-start --yes [--no-browser] [--family %s] --model %s [--context %s] %s[--vision %s] --host 0.0.0.0 --port %s [--data-dir %s] --api-key [redacted]\n' \
+            "$STRATA_FAMILY" "$STRATA_MODEL" "$STRATA_CONTEXT" "$(strata_kv_passed && printf '[--kv %s] ' "$STRATA_KV")" \
+            "$STRATA_VISION" "$STRATA_PORT" "$STRATA_DATA_DIR"
         printf '+ if setup needs a local engine build: install NVIDIA CUDA toolkit as root (13.0 on Ubuntu/Debian 12, 13.1 on Debian 13), then retry setup once\n'
         printf '+ verify setup generated run-<model>.sh; write %s/strata.env (%sSTRATA_RUN_SCRIPT) and %s/strata.service\n' \
             "$STRATA_ETC_DIR" "$( [[ $STRATA_MESSAGE_CACHE == true ]] && printf 'STRATA_CACHE_MESSAGE_BOUNDARY=1, ' )" "$UNIT_DIR"
@@ -897,6 +920,13 @@ while (( $# )); do
     esac
     shift
 done
+# The family catalog: default sizes and KV cache formats, which the saved
+# settings are checked against (pushed beside this script by provision-lxc.sh
+# and upgrade-all.sh).
+families_file=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/families.sh
+[[ -r $families_file ]] || die "Missing $families_file (push it beside install-target.sh)."
+# shellcheck source=families.sh
+source "$families_file"
 acquire_install_lock
 saved_settings
 # A failed rollback keeps the last good runtime in $STRATA_STATE_DIR; an upgrade
@@ -908,7 +938,7 @@ fi
 # A fresh invocation without a commit or ref uses the tested source. An
 # explicit ref, or an explicitly empty commit, keeps branch-based upgrades
 # available without silently following an upstream change by default.
-STRATA_DEFAULT_COMMIT=a0116b2782a5b82622358c04a06496485d12b2d6
+STRATA_DEFAULT_COMMIT=7db50583baa0cb355bcb156cd51651260c771546
 if [[ ! ${STRATA_COMMIT+x} && ! ${STRATA_REF+x} ]]; then
     STRATA_COMMIT=$STRATA_DEFAULT_COMMIT
 else
@@ -916,16 +946,17 @@ else
 fi
 STRATA_REF=${STRATA_REF:-main}
 STRATA_FAMILY=${STRATA_FAMILY:-qwen}
-# Default model per family (upstream offers IQ1_M only for coder and the
-# UD-* packs only for unsloth).
-case $STRATA_FAMILY in
-    coder) STRATA_MODEL=${STRATA_MODEL:-IQ1_M} ;;
-    unsloth) STRATA_MODEL=${STRATA_MODEL:-UD-IQ4_XS} ;;
-    *) STRATA_MODEL=${STRATA_MODEL:-IQ2_XS} ;;
-esac
+# Default model and KV cache per family (families.sh). A family the catalog
+# does not list (one a newer pin adds) needs STRATA_MODEL; its cache defaults
+# to int8, as before families.sh.
+[[ $STRATA_FAMILY =~ ^[a-z][a-z0-9._-]{0,31}$ ]] || die 'Invalid STRATA_FAMILY.'
+if [[ -z ${STRATA_MODEL:-} ]]; then
+    STRATA_MODEL=$(strata_family_default "$STRATA_FAMILY") ||
+        die "families.sh has no default size for STRATA_FAMILY=$STRATA_FAMILY; set STRATA_MODEL too."
+fi
 STRATA_CONTEXT=${STRATA_CONTEXT:-65536}
 STRATA_PARALLEL=${STRATA_PARALLEL:-1}
-STRATA_KV=${STRATA_KV:-int8}
+STRATA_KV=${STRATA_KV:-$(strata_kv_default "$STRATA_FAMILY")}
 STRATA_MESSAGE_CACHE=${STRATA_MESSAGE_CACHE:-false}
 STRATA_VISION=${STRATA_VISION:-no}
 STRATA_PORT=${STRATA_PORT:-8080}

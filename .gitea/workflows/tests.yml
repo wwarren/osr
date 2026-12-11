@@ -89,9 +89,11 @@ jobs:
       - name: ruff
         run: ruff check --select E,F,W,B --ignore E501 services targets tools tests
 
-  # Runs Strata's real run-script generator at the commit the Strata target is
-  # tested against (PIN in targets/strata/test-pinned-run-script.py), so an
-  # upstream change to the launcher format is caught before the pin moves.
+  # Checks targets/strata against Strata's real code at the commit the Strata
+  # target is tested against (PIN in targets/strata/test-pinned-run-script.py):
+  # setup.py's families, sizes and KV formats against families.sh, and the
+  # launcher every install path writes, so an upstream change is caught before
+  # the pin moves.
   strata-upstream:
     runs-on: ubuntu-latest
     steps:
@@ -107,8 +109,9 @@ jobs:
           test -n "$pin" || { echo "no PIN in test-pinned-run-script.py" >&2; exit 1; }
           git init -q "$RUNNER_TEMP/strata"
           git -C "$RUNNER_TEMP/strata" fetch -q --depth 1 https://github.com/Niko1221/Strata.git "$pin"
+          git -C "$RUNNER_TEMP/strata" checkout -q FETCH_HEAD
 
-      - name: Pinned launcher check
+      - name: Pinned catalog and launcher check
         run: python targets/strata/test-pinned-run-script.py "$RUNNER_TEMP/strata"
 
   # Checks targets/maya/install-target.sh and maya.service against Project

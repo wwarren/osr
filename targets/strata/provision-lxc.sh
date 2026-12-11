@@ -6,6 +6,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../nvidia-lxc.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../model-select.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/families.sh"
 usage() {
     cat <<'USAGE'
 Usage: bash provision-lxc.sh [--dry-run]
@@ -36,18 +37,23 @@ Optional: CT_HOSTNAME=strata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536,
           GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
           NVIDIA_DRIVER_VERSION=auto (loaded host driver; or an exact-version check),
           NVIDIA_GUEST_INSTALLER=<host path to matching LXC helper>,
-          STRATA_COMMIT=a0116b2782a5b82622358c04a06496485d12b2d6 (tested default),
+          STRATA_COMMIT=7db50583baa0cb355bcb156cd51651260c771546 (tested default),
           STRATA_REF=<branch or tag> (explicitly follow it when no commit is set),
-          STRATA_MODEL=IQ2_XS (IQ1_M for coder, UD-IQ4_XS for unsloth), STRATA_FAMILY=qwen (or swift, coder,
-          unsloth: whatever the checkout's setup.sh offers),
+          STRATA_FAMILY=<asked, default qwen> (families.sh: qwen, swift, coder,
+                    unsloth, gyro, nvfp4 on the Qwen3.8-Flash-Next engine;
+                    qwen36, ornith, hy4-flash, inkling-2-mini, ling-3.2-air,
+                    qwen4-35b-a3b on engines of their own),
+          STRATA_MODEL=<asked, default the family's in families.sh>,
           STRATA_CONTEXT=65536, STRATA_PARALLEL=1 (1 to 8),
-          STRATA_KV=<asked> (the KV cache: int8, k8v4 = 8-bit keys and 4-bit
-                    values, or q4_0; suggested: int8 when the cache fits in
-                    the CT's RAM from a 64K context, else k8v4 for 12 and 16 GB
-                    cards and int8 for 24 and 32 GB cards),
-          STRATA_MESSAGE_CACHE=<asked, default false> (true: checkpoint a long
-                    conversation before its last message, for agents that
-                    rewrite it),
+          STRATA_KV=<asked> (the KV cache. Qwen3.8-Flash-Next families: int8,
+                    k8v4 = 8-bit keys and 4-bit values, or q4_0; suggested:
+                    int8 when the cache fits in the CT's RAM from a 64K
+                    context, else k8v4 for 12 and 16 GB cards and int8 for 24
+                    and 32 GB cards. Other families: auto (setup's own choice)
+                    or the formats families.sh lists for them),
+          STRATA_MESSAGE_CACHE=<asked, default false; Qwen3.8-Flash-Next
+                    families only> (true: checkpoint a long conversation
+                    before its last message, for agents that rewrite it),
           STRATA_VISION=no, STRATA_PORT=8080 (or 11434),
           STRATA_READY_TIMEOUT=900, STRATA_ALLOW_NO_KEY=false.
 
@@ -109,24 +115,19 @@ strata_gpu_vram_mib() {
     done
     return 0
 }
-# strata_model_ram_gb MODEL: the RAM (GB) Strata's setup counts for MODEL
-# beside a streamed KV cache (setup.py MODELS ram_gb at the tested commit);
-# nothing for a model this script does not know.
-strata_model_ram_gb() {
-    case $1 in
-        IQ1_M) echo 32 ;;
-        Q2_0|IQ2_XS|UD-IQ4_XS|UD-Q4_K_XL) echo 48 ;;
-        IQ3_XXS) echo 60 ;;
-        IQ3_S) echo 62 ;;
-    esac
-}
+# strata_model_ram_gb MODEL: the RAM (GB) Strata's setup counts for the
+# STRATA_FAMILY family's MODEL (families.sh, from setup.py at the tested
+# commit); nothing for a model the catalog does not know.
+strata_model_ram_gb() { strata_model_ram_gb_for "$STRATA_FAMILY" "$1"; }
 # strata_kv_streams CONTEXT MODEL RAM_MIB: will setup keep this context's KV
-# cache in RAM, with only a 32K-token window on the GPU? Its rule: from 65536
-# tokens, when the RAM (GiB) holds the model's RAM, the 8-bit cache (13 x 1056
-# bytes per token, in GB) and 1 GB more. Compared in integers.
+# cache in RAM, with only a 32K-token window on the GPU? Its rule, for the
+# Qwen3.8-Flash-Next families: from 65536 tokens, when the RAM (GiB) holds the
+# model's RAM, the 8-bit cache (13 x 1056 bytes per token, in GB) and 1 GB
+# more. Compared in integers.
 strata_kv_streams() {
     local ram_gb
     [[ $1 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ ]] && (( $1 >= 65536 )) || return 1
+    [[ $(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) == flash ]] || return 1
     ram_gb=$(strata_model_ram_gb "$2")
     [[ -n $ram_gb ]] || return 1
     (( $3 * 1000000000 >= 1024 * ((ram_gb + 1) * 1000000000 + $1 * 13728) ))
@@ -150,7 +151,8 @@ strata_kv_recommendation() {
         echo "k8v4|its $1 MiB GPU fits more of the model with a 23% smaller cache"
     fi
 }
-valid_strata_kv() { [[ $1 =~ ^(int8|k8v4|q4_0)$ ]]; }
+# valid_strata_kv VALUE: one of the chosen family's formats (families.sh).
+valid_strata_kv() { [[ " $(strata_kv_choices "$STRATA_FAMILY") " == *" $1 "* ]]; }
 
 dry_run=0
 while (( $# )); do
@@ -188,21 +190,15 @@ GPU_GID=${GPU_GID:-44}
 NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION:-auto}
 # Pin an unconfigured install to the source used by the upstream regression
 # test. An explicit ref, or an explicitly empty commit, opts into branch tips.
-STRATA_DEFAULT_COMMIT=a0116b2782a5b82622358c04a06496485d12b2d6
+STRATA_DEFAULT_COMMIT=7db50583baa0cb355bcb156cd51651260c771546
 if [[ ! ${STRATA_COMMIT+x} && ! ${STRATA_REF+x} ]]; then
     STRATA_COMMIT=$STRATA_DEFAULT_COMMIT
 else
     STRATA_COMMIT=${STRATA_COMMIT:-}
 fi
 STRATA_REF=${STRATA_REF:-main}
-STRATA_FAMILY=${STRATA_FAMILY:-qwen}
-# Default model per family (upstream offers IQ1_M only for coder and the
-# UD-* packs only for unsloth).
-case $STRATA_FAMILY in
-    coder) strata_model_default=IQ1_M; strata_models='IQ1_M|coder pack' ;;
-    unsloth) strata_model_default=UD-IQ4_XS; strata_models=$'UD-IQ4_XS|smaller Unsloth pack\nUD-Q4_K_XL|larger Unsloth pack' ;;
-    *) strata_model_default=IQ2_XS; strata_models=$'IQ2_XS|default pack\nQ2_0|alternative 2-bit pack\nIQ3_XXS|larger pack\nIQ3_S|largest listed pack' ;;
-esac
+STRATA_FAMILY=${STRATA_FAMILY:-}
+STRATA_MODEL=${STRATA_MODEL:-}
 STRATA_CONTEXT=${STRATA_CONTEXT:-65536}
 STRATA_PARALLEL=${STRATA_PARALLEL:-1}
 STRATA_KV=${STRATA_KV:-}
@@ -223,8 +219,19 @@ pve_select_storage STORAGE rootdir "$ROOTFS_GB"
 pve_suggest TEMPLATE 'Ubuntu 22.04/24.04 or Debian 12/13 amd64 template' '' valid_template_volume 'Use a downloaded LXC template volume (storage:vztmpl/...).'
 pve_suggest STORAGE 'Root disk storage' '' valid_storage_id
 pve_ask_network Strata dhcp
+# Family, then size (families.sh). A preset STRATA_FAMILY or STRATA_MODEL skips
+# its menu; the guest checks both against the pinned checkout's setup.sh.
+valid_strata_menu_family() { [[ $1 =~ ^[a-z][a-z0-9._-]{0,31}$ ]]; }
 valid_strata_menu_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
-target_model_select STRATA_MODEL Strata "$strata_model_default" valid_strata_menu_model "$strata_models" || die 'Model selection cancelled.'
+target_model_select STRATA_FAMILY Strata qwen valid_strata_menu_family "$(strata_menu_families)" family \
+    'Strata model family' || die 'Family selection cancelled.'
+if [[ -z $STRATA_MODEL ]]; then
+    strata_model_default=$(strata_family_default "$STRATA_FAMILY") ||
+        die "families.sh has no sizes for STRATA_FAMILY=$STRATA_FAMILY; set STRATA_MODEL too."
+    target_model_select STRATA_MODEL Strata "$strata_model_default" valid_strata_menu_model \
+        "$(strata_menu_models "$STRATA_FAMILY")" size "Strata $STRATA_FAMILY size" || die 'Model selection cancelled.'
+fi
+strata_engine=$(strata_family_engine "$STRATA_FAMILY" || true)
 
 [[ $CT_ID =~ ^[1-9][0-9]{2,8}$ ]] || die 'CT_ID must be an unused numeric ID of 100 or more.'
 [[ $TEMPLATE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-(22\.04|24\.04)|debian-(12|13))-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]] || \
@@ -248,7 +255,18 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 [[ $STRATA_REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $STRATA_REF != HEAD && $STRATA_REF != *..* ]] || die 'STRATA_REF must be a branch or tag name.'
 [[ -z $STRATA_COMMIT || $STRATA_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'STRATA_COMMIT must be a full 40-digit SHA-1.'
 [[ $STRATA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid STRATA_MODEL.'
-[[ $STRATA_FAMILY =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || die 'STRATA_FAMILY must be a family name such as qwen, swift, coder or unsloth (the guest checks it against setup.sh).'
+[[ $STRATA_FAMILY =~ ^[a-z][a-z0-9._-]{0,31}$ ]] || die 'STRATA_FAMILY must be a family name such as qwen, swift, qwen4-35b-a3b or hy4-flash (the guest checks it against setup.sh).'
+strata_ram_gb=$(strata_model_ram_gb "$STRATA_MODEL")
+if [[ -n $strata_ram_gb ]] && (( MEMORY_MB < strata_ram_gb * 1000 * 1000 / 1024 )); then
+    printf 'Warning: %s %s wants about %s GB of RAM by setup'"'"'s estimate and the CT gets %s MiB; setup may page experts from disk or refuse it.\n' \
+        "$STRATA_FAMILY" "$STRATA_MODEL" "$strata_ram_gb" "$MEMORY_MB" >&2
+fi
+# The download is about as large as setup's RAM estimate; the checkout, its
+# build and Python need some 30 GB beside it.
+if [[ -n $strata_ram_gb ]] && (( ROOTFS_GB < strata_ram_gb + 30 )); then
+    printf 'Warning: %s %s downloads roughly %s GB and the CT disk is %s GiB; set ROOTFS_GB to at least %s.\n' \
+        "$STRATA_FAMILY" "$STRATA_MODEL" "$strata_ram_gb" "$ROOTFS_GB" "$((strata_ram_gb + 30))" >&2
+fi
 [[ $STRATA_VISION =~ ^(yes|no|gpu|cpu)$ ]] || die 'STRATA_VISION must be yes, no, gpu, or cpu.'
 [[ $STRATA_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( STRATA_PORT <= 65535 )) || die 'STRATA_PORT must be 1..65535.'
 [[ $STRATA_PARALLEL =~ ^[1-8]$ ]] || die 'STRATA_PARALLEL must be 1 to 8.'
@@ -258,7 +276,7 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # Where to send a host without an NVIDIA driver (the router installer runs it too).
 gpu_hint=" Without an NVIDIA driver on this host, run: bash ${source_dir%/*/*}/tools/setup-host-gpu.sh"
-for file in install-target.sh strata.service; do
+for file in install-target.sh strata.service families.sh; do
     [[ -r $source_dir/$file ]] || die "Missing deployment file: $source_dir/$file"
 done
 NVIDIA_GUEST_INSTALLER=${NVIDIA_GUEST_INSTALLER:-$source_dir/../../tools/install-nvidia-driver.sh}
@@ -280,9 +298,24 @@ done
 (( have_gpu && have_ctl && have_uvm )) || die 'GPU_DEVICES must include /dev/nvidiaN, /dev/nvidiactl, and /dev/nvidia-uvm.'
 
 # --- Questions: Strata settings ----------------------------------------------
-if [[ -z $STRATA_KV ]] && (( STRATA_CONTEXT <= 8192 )); then
+# The KV cache formats depend on the family's engine (families.sh).
+strata_kv_formats=$(strata_kv_choices "$STRATA_FAMILY")
+if [[ -n $STRATA_KV ]]; then
+    :
+elif [[ $strata_engine != flash && $strata_kv_formats == auto ]]; then
+    STRATA_KV=auto   # this family's engine takes no --kv: nothing to choose.
+elif [[ $strata_engine != flash && -n $strata_engine ]]; then
+    pve_section 'Strata settings'
+    pve_note "KV cache: how the $STRATA_FAMILY family's engine stores the text it is working on."
+    pve_note '  auto  setup'"'"'s own choice for this engine (the default)'
+    pve_note "  other formats for this family: ${strata_kv_formats#auto } (smaller ones are a little less precise)"
+    pve_ask STRATA_KV "KV cache (${strata_kv_formats// /, })" auto valid_strata_kv \
+        "Choose one of: ${strata_kv_formats// /, }."
+elif [[ $strata_engine != flash ]]; then
+    STRATA_KV=int8   # a family families.sh does not list: int8, as before it
+elif (( STRATA_CONTEXT <= 8192 )); then
     STRATA_KV=int8   # Strata keeps a 16-bit cache up to 8192 tokens: nothing to choose.
-elif [[ -z $STRATA_KV ]]; then
+else
     IFS='|' read -r kv_suggestion kv_reason <<< "$(strata_kv_recommendation "$(strata_gpu_vram_mib "${devices[@]}")" \
         "$STRATA_CONTEXT" "$STRATA_MODEL" "$MEMORY_MB")"
     pve_section 'Strata settings'
@@ -295,8 +328,11 @@ elif [[ -z $STRATA_KV ]]; then
     pve_note "This CT: $kv_suggestion ($kv_reason)."
     pve_ask STRATA_KV 'KV cache (int8, k8v4 or q4_0)' "$kv_suggestion" valid_strata_kv 'Choose int8, k8v4 or q4_0.'
 fi
-valid_strata_kv "$STRATA_KV" || die 'STRATA_KV must be int8, k8v4 or q4_0.'
-if [[ -z $STRATA_MESSAGE_CACHE ]] && (( STRATA_CONTEXT <= 8192 )); then
+valid_strata_kv "$STRATA_KV" ||
+    die "STRATA_KV=$STRATA_KV does not fit the $STRATA_FAMILY family; choose one of: ${strata_kv_formats// /, }."
+if [[ -z $STRATA_MESSAGE_CACHE ]] && [[ $strata_engine != flash && -n $strata_engine ]]; then
+    STRATA_MESSAGE_CACHE=false   # a Qwen3.8-Flash-Next engine setting; other engines do not read it
+elif [[ -z $STRATA_MESSAGE_CACHE ]] && (( STRATA_CONTEXT <= 8192 )); then
     STRATA_MESSAGE_CACHE=false   # it only checkpoints prompts of 8192 tokens or more
 elif [[ -z $STRATA_MESSAGE_CACHE ]]; then
     pve_section 'Strata settings'
@@ -307,6 +343,8 @@ elif [[ -z $STRATA_MESSAGE_CACHE ]]; then
     pve_ask_yes_no STRATA_MESSAGE_CACHE 'Message cache for agents that rewrite their last message' false
 fi
 [[ $STRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'STRATA_MESSAGE_CACHE must be true or false.'
+[[ $STRATA_MESSAGE_CACHE == false || $strata_engine == flash || -z $strata_engine ]] ||
+    die "STRATA_MESSAGE_CACHE=true is a Qwen3.8-Flash-Next engine setting; the $STRATA_FAMILY family runs on another engine."
 
 ostype=debian
 [[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
@@ -359,6 +397,7 @@ pve_summary "Strata: create"
 pve_row 'Strata CT' "$CT_ID ($CT_HOSTNAME), $CORES cores, ${MEMORY_MB} MiB, ${ROOTFS_GB} GiB on $STORAGE"
 pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
+pve_row 'Model' "$STRATA_FAMILY $STRATA_MODEL ($( strata_family_title "$STRATA_FAMILY" 2>/dev/null || printf 'not in families.sh' ))${strata_ram_gb:+, about $strata_ram_gb GB of RAM}"
 pve_row 'Server' "context $STRATA_CONTEXT, parallel $STRATA_PARALLEL, KV cache $STRATA_KV, message cache $STRATA_MESSAGE_CACHE, port $STRATA_PORT"
 pve_confirm "Create Strata CT $CT_ID?"
 (umask 022; run "${create[@]}")
@@ -405,6 +444,7 @@ fi
 run pct exec "$CT_ID" -- install -d -m 0700 /root/strata-target-deploy
 run pct push "$CT_ID" "$source_dir/install-target.sh" /root/strata-target-deploy/install-target.sh --perms 0755
 run pct push "$CT_ID" "$source_dir/strata.service" /root/strata-target-deploy/strata.service --perms 0644
+run pct push "$CT_ID" "$source_dir/families.sh" /root/strata-target-deploy/families.sh --perms 0644
 run pct push "$CT_ID" "$NVIDIA_GUEST_INSTALLER" /root/strata-target-deploy/nvidia-guest-install.sh --perms 0755
 nvidia_lxc_install_guest "$CT_ID" "$NVIDIA_DRIVER_VERSION" /root/strata-target-deploy/nvidia-guest-install.sh
 run pct exec "$CT_ID" -- env "STRATA_REF=$STRATA_REF" "STRATA_COMMIT=$STRATA_COMMIT" \
@@ -418,5 +458,5 @@ printf '\nStrata target CT %s: API port %s. Read its generated key with:\n' "$CT
 printf '  pct exec %s -- cat /etc/strata-target/api-key\n' "$CT_ID"
 printf 'Then on the router, set the Strata key and add strata://<CT address>:%s.\n' "$STRATA_PORT"
 printf 'Service logs: pct exec %s -- journalctl -u strata -f\n' "$CT_ID"
-printf 'Upgrade later: push the current install-target.sh and strata.service to\n'
+printf 'Upgrade later: push the current install-target.sh, strata.service and families.sh to\n'
 printf '  /root/strata-target-deploy in the CT, then run it there with --upgrade.\n'

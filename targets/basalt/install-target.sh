@@ -87,10 +87,16 @@ Environment:
   BASALT_MODEL=Qwen3.8-FN-UD-IQ3_XXS.basalt  (a file in BASALT_HF_REPO)
   BASALT_HF_REPO=https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt
   BASALT_ALIAS=qwen3.8-flash-next   (the served model name)
+  BASALT_BUILD_MODELS=qwen4exp      (architectures compiled into the engine: Basalt
+                                     ids separated by ; or , such as qwen4exp,gemma4,
+                                     or all; qwen4exp is Flash-Next and Qwen4-35B-A3B,
+                                     deepseek41 DeepSeek-V4.1-Flash, hy4flash Hy4-flash,
+                                     gemma4 Gemma 4, glm5next GLM-5.3-Flash)
   BASALT_GPUS=0                     (--gpu list, e.g. 0 or 0,1)
   BASALT_CONTEXT=65536              (maximum context tokens, up to 999999)
   BASALT_PARALLEL=1                  (most concurrent requests, 1 to 64; 1 leaves it to Basalt)
-  BASALT_KV=fp16                    (fp16, int8, q4_0 or k8v4)
+  BASALT_KV=fp16                    (fp16, fp8, int8, q4_0 or k8v4, as the model takes;
+                                     fp16 passes no --kv: the model's own default)
   BASALT_KV_RESIDENT=0              (KV cells kept in VRAM; 0 disables RAM streaming)
   BASALT_VRAM_RESERVE_MIB=700        (VRAM left for graphs and other allocations)
   BASALT_PORT=8080
@@ -166,29 +172,89 @@ settings_fingerprint() {
     if [[ $BASALT_PARALLEL != 1 ]]; then printf 'parallel=%s\n' "$BASALT_PARALLEL"; fi
     if [[ $BASALT_KV_RESIDENT != 0 ]]; then printf 'kv_resident=%s\n' "$BASALT_KV_RESIDENT"; fi
     if [[ $BASALT_VRAM_RESERVE_MIB != 700 ]]; then printf 'vram_reserve_mib=%s\n' "$BASALT_VRAM_RESERVE_MIB"; fi
+    # The engine build list likewise: installs from before it built qwen4exp.
+    if [[ $BASALT_BUILD_MODELS != qwen4exp ]]; then printf 'build_models=%s\n' "$BASALT_BUILD_MODELS"; fi
 }
 
 # The settings that decide how Basalt is built and launched. save_settings
 # records them after every successful install or upgrade, so a failed upgrade
 # can roll back to what last worked rather than relaunching with the settings
 # that failed (including another model).
-SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_GPUS BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
+SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASALT_GPUS BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
+
+# The pack's architecture and what Basalt takes for it; model-select.sh holds
+# an identical copy (test-provision.sh checks it).
+# BEGIN shared pack architecture
+# basalt_pack_arch MODEL: the Basalt architecture id an official pack needs in
+# the engine, from its file name; nothing for a name this script does not know.
+basalt_pack_arch() {
+    case $1 in
+        Qwen3.8-FN-*|Qwen4-35B-A3B*) echo qwen4exp ;;
+        DeepSeek-V4.1-Flash*) echo deepseek41 ;;
+        Hy4-flash*) echo hy4flash ;;
+        Gemma-4-*) echo gemma4 ;;
+        GLM5.3-Flash*|GLM-5.3-Flash*) echo glm5next ;;
+    esac
+}
+
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-10) gives ARCH,
+# as KV formats|KV streaming|several requests|most context tokens (empty: the
+# installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
+# keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
+basalt_arch_limits() {
+    case $1 in
+        qwen4exp) echo 'fp16 int8 q4_0 k8v4|yes|yes|' ;;
+        deepseek41) echo 'fp16 fp8|no|yes|' ;;
+        hy4flash) echo 'fp16 fp8|no|yes|' ;;
+        gemma4) echo 'fp16 fp8|no|yes|262144' ;;
+        glm5next) echo 'fp16|no|no|' ;;
+    esac
+}
+
+# basalt_settings_problem MODEL: why the BASALT_* settings do not suit MODEL's
+# architecture, as one line; nothing when they do or MODEL is not recognised.
+basalt_settings_problem() {
+    local arch kv stream slots most
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    if [[ $BASALT_BUILD_MODELS != all && ";$BASALT_BUILD_MODELS;" != *";$arch;"* ]]; then
+        echo "$1 needs the $arch architecture: add it to BASALT_BUILD_MODELS (e.g. BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS//;/,},$arch)."
+        return 0
+    fi
+    IFS='|' read -r kv stream slots most <<< "$(basalt_arch_limits "$arch")"
+    if [[ " $kv " != *" $BASALT_KV "* ]]; then
+        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
+    elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
+        echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
+    elif [[ $slots == no ]] && (( BASALT_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time: set BASALT_PARALLEL=1."
+    elif [[ -n $most ]] && (( BASALT_CONTEXT > most )); then
+        echo "$1 takes at most $most context tokens: lower BASALT_CONTEXT."
+    fi
+}
+# END shared pack architecture
 
 # validate_settings: die unless every setting has a value this script accepts.
 validate_settings() {
     [[ $BASALT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $BASALT_MODEL == *.basalt ]] || die 'Invalid BASALT_MODEL (a .basalt file name).'
     [[ $BASALT_HF_REPO =~ ^https://[A-Za-z0-9._/-]+$ ]] || die 'Invalid BASALT_HF_REPO (must be an https URL).'
     [[ $BASALT_ALIAS =~ ^[A-Za-z0-9._:-]{1,128}$ ]] || die 'Invalid BASALT_ALIAS.'
+    [[ $BASALT_BUILD_MODELS =~ ^(all|[a-z0-9]+(;[a-z0-9]+)*)$ ]] ||
+        die 'Invalid BASALT_BUILD_MODELS (Basalt architecture ids such as qwen4exp,deepseek41, or all).'
     [[ $BASALT_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'Invalid BASALT_GPUS (e.g. 0 or 0,1).'
     [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'Invalid BASALT_CONTEXT (1 to 999999 tokens).'
     [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
-    [[ $BASALT_KV =~ ^(fp16|int8|q4_0|k8v4)$ ]] || die 'Invalid BASALT_KV (fp16, int8, q4_0 or k8v4).'
+    [[ $BASALT_KV =~ ^(fp16|fp8|int8|q4_0|k8v4)$ ]] || die 'Invalid BASALT_KV (fp16, fp8, int8, q4_0 or k8v4).'
     [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'Invalid BASALT_KV_RESIDENT.'
     if (( BASALT_KV_RESIDENT > 0 )); then
         (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT )) ||
             die 'BASALT_KV_RESIDENT must be at least 20480 and no greater than BASALT_CONTEXT.'
         [[ $BASALT_KV != k8v4 ]] || die 'BASALT_KV=k8v4 cannot be combined with BASALT_KV_RESIDENT.'
     fi
+    # A recognised pack's architecture must be built and take these settings.
+    local problem
+    problem=$(basalt_settings_problem "$BASALT_MODEL")
+    [[ -z $problem ]] || die "$problem"
     [[ $BASALT_VRAM_RESERVE_MIB =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_VRAM_RESERVE_MIB >= 128 )) ||
         die 'BASALT_VRAM_RESERVE_MIB must be at least 128 MiB (Linux minimum).'
     [[ $BASALT_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_PORT <= 65535 )) || die 'Invalid BASALT_PORT.'
@@ -221,6 +287,7 @@ load_settings() {
     [[ -v found[BASALT_PARALLEL] ]] || found[BASALT_PARALLEL]=1
     [[ -v found[BASALT_KV_RESIDENT] ]] || found[BASALT_KV_RESIDENT]=0
     [[ -v found[BASALT_VRAM_RESERVE_MIB] ]] || found[BASALT_VRAM_RESERVE_MIB]=700
+    [[ -v found[BASALT_BUILD_MODELS] ]] || found[BASALT_BUILD_MODELS]=qwen4exp
     for key in "${SETTING_KEYS[@]}"; do [[ -v found[$key] ]] || return 1; done
     # Validate in a subshell first: validate_settings dies on a bad value.
     (
@@ -238,6 +305,7 @@ fingerprint_env() {
     sed -n -e 's/^model=/BASALT_MODEL=/p' \
         -e 's/^hf_repo=/BASALT_HF_REPO=/p' \
         -e 's/^alias=/BASALT_ALIAS=/p' \
+        -e 's/^build_models=/BASALT_BUILD_MODELS=/p' \
         -e 's/^gpus=/BASALT_GPUS=/p' \
         -e 's/^context=/BASALT_CONTEXT=/p' \
         -e 's/^parallel=/BASALT_PARALLEL=/p' \
@@ -477,12 +545,12 @@ install_cuda_toolkit() {
         die 'CUDA toolkit install did not expose nvcc; inspect the cuda-toolkit.sh output.'
 }
 
-# The models compiled into the engine. Basalt requires -DBASALT_MODELS since
-# 2026-11-25 (a configure without it stops); every pack this target serves is
-# the qwen4exp architecture (Qwen3.8-Flash-Next, Qwen4-35B-A3B), and building
-# only it skips the other models' sources and kernels. Commits from before the
-# option (2026-11-13) ignore it; qwen4exp is a valid id at every commit since.
-BASALT_BUILD_MODELS=qwen4exp
+# The engine is built with -DBASALT_MODELS="$BASALT_BUILD_MODELS" (Basalt
+# requires the option since 2026-11-25; a configure without it stops). The
+# default, qwen4exp, covers Qwen3.8-Flash-Next and Qwen4-35B-A3B and skips the
+# other models' sources and kernels; deepseek41 adds DeepSeek-V4.1-Flash.
+# Commits from before the option (2026-11-13) ignore it; qwen4exp is a valid
+# id at every commit since, and an id a commit lacks stops its configure.
 
 # build_engine: create the venv, install the (light) Python deps, and build the
 # engine for compute capability 12.0 on CUDA 13.0+. Run as the service user so
@@ -777,7 +845,8 @@ do_upgrade() {
         # including a record from before the KV settings existed.
         if [[ ! -f $BASALT_ETC_DIR/installed-env ]] ||
                 ! grep -q '^BASALT_KV_RESIDENT=' "$BASALT_ETC_DIR/installed-env" ||
-                ! grep -q '^BASALT_PARALLEL=' "$BASALT_ETC_DIR/installed-env"; then
+                ! grep -q '^BASALT_PARALLEL=' "$BASALT_ETC_DIR/installed-env" ||
+                ! grep -q '^BASALT_BUILD_MODELS=' "$BASALT_ETC_DIR/installed-env"; then
             save_settings
         fi
         note 'Basalt is up to date and healthy; nothing to do.'
@@ -960,6 +1029,9 @@ BASALT_COMMIT=${BASALT_COMMIT:-}
 BASALT_HF_REPO=${BASALT_HF_REPO:-https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt}
 BASALT_MODEL=${BASALT_MODEL:-Qwen3.8-FN-UD-IQ3_XXS.basalt}
 BASALT_ALIAS=${BASALT_ALIAS:-qwen3.8-flash-next}
+BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS:-qwen4exp}
+# cmake lists are ;-separated; a comma list is easier to pass through env.
+BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS//,/;}
 BASALT_GPUS=${BASALT_GPUS:-0}
 BASALT_CONTEXT=${BASALT_CONTEXT:-65536}
 BASALT_PARALLEL=${BASALT_PARALLEL:-1}

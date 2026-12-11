@@ -14,9 +14,14 @@
 #           poly    the engine written for PolyStrata ("strata-poly", marked
 #                   experimental upstream); KV cache fp16 (default) and the
 #                   formats in polystrata_poly_kv
+#           hy4     Tencent Hy4-Flash's own engine (strata-hy4) and installer;
+#                   setup ignores --kv there, so the KV cache stays auto
 # The default size is the one Enter takes: for the strata families the one
-# the Strata target defaults to, for the others the first upstream lists
-# (setup's own order of preference, poly_default).
+# the Strata target defaults to; for qwen4 and qwen4-gsq setup's own
+# recommendation on a 32 GB PC (qwen4_recommended_size); for the others the
+# first upstream lists (setup's own order of preference, poly_default).
+# qwen36-strata is left out: setup downloads it but configures nothing (the
+# engine does not run it yet).
 polystrata_catalog() {
     cat <<'CATALOG'
 qwen|strata|IQ2_XS|Qwen3.8-Flash-Next|Q2_0:48 IQ2_XS:48 IQ3_XXS:60 IQ3_S:62
@@ -28,7 +33,7 @@ nvfp4|strata|NVFP4|Qwen3.8-Flash-Next (NVFP4 experts)|NVFP4:80 NVFP4-NVIDIA:80 N
 glm|poly|3.0BIT|GLM 5.3 Flash (32 GB card)|3.0BIT:96 UD-IQ2_XXS:82 REAP50-Q3_K_M:60
 deepseek|poly|UD-IQ2_XXS|DeepSeek V4 Flash (32 GB card)|UD-IQ2_XXS:72
 lfm25|poly|UD-Q4_K_XL|LFM2.5-24B-A2B|UD-Q4_K_XL:20 UD-Q3_K_XL:16 QAD-Q4_0:18 UD-Q6_K_XL:27 Q8_0:31
-inkling|poly|UD-Q4_K_XL|Inkling 2 Mini (text only)|UD-Q4_K_XL:21 UD-Q3_K_XL:17 UD-Q2_K_XL:13
+inkling|poly|UD-Q4_K_XL|Inkling 2 Mini (text only)|UD-Q4_K_XL:21 IQ3_S:15 UD-Q3_K_XL:17 UD-Q2_K_XL:13
 flint|poly|UD-Q4_K_XL|Flint 40B-A2.5B|UD-Q4_K_XL:29 UD-Q3_K_XL:22 UD-Q6_K_XL:40 Q8_0:46
 kolibri|poly|Q4_K_M|Kolibri 1 (German and English)|Q4_K_M:52 Q2_K:33 Q3_K_M:42
 groot|poly|Q4_K_M|Groot 19B-A3B|Q4_K_M:17 Q6_K:21 Q8_0:24
@@ -39,6 +44,9 @@ gemma4|poly|UD-Q3_K_M|Gemma 4 26B-A4B|UD-Q3_K_M:18 UD-Q2_K_XL:15 UD-Q4_K_M:21 QA
 tiel|poly|UD-Q3_K_XL|Tiel Coder 35B-A3B|UD-Q3_K_XL:21 UD-IQ3_XXS:18 UD-Q4_K_XL:27
 minicpmv|poly|Q4_K_M|MiniCPM-V 4.7 35B-A3B|Q4_K_M:25 mix_q3gud_im:19 Q6_K:31
 ornith122|poly|UD-Q3_K_XL|Ornith 1.5 122B|UD-Q3_K_XL:47 UD-Q2_K_XL:32 UD-IQ3_XXS:37 UD-Q4_K_XL:66 Q8_0:119
+hy4-flash|hy4|SQ-64|Tencent Hy4-Flash 220B-A12B (own engine)|SQ-64:62 SQ-96:90 SQ-128:114
+qwen4|poly|UD-Q4_K_XL|Qwen4-35B-A3B|UD-IQ2_XS:16 UD-Q2_K_XL:20 UD-Q3_K_XL:24 UD-IQ4_XS:24 UD-Q4_K_XL:32 UD-Q6_K_XL:40 UD-Q8_K_XL:48
+qwen4-gsq|poly|IQ3_XXS|Qwen4-35B-A3B (GSQ-RCO quantizations)|IQ2_S:16 Q2_K_XL:20 IQ3_XXS:24 IQ3_S:32
 CATALOG
 }
 
@@ -46,7 +54,8 @@ CATALOG
 # for a family's attention (upstream's POLY_KV), as format|families.
 polystrata_poly_kv() {
     cat <<'POLYKV'
-q8_0|qwen36 ornith ornith122 tiel minicpmv kolibri flint lfm25
+q8_0|qwen36 ornith ornith122 tiel minicpmv kolibri flint lfm25 inkling
+fp8|inkling
 int8|gemma4
 int8k|gemma4
 POLYKV
@@ -84,8 +93,8 @@ polystrata_model_ram_gb() {
 
 # polystrata_kv_choices FAMILY: the POLYSTRATA_KV values this family accepts,
 # space separated. auto (pass no --kv: the engine's default) always works; a
-# family the catalog does not list (one a newer pin adds, or hy4-flash, whose
-# setup ignores --kv) gets only auto.
+# family the catalog does not list (one a newer pin adds) and hy4-flash (whose
+# setup ignores --kv) get only auto.
 polystrata_kv_choices() {
     local engine format families
     engine=$(polystrata_family_engine "$1") || { printf 'auto\n'; return 0; }
@@ -107,6 +116,7 @@ polystrata_menu_families() {
     while IFS="|" read -r family engine _ title _; do
         note=''
         [[ $engine == poly ]] && note=', experimental engine'
+        [[ $engine == hy4 ]] && note=', its own engine'
         printf '%s|%s%s\n' "$family" "$title" "$note"
     done < <(polystrata_catalog)
 }

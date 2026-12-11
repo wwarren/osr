@@ -8,7 +8,8 @@
 #
 # PolyStrata (https://github.com/simplexai-labs/PolyStrata) is a descendant of
 # Strata: the same setup.sh, run-<model>.sh launchers and /health contract,
-# with fourteen more model families on its own engine ("strata-poly"). Its
+# with sixteen more model families on its own engine ("strata-poly") and
+# Tencent Hy4-Flash on another (strata-hy4). Its
 # setup.sh options differ between releases, so this script reads the
 # checked-out setup.sh --help and passes only options it supports, and refuses
 # to continue when a required one is missing instead of guessing.
@@ -82,13 +83,14 @@ Reruns, with or without --upgrade, keep the settings of the existing installatio
 (installed-env, or the installed-settings fingerprint when that is lost); explicit, non-empty
 environment values override them. A fresh install uses the defaults below.
 
-Environment: POLYSTRATA_COMMIT=36e654b1b7eb4cb462202445be296ba012c75edf (tested default),
+Environment: POLYSTRATA_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b (tested default),
 POLYSTRATA_REF=<branch or tag> (follow it when no commit is set); POLYSTRATA_COMMIT=
 explicitly follows main,
 POLYSTRATA_FAMILY=qwen (any family the checkout's setup.sh lists: qwen, swift,
 coder, unsloth, gyro, nvfp4 on the Strata engine; glm, deepseek, lfm25, inkling,
-flint, kolibri, groot, qwen36, clover, ornith, gemma4, tiel, minicpmv, ornith122
-on PolyStrata's experimental engine), POLYSTRATA_MODEL=<the family's default in
+flint, kolibri, groot, qwen36, clover, ornith, gemma4, tiel, minicpmv, ornith122,
+qwen4, qwen4-gsq on PolyStrata's experimental engine; hy4-flash on its own),
+POLYSTRATA_MODEL=<the family's default in
 families.sh, e.g. IQ2_XS for qwen>, POLYSTRATA_CONTEXT=65536,
 POLYSTRATA_PARALLEL=1 (concurrent requests; requires checkout --parallel above 1),
 POLYSTRATA_KV=auto (the KV cache; auto passes no --kv and keeps the engine's
@@ -941,7 +943,7 @@ fi
 # A fresh invocation without a commit or ref uses the tested source. An
 # explicit ref, or an explicitly empty commit, keeps branch-based upgrades
 # available without silently following an upstream change by default.
-POLYSTRATA_DEFAULT_COMMIT=36e654b1b7eb4cb462202445be296ba012c75edf
+POLYSTRATA_DEFAULT_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
 if [[ ! ${POLYSTRATA_COMMIT+x} && ! ${POLYSTRATA_REF+x} ]]; then
     POLYSTRATA_COMMIT=$POLYSTRATA_DEFAULT_COMMIT
 else

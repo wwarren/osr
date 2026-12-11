@@ -204,7 +204,7 @@ declare -A GUEST_DIR=(
     [comfyui]=comfyui-target-deploy [open-terminal]=open-terminal-deploy
 )
 declare -A GUEST_FILES=(
-    [strata]='install-target.sh strata.service'
+    [strata]='install-target.sh strata.service families.sh'
     [basalt]='install-target.sh cuda-toolkit.sh basalt.service'
     [maya]='install-target.sh maya.service cuda-toolkit.sh'
     [xolotl]='install-target.sh cuda-toolkit.sh engram-index.py xolotl.service xolotl-weights.txt upstream-commit.txt'

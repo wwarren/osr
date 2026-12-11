@@ -1956,9 +1956,15 @@ prompt_target_settings() {
       fi
     fi
     if [[ $name == strata ]]; then
+      prompt_strata_model || return 1
       host_mib="$(host_memory_mib)"
-      echo "    Strata holds its model in RAM: about 48 GB for IQ2_XS, 60 for IQ3_XXS and 62 for IQ3_S,"
-      echo "    plus from a 64K window the context's cache (1.8 GB at 128K, 3.6 GB at 256K)."
+      ram_gb="$(strata_model_ram_gb "$(strata_target_model)")"
+      if [[ -n $ram_gb ]]; then
+        echo "    Strata's setup estimates about ${ram_gb} GB of RAM for ${STRATA_FAMILY:-qwen} $(strata_target_model);"
+        echo "    with less it reads part of the experts from disk (slower) or refuses the size."
+      fi
+      [[ $(strata_engine) != flash ]] ||
+        echo "    From a 64K window add the context's cache (1.8 GB at 128K, 3.6 GB at 256K)."
       [[ -z $host_mib ]] || echo "    This host has ${host_mib} MiB; leave some for Proxmox."
       prompt_until_valid "    RAM (MiB, 32768 or more)" STRATA_MEMORY_MB "${STRATA_MEMORY_MB:-65536}" \
         valid_strata_memory_mb || return 1
@@ -2281,15 +2287,46 @@ prompt_target_contexts() {
   fi
 }
 
-# Strata's KV cache: int8 (8-bit keys and values, Strata's default and most
-# precise), k8v4 (8-bit keys, 4-bit values: 23% smaller) or q4_0 (4-bit: 45%
-# smaller, less precise on long documents). A smaller cache leaves room for more
-# of the model on the GPU. Strata uses it above an 8192-token context.
-valid_strata_kv() { [[ $1 == int8 || $1 == k8v4 || $1 == q4_0 ]]; }
-# strata_model_ram_gb MODEL: the RAM (GB) Strata's setup counts for MODEL beside
-# a streamed KV cache (its MODELS ram_gb at the tested commit); nothing for a
-# model this installer does not know.
+# --- Strata -------------------------------------------------------------------
+# targets/strata/families.sh lists its families, their sizes, setup's RAM
+# estimates and the KV cache formats of each family's engine. When it cannot be
+# read (a copy of this installer without the targets), the Qwen3.8-Flash-Next
+# defaults below apply and the guest checks the rest.
+strata_catalog_ready() {
+  declare -F strata_catalog >/dev/null && return 0
+  [[ -r "${TARGETS_DIR}/strata/families.sh" ]] || return 1
+  # shellcheck source=targets/strata/families.sh
+  source "${TARGETS_DIR}/strata/families.sh"
+}
+# strata_engine: the chosen family's engine (flash for the Qwen3.8-Flash-Next
+# families), or nothing for a family the catalog does not list.
+strata_engine() {
+  if strata_catalog_ready; then
+    strata_family_engine "${STRATA_FAMILY:-qwen}" 2>/dev/null || true
+  else
+    case "${STRATA_FAMILY:-qwen}" in qwen|swift|coder|unsloth) echo flash ;; esac
+  fi
+}
+# strata_kv_formats: the STRATA_KV values the chosen family takes, its default
+# first. Qwen3.8-Flash-Next: int8 (8-bit keys and values, the most precise),
+# k8v4 (8-bit keys, 4-bit values: 23% smaller) or q4_0 (4-bit: 45% smaller, less
+# precise on long documents), used above an 8192-token context. The other
+# engines: auto (setup's own choice) and their own formats.
+strata_kv_formats() {
+  if strata_catalog_ready; then strata_kv_choices "${STRATA_FAMILY:-qwen}"; else echo 'int8 k8v4 q4_0'; fi
+}
+valid_strata_kv() { [[ $1 =~ ^[a-z0-9_]+$ && " $(strata_kv_formats) " == *" $1 "* ]]; }
+valid_strata_family() { [[ $1 =~ ^[a-z][a-z0-9._-]{0,31}$ || $1 =~ ^[1-9][0-9]?$ ]]; }
+# A blank size takes the family's default (families.sh).
+valid_strata_model() { [[ -z $1 || $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+# strata_model_ram_gb MODEL: the RAM (GB) Strata's setup counts for the chosen
+# family's MODEL (families.sh, from setup.py at the tested commit); nothing for
+# a model the catalog does not know.
 strata_model_ram_gb() {
+  if strata_catalog_ready; then
+    strata_model_ram_gb_for "${STRATA_FAMILY:-qwen}" "$1"
+    return 0
+  fi
   case "$1" in
     IQ1_M) echo 32 ;;
     Q2_0|IQ2_XS|UD-IQ4_XS|UD-Q4_K_XL) echo 48 ;;
@@ -2300,11 +2337,56 @@ strata_model_ram_gb() {
 # strata_target_model: the model Strata's provisioner installs (STRATA_MODEL, or
 # STRATA_FAMILY's default).
 strata_target_model() {
-  case "${STRATA_FAMILY:-qwen}" in
-    coder) echo "${STRATA_MODEL:-IQ1_M}" ;;
-    unsloth) echo "${STRATA_MODEL:-UD-IQ4_XS}" ;;
-    *) echo "${STRATA_MODEL:-IQ2_XS}" ;;
-  esac
+  local default=''
+  if [[ -n ${STRATA_MODEL:-} ]]; then echo "$STRATA_MODEL"; return 0; fi
+  if strata_catalog_ready; then default="$(strata_family_default "${STRATA_FAMILY:-qwen}" 2>/dev/null || true)"; fi
+  if [[ -z $default ]]; then
+    case "${STRATA_FAMILY:-qwen}" in
+      coder) default=IQ1_M ;;
+      unsloth) default=UD-IQ4_XS ;;
+      *) default=IQ2_XS ;;
+    esac
+  fi
+  echo "$default"
+}
+# strata_pick N LIST...: the Nth of LIST when N is a number in range, else N.
+strata_pick() {
+  local n=$1; shift
+  if [[ $n =~ ^[1-9][0-9]?$ ]] && (( n <= $# )); then printf '%s\n' "${!n}"; else printf '%s\n' "$n"; fi
+}
+# prompt_strata_model: the family (default qwen) and its size (default the
+# family's in families.sh). Presets STRATA_FAMILY and STRATA_MODEL are the
+# defaults; unattended runs take them.
+prompt_strata_model() {
+  local family title default_model
+  if strata_catalog_ready && [[ "${NONINTERACTIVE:-false}" != true && -z ${STRATA_FAMILY:-} ]]; then
+    echo "    Strata families (the first six run on its Qwen3.8-Flash-Next engine):"
+    local n=0
+    while IFS='|' read -r family title; do
+      n=$((n + 1))
+      echo "      ${n}) ${family} - ${title}"
+    done < <(strata_menu_families)
+  fi
+  prompt_until_valid "    Family (name or number)" STRATA_FAMILY "${STRATA_FAMILY:-qwen}" valid_strata_family || return 1
+  if strata_catalog_ready; then
+    # shellcheck disable=SC2046  # one word per family
+    STRATA_FAMILY="$(strata_pick "$STRATA_FAMILY" $(strata_catalog | cut -d'|' -f1))"
+  fi
+  [[ ! $STRATA_FAMILY =~ ^[0-9]+$ ]] || { echo "    No family has the number ${STRATA_FAMILY}." >&2; return 1; }
+  default_model="${STRATA_MODEL:-}"
+  if strata_catalog_ready && strata_family_models "$STRATA_FAMILY" >/dev/null 2>&1; then
+    [[ -n $default_model ]] || default_model="$(strata_family_default "$STRATA_FAMILY")"
+    echo "    Sizes: $(strata_menu_models "$STRATA_FAMILY" | awk -F'|' '{ sub(/^about /, "", $2); sub(/ of RAM$/, "", $2); printf "%s%d) %s (~%s RAM)", (NR > 1 ? ", " : ""), NR, $1, $2 }')"
+  elif [[ -z $default_model && $STRATA_FAMILY =~ ^(qwen|swift|coder|unsloth)$ ]]; then
+    default_model="$(strata_target_model)"   # no catalog: the defaults Strata began with
+  elif [[ -z $default_model ]]; then
+    echo "    ${STRATA_FAMILY} is not in this installer's families.sh: name its size, or leave it blank for the family's default."
+  fi
+  prompt_until_valid "    Size (name or number)" STRATA_MODEL "$default_model" valid_strata_model || return 1
+  if strata_catalog_ready && strata_family_models "$STRATA_FAMILY" >/dev/null 2>&1; then
+    # shellcheck disable=SC2046  # one word per size
+    STRATA_MODEL="$(strata_pick "$STRATA_MODEL" $(strata_family_models "$STRATA_FAMILY"))"
+  fi
 }
 # strata_ct_memory_mib: the RAM assigned to Strata's CT in MiB: STRATA_MEMORY_MB
 # (asked with its container settings and passed to the provisioner as
@@ -2317,6 +2399,7 @@ strata_ct_memory_mib() { echo "${STRATA_MEMORY_MB:-65536}"; }
 strata_kv_streams() {
   local ram_gb
   [[ $1 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ ]] && (( $1 >= 65536 )) || return 1
+  [[ $(strata_engine) == flash ]] || return 1
   ram_gb="$(strata_model_ram_gb "$2")"
   [[ -n $ram_gb ]] || return 1
   (( $3 * 1000000000 >= 1024 * ((ram_gb + 1) * 1000000000 + $1 * 13728) ))
@@ -2343,8 +2426,21 @@ strata_kv_recommendation() {
 # memory. Asked after the context windows: a window of 8192 or less keeps
 # Strata's 16-bit cache, so nothing is asked. A preset STRATA_KV is the default.
 prompt_strata_kv_cache() {
-  local vram rec reason
+  local vram rec reason engine formats
   [[ " ${TARGETS:-} " == *" strata "* ]] || return 0
+  engine="$(strata_engine)"
+  if [[ -n $engine && $engine != flash ]]; then
+    # Another engine: its own formats beside auto; none to ask when it has none.
+    formats="$(strata_kv_formats)"
+    [[ $formats != auto ]] || return 0
+    echo
+    echo "--- Strata KV cache ---"
+    echo "  How the ${STRATA_FAMILY} family's engine stores the text it is working on:"
+    echo "    auto  setup's own choice for this engine (the default)"
+    echo "    other formats for this family: ${formats#auto } (smaller ones are a little less precise)"
+    prompt_until_valid "    KV cache (${formats// /, })" STRATA_KV "${STRATA_KV:-auto}" valid_strata_kv || return 1
+    return 0
+  fi
   if [[ ${STRATA_CONTEXT:-} =~ ^[0-9]+$ ]] && (( STRATA_CONTEXT <= 8192 )); then return 0; fi
   vram="$(target_vram strata)"
   IFS='|' read -r rec reason <<< "$(strata_kv_recommendation "$vram" "${STRATA_CONTEXT:-65536}" \
@@ -2366,6 +2462,9 @@ prompt_strata_kv_cache() {
 # window of 8192 or less. A preset is the default; otherwise false, as upstream.
 prompt_strata_message_cache() {
   [[ " ${TARGETS:-} " == *" strata "* ]] || return 0
+  # A Qwen3.8-Flash-Next engine setting: the other engines do not read it.
+  local engine; engine="$(strata_engine)"
+  [[ -z $engine || $engine == flash ]] || return 0
   if [[ ${STRATA_CONTEXT:-} =~ ^[0-9]+$ ]] && (( STRATA_CONTEXT <= 8192 )); then return 0; fi
   echo
   echo "--- Strata message cache ---"
@@ -2607,6 +2706,8 @@ run_target_provisioner() {
     [[ -z "$context_env" ]] || export "${context_env?}"
     [[ -z "$parallel_env" ]] || export "${parallel_env?}"
     [[ "$name" != strata || -z ${STRATA_KV:-} ]] || export STRATA_KV
+    [[ "$name" != strata || -z ${STRATA_FAMILY:-} ]] || export STRATA_FAMILY
+    [[ "$name" != strata || -z ${STRATA_MODEL:-} ]] || export STRATA_MODEL
     [[ "$name" != strata || -z ${STRATA_MESSAGE_CACHE:-} ]] || export STRATA_MESSAGE_CACHE
     if [[ "$name" == polystrata ]]; then
       local polystrata_setting
@@ -2619,6 +2720,7 @@ run_target_provisioner() {
     [[ "$name" != basalt || -z ${BASALT_MODEL:-} ]] || export BASALT_MODEL
     [[ "$name" != basalt || -z ${BASALT_KV:-} ]] || export BASALT_KV
     [[ "$name" != basalt || -z ${BASALT_KV_RESIDENT:-} ]] || export BASALT_KV_RESIDENT
+    [[ "$name" != basalt || -z ${BASALT_BUILD_MODELS:-} ]] || export BASALT_BUILD_MODELS
     # Answered here already: none (declined or unattended) keeps the
     # provisioner from suggesting the model a second time.
     [[ "$name" != colibri ]] || export COLIBRI_MODEL_ID="${colibri_model_id:-none}"

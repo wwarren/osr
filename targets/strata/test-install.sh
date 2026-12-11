@@ -52,6 +52,9 @@ options:
 HELP
 
 # --- helpers in isolation ----------------------------------------------------
+# The helpers read the family catalog (the script sources it before them).
+# shellcheck source=families.sh
+source "$script_dir/families.sh"
 # shellcheck disable=SC1090
 source <(awk '
     /^# Install helpers/ { capture=1; next }
@@ -122,9 +125,50 @@ STRATA_KV=int8
 [[ $(setup_args) != *--kv* ]] || fail '--kv passed to a checkout without it'
 STRATA_KV=q8
 out=$( (validate_settings) 2>&1 ) && fail 'an unknown cache was accepted'
-[[ $out == *'STRATA_KV must be int8, k8v4 or q4_0'* ]] || fail "kv validation: $out"
+[[ $out == *'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8'* ]] || fail "kv validation: $out"
+for kv in auto fp8 fp16 k8v8; do
+    STRATA_KV=$kv
+    out=$( (validate_settings) 2>&1 ) && fail "a Flash-Next family took STRATA_KV=$kv"
+    [[ $out == *"STRATA_KV=$kv does not fit the qwen family; choose one of: int8 k8v4 q4_0."* ]] || fail "family kv message: $out"
+done
 STRATA_KV=int8
 pass 'the KV cache is passed only to checkouts with --kv and checked against their choices'
+
+# The other engines' families (families.sh): their own formats, auto passes no
+# --kv, and a saved int8 (every record from before families.sh holds one) is
+# accepted but not passed where the engine has no int8.
+SETUP_HELP=$(sed 's/\[--context CONTEXT\]/[--context CONTEXT] [--kv {int8,q4_0,k8v4,fp16,fp8,k8v8}]/' "$help_documented")
+kv_case() {  # FAMILY KV EXPECTED-ARG ("" for none)
+    local family=$1 kv=$2 want=$3 args
+    STRATA_FAMILY=$family STRATA_KV=$kv
+    (validate_settings) || fail "$family refused STRATA_KV=$kv"
+    args=$(setup_args | tr '\n' ' ')
+    if [[ -n $want ]]; then
+        [[ $args == *"--kv $want "* ]] || fail "$family $kv: $args"
+    else
+        [[ $args != *--kv* ]] || fail "$family $kv passed --kv: $args"
+    fi
+}
+kv_case qwen36 auto ''
+kv_case qwen36 fp8 fp8
+kv_case qwen36 int8 ''
+kv_case hy4-flash int8 int8
+kv_case inkling-2-mini k8v8 k8v8
+kv_case ling-3.2-air auto ''
+kv_case ling-3.2-air int8 ''
+kv_case qwen4-35b-a3b q4_0 q4_0
+kv_case qwen4-35b-a3b auto ''
+kv_case not-in-catalog int8 int8
+kv_case not-in-catalog fp8 fp8
+STRATA_FAMILY=qwen36 STRATA_KV=k8v4
+out=$( (validate_settings) 2>&1 ) && fail 'qwen36 took k8v4'
+[[ $out == *'STRATA_KV=k8v4 does not fit the qwen36 family; choose one of: auto fp16 fp8.'* ]] || fail "qwen36 kv message: $out"
+STRATA_FAMILY=ling-3.2-air STRATA_KV=fp16
+(validate_settings) 2>/dev/null && fail 'ling-3.2-air took fp16'
+STRATA_FAMILY=qwen36 STRATA_KV=auto SETUP_HELP=$(sed 's/{qwen,swift,coder}/{qwen,swift,coder,qwen36}/g' "$help_documented")
+(validate_setup_options) || fail 'auto refused by a checkout without --kv'
+STRATA_FAMILY=qwen STRATA_KV=int8
+pass 'each family takes its own engine'"'"'s KV formats; auto and a saved int8 the engine lacks pass no --kv'
 STRATA_PARALLEL=4
 out=$( (validate_setup_options) 2>&1 ) && fail 'parallel accepted without checkout support'
 [[ $out == *'no --parallel option'* ]] || fail "parallel support message: $out"
@@ -296,7 +340,7 @@ cat > "$STRATA_DIR/setup.sh" <<'SETUP'
 #!/bin/bash
 if [[ ! -e .attempted ]]; then
     touch .attempted
-    echo '[X] the CUDA Toolkit can be installed automatically on Ubuntu 22.04 / 24.04 only'
+    echo '[X] the CUDA Toolkit can be installed automatically on Ubuntu 22.04 / 24.04 and Debian 12 / 13 only'
     exit 1
 fi
 printf '#!/bin/sh\nexit 0\n' > run-iq2_xs.sh
@@ -316,7 +360,7 @@ out=$(
 pass 'setup retries once after the Debian CUDA failure and selects its launcher'
 
 rm -f "$STRATA_DIR/.attempted" "$tmp_root/retry/cuda-installed"
-sed -i "s@echo '\[X\] the CUDA Toolkit can be installed automatically on Ubuntu 22.04 / 24.04 only'@sudo dpkg -i /tmp/cuda-keyring.deb@" "$STRATA_DIR/setup.sh"
+sed -i "s@echo '\[X\] the CUDA Toolkit can be installed automatically on Ubuntu 22.04 / 24.04 and Debian 12 / 13 only'@sudo dpkg -i /tmp/cuda-keyring.deb@" "$STRATA_DIR/setup.sh"
 out=$(
     note() { printf '%s\n' "$*"; }
     as_service() { "$@"; }
@@ -331,7 +375,7 @@ pass 'Ubuntu sudo password prompts trigger the root toolkit install and one retr
 # --- whole-script runs --------------------------------------------------------
 # From a copy, so a case can ship a changed unit for one attempted upgrade.
 deploy=$tmp_root/deploy; mkdir -p "$deploy"
-cp "$script_dir/install-target.sh" "$script_dir/strata.service" "$deploy/"
+cp "$script_dir/install-target.sh" "$script_dir/strata.service" "$script_dir/families.sh" "$deploy/"
 target=$deploy/install-target.sh
 if (( EUID != 0 )); then
     printf 'SKIP end-to-end cases (install-target.sh needs root; helpers above were tested)\n'
@@ -777,6 +821,34 @@ contains 'STRATA_PORT=8123' "$record"
 saved_upgrade STRATA_FAMILY=coder STRATA_MODEL=IQ1_M > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'family and model change'; }
 contains 'STRATA_MODEL=IQ1_M' "$record"
 pass 'a family override takes that family default model unless a model is given; other saved settings stay'
+
+# A family of another engine takes its default size and KV cache (families.sh):
+# the saved k8v4 does not fit qwen4-35b-a3b's default, auto. help_all offers
+# every family families.sh lists and the tested commit's KV formats.
+help_all=$tmp_root/help-all
+families_csv=$(source "$script_dir/families.sh"; strata_catalog | cut -d'|' -f1 | paste -sd,)
+sed -e "s/{qwen,swift,coder}/{$families_csv}/g" \
+    -e 's/\[--context CONTEXT\]/[--context CONTEXT] [--kv {int8,q4_0,k8v4,fp16,fp8,k8v8}]/' "$help_documented" > "$help_all"
+saved_upgrade FAKE_HELP="$help_all" STRATA_FAMILY=coder STRATA_KV=k8v4 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'coder k8v4'; }
+contains 'STRATA_KV=k8v4' "$record"
+: > "$log"
+saved_upgrade FAKE_HELP="$help_all" STRATA_FAMILY=qwen4-35b-a3b > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'switch to qwen4'; }
+contains 'STRATA_FAMILY=qwen4-35b-a3b' "$record"
+contains 'STRATA_MODEL=Compact' "$record"
+contains 'STRATA_KV=auto' "$record"
+contains '--family qwen4-35b-a3b --model Compact' "$log"
+grep -qx 'kv=auto' "$tree/etc/strata-target/installed-settings" || fail 'auto is not in the fingerprint'
+: > "$log"
+saved_upgrade FAKE_HELP="$help_all" STRATA_FAMILY=hy4-flash STRATA_KV=int8 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'switch to hy4'; }
+contains 'STRATA_MODEL=SQ-64' "$record"
+contains 'STRATA_KV=int8' "$record"
+out=$(saved_upgrade FAKE_HELP="$help_all" STRATA_FAMILY=qwen36 STRATA_KV=k8v4 2>&1) && fail 'qwen36 with k8v4 was installed'
+[[ $out == *'does not fit the qwen36 family'* ]] || fail "qwen36 k8v4 message: $out"
+contains 'STRATA_FAMILY=hy4-flash' "$record"
+# Back to the coder install the cases below expect.
+saved_upgrade FAKE_HELP="$help_all" STRATA_FAMILY=coder STRATA_KV=int8 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'back to coder'; }
+contains 'STRATA_MODEL=IQ1_M' "$record"
+pass 'a family of another engine takes its own default size and KV cache; a cache it lacks is refused'
 
 
 # Lost metadata must not turn a configured target into a fresh installation.

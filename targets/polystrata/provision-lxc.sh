@@ -38,13 +38,14 @@ Optional: CT_HOSTNAME=polystrata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
           GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
           NVIDIA_DRIVER_VERSION=auto (loaded host driver; or an exact-version check),
           NVIDIA_GUEST_INSTALLER=<host path to matching LXC helper>,
-          POLYSTRATA_COMMIT=36e654b1b7eb4cb462202445be296ba012c75edf (tested default),
+          POLYSTRATA_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b (tested default),
           POLYSTRATA_REF=<branch or tag> (explicitly follow it when no commit is set),
           POLYSTRATA_FAMILY=<asked, default qwen> (families.sh: qwen, swift,
                     coder, unsloth, gyro, nvfp4 on the Strata engine; glm,
                     deepseek, lfm25, inkling, flint, kolibri, groot, qwen36,
-                    clover, ornith, gemma4, tiel, minicpmv, ornith122 on
-                    PolyStrata's experimental engine),
+                    clover, ornith, gemma4, tiel, minicpmv, ornith122,
+                    qwen4, qwen4-gsq on PolyStrata's experimental engine;
+                    hy4-flash on its own engine),
           POLYSTRATA_MODEL=<asked, default the family's in families.sh>,
           POLYSTRATA_CONTEXT=65536, POLYSTRATA_PARALLEL=1 (1 to 8),
           POLYSTRATA_KV=<asked when there is a choice> (the KV cache. Strata
@@ -228,7 +229,7 @@ GPU_GID=${GPU_GID:-44}
 NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION:-auto}
 # Pin an unconfigured install to the source used by the upstream regression
 # test. An explicit ref, or an explicitly empty commit, opts into branch tips.
-POLYSTRATA_DEFAULT_COMMIT=36e654b1b7eb4cb462202445be296ba012c75edf
+POLYSTRATA_DEFAULT_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
 if [[ ! ${POLYSTRATA_COMMIT+x} && ! ${POLYSTRATA_REF+x} ]]; then
     POLYSTRATA_COMMIT=$POLYSTRATA_DEFAULT_COMMIT
 else
