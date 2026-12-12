@@ -9,8 +9,9 @@
 #
 # Unlike Strata (whose setup.sh options vary between releases and must be
 # parsed), Basalt's build is fixed and documented: a CMake build for
-# compute capability 12.0 on CUDA 13.0+, a Python venv with the (light)
-# requirements.txt, a model download from Hugging Face, and a launcher that
+# compute capability 12.0 on CUDA 13.0+, the server's Python venv (.venv:
+# requirements.txt, or since 2026-12-11 pyproject.toml and uv.lock, which the
+# build syncs with uv), a model download from Hugging Face, and a launcher that
 # runs `serve.server` with the built `bin/basalt` engine. Nothing here is
 # guessed; a missing required piece fails with an explanation.
 set -Eeuo pipefail
@@ -580,12 +581,23 @@ install_cuda_toolkit() {
 # Commits from before the option (2026-11-13) ignore it; qwen4exp is a valid
 # id at every commit since, and an id a commit lacks stops its configure.
 
-# build_engine: create the venv, install the (light) Python deps, and build the
-# engine for compute capability 12.0 on CUDA 13.0+. Run as the service user so
-# the venv, build tree and bin/basalt are owned by it.
+# The server's Python packages. Up to 2026-12-11 Basalt listed them in
+# requirements.txt, installed here into .venv with pip. Since then
+# pyproject.toml and uv.lock pin them, and the build's python_env target (on by
+# default) runs `uv sync --locked --inexact`, making .venv in the checkout:
+# with the uv on PATH, or a pinned uv release the configure downloads from
+# GitHub and checks against its SHA256. uv also fetches a Python 3.12+ where
+# the CT has none. Either way the launcher runs .venv/bin/python. A cmake too
+# old for Basalt (before 3.24) is replaced by one pip installs into a venv of
+# its own under the service user's home, never into .venv, which uv may
+# recreate during the build.
+
+# build_engine: install the Python deps (or leave them to the build's uv
+# sync), and build the engine for compute capability 12.0 on CUDA 13.0+. Run
+# as the service user so the venv, build tree and bin/basalt are owned by it.
 build_engine() {
     if (( dry_run )); then
-        printf '+ (as %s) python3 -m venv .venv; pip install -r requirements.txt\n' "$SERVICE_USER"
+        printf '+ (as %s) requirements.txt: python3 -m venv .venv; pip install -r requirements.txt (pyproject.toml + uv.lock: the build runs uv sync into .venv)\n' "$SERVICE_USER"
         printf '+ (as %s) cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 -DBUILD_TESTING=OFF -DBASALT_MODELS=%s\n' \
             "$SERVICE_USER" "$BASALT_BUILD_MODELS"
         printf '+ (as %s) cmake --build build --parallel <nproc>\n' "$SERVICE_USER"
@@ -594,9 +606,16 @@ build_engine() {
     as_service bash -c '
         set -euo pipefail
         cd -- "$1"
-        python3 -m venv .venv
-        ./.venv/bin/python -m pip install --upgrade pip
-        ./.venv/bin/pip install -r requirements.txt
+        if [[ -f requirements.txt ]]; then
+            python3 -m venv .venv
+            ./.venv/bin/python -m pip install --upgrade pip
+            ./.venv/bin/pip install -r requirements.txt
+        elif [[ -f pyproject.toml && -f uv.lock ]]; then
+            echo "Python packages: pyproject.toml and uv.lock; the build syncs .venv with uv."
+        else
+            echo "This Basalt checkout has neither requirements.txt nor pyproject.toml with uv.lock; its Python packages cannot be installed." >&2
+            exit 1
+        fi
         nvcc_bin=
         for candidate in "/usr/local/cuda-$2/bin/nvcc" /usr/local/cuda/bin/nvcc \
                          "$(command -v nvcc || true)" /usr/local/cuda-13*/bin/nvcc; do
@@ -612,8 +631,10 @@ build_engine() {
         cmake_bin=cmake
         cmake_version=$(cmake --version | sed -nE "1s/.* ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p")
         if [[ -z $cmake_version ]] || [[ $(printf "%s\n" 3.24.0 "$cmake_version" | sort -V | head -n1) != 3.24.0 ]]; then
-            ./.venv/bin/python -m pip install "cmake>=3.24,<4"
-            cmake_bin=./.venv/bin/cmake
+            tools="$HOME/.cache/basalt-build-tools"
+            python3 -m venv "$tools"
+            "$tools/bin/python" -m pip install "cmake>=3.24,<4"
+            cmake_bin=$tools/bin/cmake
         fi
         "$cmake_bin" -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -624,6 +645,8 @@ build_engine() {
         "$cmake_bin" --build build --parallel "$(nproc)"
     ' _ "$BASALT_DIR" "$CUDA_VERSION" "$BASALT_BUILD_MODELS"
     [[ -x $BASALT_DIR/bin/basalt ]] || die 'The build did not produce an executable bin/basalt.'
+    [[ -x $BASALT_DIR/.venv/bin/python ]] ||
+        die "The build left no $BASALT_DIR/.venv/bin/python for the launcher (the uv sync of the python_env target did not run or failed)."
     note "Engine built: $BASALT_DIR/bin/basalt"
 }
 
@@ -749,7 +772,7 @@ do_install() {
         printf '+ bash cuda-toolkit.sh (CUDA >= %s toolkit, user-space only)\n' "$CUDA_VERSION"
         printf '+ create the %s service account; add it to the groups of %s\n' "$SERVICE_USER" "$GPU_NODES"
         printf '+ git fetch --depth 1 %s %s into %s (as %s)\n' "$BASALT_URL" "${BASALT_COMMIT:-$BASALT_REF}" "$BASALT_DIR" "$SERVICE_USER"
-        printf '+ (as %s) python3 venv + pip install -r requirements.txt; cmake build of %s for sm_120 on CUDA 13.0+\n' \
+        printf '+ (as %s) Python packages into .venv (pip, or uv in the build); cmake build of %s for sm_120 on CUDA 13.0+\n' \
             "$SERVICE_USER" "$BASALT_BUILD_MODELS"
         printf '+ download %s from %s into %s (resumable)\n' "$BASALT_MODEL" "$BASALT_HF_REPO" "$BASALT_DATA_DIR/models"
         printf '+ generate %s (the serve.server launcher, holding the API key)\n' "$run_script"

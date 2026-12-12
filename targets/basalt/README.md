@@ -317,6 +317,15 @@ pct push 250 targets/basalt/basalt.service /root/basalt-target-deploy/basalt.ser
 pct exec 250 -- bash /root/basalt-target-deploy/install-target.sh --upgrade   # a plain rerun is the same
 ```
 
+**Python packages.** Basalt commits up to 2026-12-11 list the server's
+packages in `requirements.txt`, which the installer installs into `.venv` with
+pip. Later commits pin them in `pyproject.toml` and `uv.lock`, and the build
+itself runs `uv sync` into `.venv` (with the uv on `PATH`, or a pinned uv
+release that the configure step downloads from GitHub and checks against its
+SHA-256). The installer handles both layouts. An installer from before this
+change fails on newer commits with `Could not open requirements file`, so
+push the current one before upgrading.
+
 **Settings record.** Every rerun reuses `/etc/basalt-target/installed-env`
 (older installs: the `installed-settings` fingerprint); non-empty environment
 values override it. Only a fresh install uses defaults; it writes

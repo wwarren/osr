@@ -47,19 +47,27 @@ case $url in
     */health) if [[ ${FAKE_READY:-1} == 1 ]]; then echo "{\"status\":\"ok\",\"loaded\":true,\"service\":\"basalt\"}"; else echo "{\"status\":\"ok\",\"loaded\":false}"; fi ;;
     *) echo "unexpected download: $url" >&2; exit 22 ;;
 esac'
-# python3 -m venv: a fake venv whose python/pip only log.
+# python3 -m venv: a fake venv whose python/pip only log (and whose cmake, for
+# the pip-installed one an old system cmake is replaced by, is the stub's).
 stub python3 'if [[ $1 == -m && $2 == venv ]]; then
     mkdir -p "$3/bin"
     for t in python pip; do printf "#!/bin/sh\necho \"venv-$t \$*\" >> %s\n" "'"$log"'" > "$3/bin/$t"; chmod +x "$3/bin/$t"; done
+    ln -sf "'"$bin"'/cmake" "$3/bin/cmake"
     exit 0
 fi
 exec /usr/bin/python3 "$@"'
 # cmake: like Basalt since 2026-11-25, a configure without -DBASALT_MODELS
-# stops; the build fails on FAKE_BAD_COMMIT, otherwise writes bin/basalt.
+# stops; the build fails on FAKE_BAD_COMMIT, otherwise writes bin/basalt. In a
+# checkout with pyproject.toml (Basalt since 2026-12-11) the build's python_env
+# target makes .venv with uv, unless FAKE_UV_FAIL=1.
 stub cmake 'case $1 in
-    --version) echo "cmake version 3.28.3" ;;
+    --version) echo "cmake version ${FAKE_CMAKE_VERSION:-3.28.3}" ;;
     -S) [[ " $* " == *" -DBASALT_MODELS="[a-z]* ]] || { echo "CMake Error: BASALT_MODELS is not set" >&2; exit 1; } ;;
     --build) [[ $(< .git/HEAD) != "${FAKE_BAD_COMMIT:-none}" ]] || { rm -f .venv/rollback-marker; echo broken > runtime-from-failed-upgrade; echo "build failed" >&2; exit 1; }
+             if [[ -f pyproject.toml && ${FAKE_UV_FAIL:-0} != 1 ]]; then
+                 mkdir -p .venv/bin; [[ -e .venv/bin/python ]] || { printf "#!/bin/sh\n" > .venv/bin/python; chmod +x .venv/bin/python; }
+                 echo "uv sync --locked --inexact" >> "'"$log"'"
+             fi
              mkdir -p bin; printf "#!/bin/sh\n" > bin/basalt; chmod +x bin/basalt ;;
 esac
 exit 0'
@@ -80,7 +88,13 @@ case \$1 in
     checkout|reset)
         want=\${@: -1}
         grep -qx "\$want" "\$dir/.git/known" || { echo "fatal: reference is not a tree: \$want" >&2; exit 128; }
-        echo "\$want" > "\$dir/.git/HEAD" ;;
+        echo "\$want" > "\$dir/.git/HEAD"
+        # The Python packages: requirements.txt, or (FAKE_UV_COMMIT, Basalt
+        # since 2026-12-11) pyproject.toml and uv.lock; FAKE_NO_DEPS_COMMIT
+        # has neither.
+        rm -f "\$dir/requirements.txt" "\$dir/pyproject.toml" "\$dir/uv.lock"
+        if [[ \$want == "\${FAKE_UV_COMMIT:-none}" ]]; then : > "\$dir/pyproject.toml"; : > "\$dir/uv.lock"
+        elif [[ \$want != "\${FAKE_NO_DEPS_COMMIT:-none}" ]]; then : > "\$dir/requirements.txt"; fi ;;
     rev-parse) if [[ \$2 == FETCH_HEAD* ]]; then cat "\$dir/.git/FETCH"; else cat "\$dir/.git/HEAD"; fi ;;
 esac
 STUB
@@ -506,5 +520,47 @@ pass 'a bare rerun recovers settings after interruption between metadata renames
 bash "$script_dir/../../tests/lib/check-target-records.sh" "$script_dir/install-target.sh" "$tmp_root/record-failures" ||
     fail 'atomic settings record failure tests'
 pass 'failed and interrupted metadata writes preserve complete settings records'
+
+# Basalt since 2026-12-11: pyproject.toml and uv.lock replace requirements.txt,
+# and the build's python_env target makes .venv with uv. A fresh install and
+# an upgrade from a requirements.txt commit both build without pip.
+uv=1111111111111111111111111111111111111111
+reset_tree
+FAKE_UV_COMMIT=$uv BASALT_COMMIT=$uv run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'fresh install of a uv commit'; }
+grep -q '^venv-pip install -r' "$log" && fail 'pip installed a requirements file the checkout does not have'
+contains 'uv sync --locked --inexact' "$log"
+[[ -x $tree/opt/basalt/.venv/bin/python ]] || fail 'no .venv/bin/python after the build'
+contains "$tree/opt/basalt/.venv/bin/python -m serve.server" "$launcher"
+pass 'a pyproject.toml checkout leaves .venv to the build (uv), never pip -r'
+
+reset_tree
+BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'install before the uv upgrade'; }
+contains 'venv-pip install -r requirements.txt' "$log"
+: > "$log"
+FAKE_UV_COMMIT=$uv BASALT_COMMIT=$uv run_target --upgrade > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'upgrade to a uv commit'; }
+contains "Basalt is running $uv" "$tmp_root/out"
+grep -q '^venv-pip install -r' "$log" && fail 'the upgrade ran pip -r on a pyproject.toml checkout'
+contains 'uv sync --locked --inexact' "$log"
+pass 'an upgrade from requirements.txt to pyproject.toml and uv.lock succeeds (the 2026-12-11 Basalt change)'
+
+: > "$log"
+FAKE_UV_COMMIT=$uv FAKE_NO_DEPS_COMMIT=$bad BASALT_COMMIT=$bad run_target --upgrade > "$tmp_root/out" 2>&1 &&
+    fail 'a checkout without any Python package list was installed'
+contains 'neither requirements.txt nor pyproject.toml with uv.lock' "$tmp_root/out"
+contains "Basalt is running $uv again" "$tmp_root/out"
+grep -q '^cmake -S' "$log" && fail 'the engine was configured after the package check failed'
+pass 'a checkout with neither requirements.txt nor pyproject.toml stops before the build and rolls back'
+
+reset_tree
+FAKE_UV_COMMIT=$uv FAKE_UV_FAIL=1 BASALT_COMMIT=$uv run_target > "$tmp_root/out" 2>&1 && fail 'an install without .venv/bin/python succeeded'
+contains 'left no' "$tmp_root/out"
+pass 'a build that leaves no .venv/bin/python is refused'
+
+reset_tree
+FAKE_CMAKE_VERSION=3.22.1 FAKE_UV_COMMIT=$uv BASALT_COMMIT=$uv run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'install with an old system cmake'; }
+contains 'venv-python -m pip install cmake>=3.24,<4' "$log"
+[[ -d $tree/var/lib/basalt/.cache/basalt-build-tools ]] || fail 'the newer cmake was not installed in its own venv'
+[[ ! -e $tree/opt/basalt/.venv/bin/cmake ]] || fail 'cmake was installed into the server venv'
+pass 'an old system cmake is replaced from a venv of its own, not .venv'
 
 printf '%s Basalt upgrade cases passed. No system files, packages or services were touched.\n' "$passed"
