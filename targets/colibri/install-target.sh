@@ -127,6 +127,13 @@ Environment:
                                  is installed for the build (NodeSource 24 when the
                                  CT has none that new). false: API only. Installs
                                  from before this setting keep false unless asked)
+  COLIBRI_MTP=auto              (drafting with the served model's MTP head:
+                                 auto leaves it to the engine; on or off sets the
+                                 engine's own switch (Q36_MTP, Q38_MTP or DRAFT)
+                                 for the catalog models that have one:
+                                 bonsai-27b, qwen38-27b-iq2, the three
+                                 qwen38-flash-next and glm-5.2. Another model
+                                 takes auto; one placed by hand is not switched)
   COLIBRI_READY_TIMEOUT=900     (seconds; a model load is long)
   COLIBRI_OS_RELEASE=/etc/os-release (override used only to pick the CUDA distro)
 USAGE
@@ -224,6 +231,7 @@ validate_settings() {
     [[ $COLIBRI_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( COLIBRI_PORT <= 65535 )) || die 'Invalid COLIBRI_PORT.'
     valid_allowed_hosts "$COLIBRI_ALLOWED_HOST" || die 'Invalid COLIBRI_ALLOWED_HOST.'
     [[ $COLIBRI_DASHBOARD == true || $COLIBRI_DASHBOARD == false ]] || die 'COLIBRI_DASHBOARD must be true or false.'
+    [[ $COLIBRI_MTP =~ ^(auto|on|off)$ ]] || die 'COLIBRI_MTP must be auto, on or off.'
 }
 
 # valid_allowed_hosts LIST: comma-separated Host names for coli serve's
@@ -269,6 +277,8 @@ settings_fingerprint() {
     # Only when on: an install without the dashboard keeps the fingerprint it
     # had before the setting existed, so adding it rebuilds nothing.
     [[ ${COLIBRI_DASHBOARD:-false} != true ]] || printf 'dashboard=true\n'
+    # Likewise only when not auto, the drafting switch.
+    [[ ${COLIBRI_MTP:-auto} == auto ]] || printf 'mtp=%s\n' "$COLIBRI_MTP"
 }
 
 # The settings that decide how Colibri is built and launched. save_settings
@@ -276,10 +286,10 @@ settings_fingerprint() {
 # roll back to what last worked rather than relaunching with the settings that
 # failed (including another model). COLIBRI_READY_TIMEOUT and the CUDA distro
 # override are deliberately not here: they change no artefact.
-SETTING_KEYS=(COLIBRI_MODEL_DIR COLIBRI_BACKEND COLIBRI_HOST COLIBRI_PORT COLIBRI_ALLOWED_HOST COLIBRI_DASHBOARD)
+SETTING_KEYS=(COLIBRI_MODEL_DIR COLIBRI_BACKEND COLIBRI_HOST COLIBRI_PORT COLIBRI_ALLOWED_HOST COLIBRI_DASHBOARD COLIBRI_MTP)
 # Settings added after records existed, with the value those installs ran with.
 # A record without one of them is still complete.
-declare -gA SETTING_LEGACY_DEFAULTS=([COLIBRI_DASHBOARD]=false)
+declare -gA SETTING_LEGACY_DEFAULTS=([COLIBRI_DASHBOARD]=false [COLIBRI_MTP]=auto)
 
 # required_setting_keys: the settings every record must hold.
 required_setting_keys() {
@@ -328,6 +338,40 @@ load_settings() {
 start_env() {
     printf '# Written by install-target.sh for this Colibri checkout; do not edit.\n'
     printf 'COLIBRI_RUN_SCRIPT=%s\n' "$run_script"
+    mtp_env
+}
+
+# mtp_env: COLIBRI_MTP=on|off as the served model's engine switch (the catalog's
+# COLIBRI_MODEL_MTP), 1 or 0; nothing for auto, for no model, for a model
+# placed by hand and for a catalog model without a switch. Each engine reads
+# its own name only (colibri warns about another engine's), so the line follows
+# the model: every swap of the served model writes this file again.
+mtp_env() {
+    local id switch
+    [[ ${COLIBRI_MTP:-auto} != auto ]] || return 0
+    id=$(current_model_id 2>/dev/null) || return 0
+    # In a subshell: the caller's COLIBRI_MODEL_* details stay as they were.
+    switch=$(colibri_model_details "$id" >/dev/null 2>&1 && printf '%s' "${COLIBRI_MODEL_MTP:-}") || return 0
+    [[ $switch =~ ^[A-Z][A-Z0-9_]*$ ]] || return 0
+    printf '%s=%s\n' "$switch" "$( [[ $COLIBRI_MTP == on ]] && echo 1 || echo 0 )"
+}
+
+# mtp_note: say once when COLIBRI_MTP=on|off does not reach the served model.
+mtp_note() {
+    local id label
+    [[ ${COLIBRI_MTP:-auto} != auto ]] && model_placed || return 0
+    [[ -z $(mtp_env) ]] || return 0
+    id=$(current_model_id)
+    label=$(colibri_model_label "$id" 2>/dev/null) || label=$id
+    note "COLIBRI_MTP=$COLIBRI_MTP does not reach $label: only the catalog models with an MTP switch take it (see COLIBRI_MTP in --help); it drafts as its engine decides."
+}
+
+# write_start_env: colibri.env again, for the model in place now (systemd reads
+# it at the next start).
+write_start_env() {
+    start_env > "$COLIBRI_ETC_DIR/colibri.env.new" &&
+        chmod 0644 "$COLIBRI_ETC_DIR/colibri.env.new" &&
+        mv -f -- "$COLIBRI_ETC_DIR/colibri.env.new" "$COLIBRI_ETC_DIR/colibri.env"
 }
 
 # secrets_env: the unit's second EnvironmentFile, root-only (0600): systemd
@@ -348,7 +392,8 @@ fingerprint_env() {
         -e 's/^host=/COLIBRI_HOST=/p' \
         -e 's/^port=/COLIBRI_PORT=/p' \
         -e 's/^allowed_host=/COLIBRI_ALLOWED_HOST=/p' \
-        -e 's/^dashboard=/COLIBRI_DASHBOARD=/p' "$1"
+        -e 's/^dashboard=/COLIBRI_DASHBOARD=/p' \
+        -e 's/^mtp=/COLIBRI_MTP=/p' "$1"
 }
 
 # saved_settings: an existing installation keeps its settings on every rerun,
@@ -922,8 +967,8 @@ nothing_to_do() {
 
 write_unit() {
     local temporary
-    start_env > "$COLIBRI_ETC_DIR/colibri.env"
-    chmod 0644 "$COLIBRI_ETC_DIR/colibri.env"
+    write_start_env
+    mtp_note
     temporary=$(stage_record "$COLIBRI_ETC_DIR/secrets.env" secrets_env) || return 1
     chmod 0600 "$temporary"
     publish_record "$temporary" "$COLIBRI_ETC_DIR/secrets.env" || { rm -f -- "$temporary"; return 1; }
@@ -1075,6 +1120,8 @@ swap_model() {
     model_move_in "$1"
     model_dir_sync
     write_publication validate "$1" "$2" "${3:-forward}"
+    write_start_env
+    mtp_note
 }
 
 # recover_model_publication: finish a publication a crash or signal stopped.
@@ -1104,6 +1151,8 @@ recover_model_publication() {
         model_dir_sync
         write_publication validate "$source" "$aside" "$direction"
     fi
+    write_start_env
+    mtp_note
     note "Finished an interrupted model publication in $COLIBRI_MODEL_DIR; checking the served model before finalizing it."
 }
 
@@ -1455,7 +1504,7 @@ do_install() {
             "$( [[ $colibri_backend == cuda ]] && printf ' --gpu auto (not for an image model: no CUDA lane)' )$( [[ $colibri_backend == vulkan ]] && printf ' (with COLI_VULKAN=1)' )"
         printf '+ %s\n' "$( [[ -n $COLIBRI_MODEL_DIR ]] && printf 'serve the model in %s (parked while it is empty)' "$COLIBRI_MODEL_DIR" || printf 'no model configured (no COLIBRI_MODEL_DIR): the launcher logs where to put a model and exits 0 (no model is ever downloaded; they are 18GB-500GB+), and the unit parks inactive')"
         prepare_model_dir
-        printf '+ write %s/colibri.env (COLIBRI_RUN_SCRIPT only), %s/secrets.env (0600: COLI_API_KEY) and %s/colibri.service\n' "$COLIBRI_ETC_DIR" "$COLIBRI_ETC_DIR" "$UNIT_DIR"
+        printf '+ write %s/colibri.env (COLIBRI_RUN_SCRIPT, and with COLIBRI_MTP=on|off the served model'"'"'s drafting switch), %s/secrets.env (0600: COLI_API_KEY) and %s/colibri.service\n' "$COLIBRI_ETC_DIR" "$COLIBRI_ETC_DIR" "$UNIT_DIR"
         run systemctl enable colibri.service
         run systemctl restart colibri.service
         printf '+ wait for GET http://%s:%s/v1/models to answer 200 with the bearer key, up to %ss; a parked install (no model yet) is ready once the launcher has exited 0\n' \
@@ -1706,6 +1755,7 @@ COLIBRI_REF=${COLIBRI_REF:-main}
 COLIBRI_MODEL_DIR=${COLIBRI_MODEL_DIR:-$COLIBRI_DATA_DIR/model}
 COLIBRI_BACKEND=${COLIBRI_BACKEND:-auto}
 COLIBRI_DASHBOARD=${COLIBRI_DASHBOARD:-true}
+COLIBRI_MTP=${COLIBRI_MTP:-auto}
 COLIBRI_HOST=${COLIBRI_HOST:-0.0.0.0}
 COLIBRI_PORT=${COLIBRI_PORT:-8080}
 # Colibri's DNS-rebinding guard accepts loopback, the bind address and these

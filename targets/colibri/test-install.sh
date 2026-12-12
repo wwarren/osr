@@ -30,7 +30,7 @@ source <(awk '/^die\(\) \{/ { capture=1 } /^dry_run=0$/ { capture=0 } capture { 
 # --- settings validation ------------------------------------------------------
 COLIBRI_DIR=/opt/colibri COLIBRI_DATA_DIR=/var/lib/colibri COLIBRI_ETC_DIR=/etc/colibri-target \
 COLIBRI_STATE_DIR=/var/lib/colibri-target
-COLIBRI_MODEL_DIR='' COLIBRI_BACKEND=auto COLIBRI_HOST=0.0.0.0 COLIBRI_PORT=8080 COLIBRI_DASHBOARD=true
+COLIBRI_MODEL_DIR='' COLIBRI_BACKEND=auto COLIBRI_HOST=0.0.0.0 COLIBRI_PORT=8080 COLIBRI_DASHBOARD=true COLIBRI_MTP=auto
 COLIBRI_ALLOWED_HOST=$COLIBRI_HOST
 
 ( validate_settings ) || fail 'the default settings were rejected'
@@ -55,6 +55,12 @@ for bad in yes 1 '' TRUE; do
 done
 ( COLIBRI_DASHBOARD=false validate_settings ) || fail 'rejected COLIBRI_DASHBOARD=false'
 pass 'COLIBRI_DASHBOARD is true or false'
+
+for bad in yes 1 '' ON mtp; do
+    if ( COLIBRI_MTP="$bad" validate_settings ) 2>/dev/null; then fail "accepted COLIBRI_MTP=$bad"; fi
+done
+for good in auto on off; do ( COLIBRI_MTP="$good" validate_settings ) || fail "rejected COLIBRI_MTP=$good"; done
+pass 'COLIBRI_MTP is auto, on or off'
 
 for good in cpu vulkan cuda auto; do
     ( COLIBRI_BACKEND="$good" validate_settings ) || fail "rejected COLIBRI_BACKEND=$good"
@@ -241,6 +247,74 @@ grep -q dashboard <(settings_fingerprint) && fail 'a fingerprint without the das
 COLIBRI_DASHBOARD=true
 grep -qx 'dashboard=true' <(settings_fingerprint) || fail 'the fingerprint does not record the dashboard'
 pass 'the fingerprint records the dashboard only when it is on'
+
+# Likewise drafting: auto adds nothing (an install from before the setting is
+# not restarted for it), and the fingerprint's mtp= line reads back.
+grep -q '^mtp=' <(settings_fingerprint) && fail 'an auto drafting setting is in the fingerprint'
+COLIBRI_MTP=off
+grep -qx 'mtp=off' <(settings_fingerprint) || fail 'the fingerprint does not record COLIBRI_MTP=off'
+grep -qx 'COLIBRI_MTP=off' <(fingerprint_env <(settings_fingerprint)) || fail 'fingerprint_env does not map mtp='
+COLIBRI_MTP=auto
+printf 'COLIBRI_MODEL_DIR=\nCOLIBRI_BACKEND=cpu\nCOLIBRI_HOST=0.0.0.0\nCOLIBRI_PORT=8080\nCOLIBRI_ALLOWED_HOST=0.0.0.0\n' > "$tmp_root/legacy-env"
+mtp=$( COLIBRI_MTP=on; load_settings "$tmp_root/legacy-env"; printf '%s' "$COLIBRI_MTP" )
+[[ $mtp == auto ]] || fail "a record without COLIBRI_MTP loaded as $mtp"
+pass 'COLIBRI_MTP reaches the fingerprint only when not auto; older records load as auto'
+
+# mtp_env: the served catalog model's own switch, 1 for on and 0 for off;
+# nothing for auto, an empty directory, a model placed by hand or a catalog
+# model without a switch. The caller's model details are left alone.
+(
+    source "$here/model-select.sh"
+    COLIBRI_DATA_DIR=$tmp_root/mtp COLIBRI_MODEL_DIR=$tmp_root/mtp/model
+    mkdir -p "$COLIBRI_MODEL_DIR"
+    manifest() {
+        colibri_model_details "$1"
+        python3 - "$COLIBRI_MODEL_DIR/.colibri-download.json" "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" $COLIBRI_MODEL_INCLUDE <<'MANIFEST'
+import json, sys
+out, repo, revision, *paths = sys.argv[1:]
+paths = [p.replace('*', 'part-00001-of-00002.gguf') for p in paths]
+with open(out, 'w', encoding='utf-8') as handle:
+    json.dump({'repo': repo, 'revision': revision, 'files': [{'path': p} for p in paths]}, handle)
+MANIFEST
+        : > "$COLIBRI_MODEL_DIR/weights"
+    }
+    check() {  # check ID MTP EXPECTED
+        local got
+        manifest "$1"
+        [[ $(current_model_id) == "$1" ]] || { fail "the fixture manifest of $1 reads as $(current_model_id)"; return; }
+        COLIBRI_MODEL_NAME=caller
+        got=$(COLIBRI_MTP=$2 mtp_env)
+        [[ $got == "$3" ]] || fail "COLIBRI_MTP=$2 on $1 wrote '$got', not '$3'"
+        COLIBRI_MTP=$2 mtp_env > /dev/null
+        [[ $COLIBRI_MODEL_NAME == caller ]] || fail 'mtp_env changed the caller'"'"'s model details'
+    }
+    check qwen38-flash-next-iq2xs off 'Q38_MTP=0'
+    check qwen38-flash-next-iq2xs on 'Q38_MTP=1'
+    check qwen38-flash-next-iq2xs auto ''
+    check qwen38-27b-iq2 off 'Q36_MTP=0'
+    check bonsai-27b on 'Q36_MTP=1'
+    check glm-5.2 off 'DRAFT=0'
+    check qwen38-27b off ''
+    check qwen36-35b on ''
+    out=$(COLIBRI_MTP=on mtp_note 2>&1)
+    [[ $out == *'COLIBRI_MTP=on does not reach'* ]] || fail "no note for a model without a switch: $out"
+    manifest glm-5.2
+    [[ -z $(COLIBRI_MTP=on mtp_note 2>&1) ]] || fail 'a note for a model that takes COLIBRI_MTP'
+    rm -f -- "$COLIBRI_MODEL_DIR/.colibri-download.json"
+    [[ -z $(COLIBRI_MTP=off mtp_env) ]] || fail 'a model placed by hand got a drafting switch'
+    rm -rf -- "${COLIBRI_MODEL_DIR:?}"/*
+    [[ -z $(COLIBRI_MTP=off mtp_env) ]] || fail 'an empty model directory got a drafting switch'
+    # write_start_env: colibri.env carries the launcher and the switch.
+    COLIBRI_ETC_DIR=$tmp_root/mtp/etc run_script=/opt/colibri/run-colibri.sh
+    mkdir -p "$COLIBRI_ETC_DIR"
+    manifest qwen38-flash-next-iq3
+    COLIBRI_MTP=off write_start_env
+    grep -qx 'COLIBRI_RUN_SCRIPT=/opt/colibri/run-colibri.sh' "$COLIBRI_ETC_DIR/colibri.env" &&
+        grep -qx 'Q38_MTP=0' "$COLIBRI_ETC_DIR/colibri.env" || fail "colibri.env: $(cat "$COLIBRI_ETC_DIR/colibri.env")"
+    [[ $(stat -c %a "$COLIBRI_ETC_DIR/colibri.env") == 644 && ! -e $COLIBRI_ETC_DIR/colibri.env.new ]] || fail 'colibri.env mode or leftover'
+    [[ $failed == 0 ]]
+) || failed=1
+pass 'COLIBRI_MTP sets the served catalog model'"'"'s own engine switch in colibri.env'
 
 # A healthy install stays "unchanged" whatever its dashboard; a requested
 # dashboard that is missing or whose build failed is dashboard_needed, which

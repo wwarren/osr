@@ -211,6 +211,38 @@ live in `/etc/llama-target/llama-server.env` and `bridge.env`: keep aliases
 and model paths in step and restart both services. Once healthy, enable
 autostart on the host: `pct set "$CT_ID" --onboot 1`.
 
+### Speculative decoding (MTP and draft models)
+
+llama-server can draft a few tokens ahead and check them in one pass. Its
+default is no drafting; three settings in `llama-server.env` turn it on:
+
+| Setting | Values | What it does |
+| --- | --- | --- |
+| `LLAMA_MTP` | `auto`, `on`, `off` | `auto` drafts when there is something to draft with: the GGUF's own MTP layer (a `nextn` tensor in its last block), else `LLAMA_DRAFT_MODEL`. `on` refuses to install without one. `off` drafts nothing |
+| `LLAMA_DRAFTER` | `auto`, `mtp`, `draft` | `mtp`: the GGUF's MTP layer (`--spec-type draft-mtp`), or an MTP sidecar GGUF given as the draft model. `draft`: the draft model (`--spec-draft-model`; llama-server infers an MTP, DFlash or DSpark draft's type, and a plain smaller model of the same family gets `--spec-type draft-simple`) |
+| `LLAMA_DRAFT_MODEL` / `LLAMA_DRAFT_MODEL_URL` | absolute `.gguf` path / Hugging Face GGUF URL | The draft GGUF. A URL without a path downloads beside the model; `LLAMA_DRAFT_MODEL=none` removes it on a reconfigure. It must differ from `MODEL_PATH` |
+
+The installer reads the GGUF headers (split parts too) and records the planned
+flags as `LLAMA_SPEC_ARGS`. The service launcher checks the current GGUF at
+every start and passes the resulting flags before `LLAMA_EXTRA_ARGS`. A GGUF
+staged after installation therefore uses its MTP layer on the first start.
+Fresh installs default to `auto`; a GGUF without an MTP layer and no draft
+model then runs as before. Targets installed before these settings keep
+`LLAMA_MTP=off` at their next upgrade, so nothing changes for them until it
+is asked for. The upgrade also installs the launcher; until then their unit
+starts llama-server directly, so a reconfigure there refuses any `LLAMA_MTP`
+but `off` and says to run `--upgrade` first. Change them with a reconfigure:
+
+```bash
+pct exec <id> -- env LLAMA_MTP=auto bash /root/llama-target-deploy/install-target.sh --reconfigure
+pct exec <id> -- env LLAMA_DRAFTER=draft LLAMA_DRAFT_MODEL_URL=https://huggingface.co/<repo>/resolve/main/<draft>.gguf \
+  bash /root/llama-target-deploy/install-target.sh --reconfigure
+```
+
+`provision-lxc.sh` passes all four to the CT on install and `--reconfigure`;
+it does not ask for them. A draft model needs its own VRAM: leave room for it
+when choosing `GPU_LAYERS` and the context.
+
 ## 4. Verify and register
 
 ```bash

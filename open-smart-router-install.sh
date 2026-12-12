@@ -2574,7 +2574,7 @@ prompt_polystrata_kv_cache() {
   fi
 }
 valid_polystrata_kv() {
-  polystrata_catalog_ready || { [[ $1 =~ ^(auto|int8|k8v4|q4_0|fp16|q8_0|int8k)$ ]]; return; }
+  polystrata_catalog_ready || { [[ $1 =~ ^(auto|int8|k8v4|q4_0|fp16|q8_0|fp8|int8k)$ ]]; return; }
   [[ " $(polystrata_kv_choices "${POLYSTRATA_FAMILY:-qwen}") " == *" $1 "* ]]
 }
 # prompt_polystrata_message_cache: as Strata's, for a Strata-engine family only.
@@ -2628,6 +2628,22 @@ preset_target_model_servers() {
   echo "  The new model targets are servers 1-${n} below. They answer once they are"
   echo "  created after OSR; until then OSR skips them. Raise the"
   echo "  count to keep other servers as well."
+}
+
+# target_drafting_settings NAME: the drafting settings (an MTP draft layer, a
+# drafter or a draft model) NAME's provisioner takes.
+target_drafting_settings() {
+  case $1 in
+    strata) echo STRATA_MTP STRATA_DRAFTER ;;
+    polystrata) echo POLYSTRATA_MTP POLYSTRATA_DRAFTER ;;
+    basalt) echo BASALT_MTP BASALT_DRAFTER ;;
+    llamacpp) echo LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL ;;
+    colibri) echo COLIBRI_MTP ;;
+    avalon) echo AVALON_MTP ;;
+    maya) echo MAYA_DRAFT ;;
+    kindi) echo KINDI_SPEC ;;
+    xolotl) echo XOLOTL_DSPARK ;;
+  esac
 }
 
 # run_target_provisioner NAME: the target's provision-lxc.sh with its own CT
@@ -2721,6 +2737,12 @@ run_target_provisioner() {
     [[ "$name" != basalt || -z ${BASALT_KV:-} ]] || export BASALT_KV
     [[ "$name" != basalt || -z ${BASALT_KV_RESIDENT:-} ]] || export BASALT_KV_RESIDENT
     [[ "$name" != basalt || -z ${BASALT_BUILD_MODELS:-} ]] || export BASALT_BUILD_MODELS
+    # Drafting (MTP / draft model) settings are not asked here: each target's
+    # default is auto. Set ones reach that target's provisioner only.
+    local drafting_setting
+    for drafting_setting in $(target_drafting_settings "$name"); do
+      [[ -z ${!drafting_setting:-} ]] || export "${drafting_setting?}"
+    done
     # Answered here already: none (declined or unattended) keeps the
     # provisioner from suggesting the model a second time.
     [[ "$name" != colibri ]] || export COLIBRI_MODEL_ID="${colibri_model_id:-none}"

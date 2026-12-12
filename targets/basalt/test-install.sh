@@ -19,6 +19,7 @@ source <(sed -n '/^download_model() {/,/^}/p' "$target")
 source <(sed -n '/^generate_run_script() {/,/^}/p' "$target")
 source <(sed -n '/^basalt_slot_flag() {/,/^}/p' "$target")
 source <(sed -n '/^start_env() {/,/^}/p' "$target")
+source <(sed -n '/^saved_settings() {/,/^}/p' "$target")
 source <(sed -n '/^ensure_service_user() {/,/^}/p' "$target")
 for helper in basalt_kv_cell_bytes basalt_kv_host_mib basalt_gib basalt_kv_ram_warning basalt_pack_experts_mib kv_ram_check; do
     source <(sed -n "/^$helper() {/,/^}/p" "$target")
@@ -37,7 +38,26 @@ dry_run=0
 mkdir -p "$BASALT_DATA_DIR/models" "$tmp/bin"
 BASALT_DIR=$tmp/source
 BASALT_PORT=8080 BASALT_ALIAS=qwen3.8-flash-next BASALT_GPUS=0
-BASALT_CONTEXT=32768 BASALT_PARALLEL=1 BASALT_KV=fp16 BASALT_KV_RESIDENT=0 BASALT_VRAM_RESERVE_MIB=700 BASALT_ALLOW_NO_KEY=false api_key=secret-for-test
+BASALT_CONTEXT=32768 BASALT_PARALLEL=1 BASALT_KV=fp16 BASALT_KV_RESIDENT=0 BASALT_VRAM_RESERVE_MIB=700 BASALT_MTP=auto BASALT_DRAFTER=auto BASALT_ALLOW_NO_KEY=false api_key=secret-for-test
+
+# A named drafter is a choice for one pack, even when another pack has the
+# same Qwen4 architecture. A same-model rerun and an explicit new choice keep it.
+(
+    SETTING_KEYS=(BASALT_MODEL BASALT_DRAFTER)
+    BASALT_ETC_DIR=$tmp/recorded
+    mkdir -p "$BASALT_ETC_DIR"
+    : > "$BASALT_ETC_DIR/installed-env"
+    load_settings() { BASALT_MODEL=old-qwen4.basalt BASALT_DRAFTER=dflash2; }
+    BASALT_MODEL=new-qwen4.basalt BASALT_DRAFTER=''
+    saved_settings
+    [[ $BASALT_DRAFTER == auto ]] || { echo 'FAIL a new Qwen4 pack kept the old drafter' >&2; exit 1; }
+    BASALT_MODEL=old-qwen4.basalt BASALT_DRAFTER=''
+    saved_settings
+    [[ $BASALT_DRAFTER == dflash2 ]] || { echo 'FAIL a same-pack rerun lost its drafter' >&2; exit 1; }
+    BASALT_MODEL=new-qwen4.basalt BASALT_DRAFTER=dmtp
+    saved_settings
+    [[ $BASALT_DRAFTER == dmtp ]] || { echo 'FAIL an explicit new-pack drafter was lost' >&2; exit 1; }
+)
 
 # A root-group device is usable when the service account can open it. Reject
 # an inaccessible node and verify that the service account can use the GPU.
@@ -103,6 +123,20 @@ BASALT_PARALLEL=1
 generate_run_script
 ! grep -Eq -- '--max-running|--parallel' "$run_script" || { echo 'FAIL BASALT_PARALLEL=1 passed a slot flag' >&2; exit 1; }
 rm -rf "$BASALT_DIR/src"
+# Drafting: auto passes nothing, off asks for no draft tokens (--spec 0 on
+# every pack architecture) and a named drafter reaches qwen4exp's --drafter.
+generate_run_script
+! grep -Eq -- '--spec |--drafter' "$run_script" || { echo 'FAIL default drafting passed a flag' >&2; exit 1; }
+BASALT_MTP=off
+generate_run_script
+grep -q -- '--spec 0' "$run_script" || { echo 'FAIL BASALT_MTP=off did not pass --spec 0' >&2; exit 1; }
+! grep -q -- '--drafter' "$run_script" || { echo 'FAIL BASALT_MTP=off passed a drafter' >&2; exit 1; }
+BASALT_MTP=auto BASALT_DRAFTER=dflash2
+generate_run_script
+grep -q -- '--drafter dflash2' "$run_script" || { echo 'FAIL BASALT_DRAFTER did not reach the launcher' >&2; exit 1; }
+! grep -q -- '--spec ' "$run_script" || { echo 'FAIL a named drafter passed --spec' >&2; exit 1; }
+sh -n "$run_script"
+BASALT_DRAFTER=auto
 BASALT_CONTEXT=32768
 if [[ $(uname -s) == Linux ]]; then
     [[ $(stat -c %a "$run_script") == 700 ]] || { echo 'FAIL launcher permissions' >&2; exit 1; }

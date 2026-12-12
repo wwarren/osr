@@ -59,6 +59,10 @@ Optional: CT_HOSTNAME=basalt-target, BRIDGE=vmbr0, CORES=8,
           BASALT_KV=fp16 (fp16 passes no --kv; fp8 for DeepSeek, Hy4-flash
                     and Gemma 4), BASALT_KV_RESIDENT=0,
           BASALT_VRAM_RESERVE_MIB=700,
+          BASALT_MTP=auto (drafting with the pack's drafter; off passes
+                    --spec 0, frees its VRAM, at the price of speed),
+          BASALT_DRAFTER=auto (Qwen4 packs: mtp, dflash2 or dmtp, if the pack
+                    holds it; other packs take auto only),
           BASALT_PORT=8080, BASALT_READY_TIMEOUT=3600,
           BASALT_ALLOW_NO_KEY=false.
 
@@ -141,6 +145,8 @@ BASALT_PARALLEL=${BASALT_PARALLEL:-1}
 BASALT_KV=${BASALT_KV:-fp16}
 BASALT_KV_RESIDENT=${BASALT_KV_RESIDENT:-0}
 BASALT_VRAM_RESERVE_MIB=${BASALT_VRAM_RESERVE_MIB:-700}
+BASALT_MTP=${BASALT_MTP:-auto}
+BASALT_DRAFTER=${BASALT_DRAFTER:-auto}
 BASALT_PORT=${BASALT_PORT:-8080}
 BASALT_READY_TIMEOUT=${BASALT_READY_TIMEOUT:-3600}
 BASALT_ALLOW_NO_KEY=${BASALT_ALLOW_NO_KEY:-false}
@@ -197,6 +203,10 @@ fi
 [[ $BASALT_VRAM_RESERVE_MIB =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_VRAM_RESERVE_MIB >= 128 )) ||
     die 'BASALT_VRAM_RESERVE_MIB must be at least 128 MiB (Linux minimum).'
 [[ $BASALT_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_PORT <= 65535 )) || die 'BASALT_PORT must be 1..65535.'
+[[ $BASALT_MTP =~ ^(auto|off)$ ]] || die 'BASALT_MTP must be auto or off.'
+[[ $BASALT_DRAFTER =~ ^(auto|mtp|dflash2|dmtp)$ ]] || die 'BASALT_DRAFTER must be auto, mtp, dflash2 or dmtp.'
+[[ $BASALT_MTP != off || $BASALT_DRAFTER == auto ]] ||
+    die "BASALT_DRAFTER=$BASALT_DRAFTER needs drafting: BASALT_MTP=off drafts nothing."
 # Pinned RAM for a streamed KV cache (0 when it all stays in VRAM): the model
 # suggestion sets it aside, and the plan warns when the CT or host lacks it.
 # Every slot holds the whole context and its own pinned copy of it.
@@ -328,6 +338,7 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Model' "${BASALT_MODEL} (context ${BASALT_CONTEXT}, parallel ${BASALT_PARALLEL}, KV ${BASALT_KV}, resident ${BASALT_KV_RESIDENT}, VRAM reserve ${BASALT_VRAM_RESERVE_MIB} MiB, port ${BASALT_PORT})"
 pve_row 'Engine models' "${BASALT_BUILD_MODELS//;/, }"
+pve_row 'Drafting' "draft layer $BASALT_MTP, drafter $BASALT_DRAFTER"
 # 30 GiB beside the pack for the OS, CUDA, the source and the build (the model
 # recommendation's budget). A warning: the pack may be placed by hand.
 if [[ -n $pack_gib ]] && (( ROOTFS_GB < pack_gib + 30 )); then
@@ -389,7 +400,8 @@ run pct exec "$CT_ID" -- env \
     "BASALT_HF_REPO=$BASALT_HF_REPO" "BASALT_MODEL=$BASALT_MODEL" "BASALT_ALIAS=$BASALT_ALIAS" \
     "BASALT_GPUS=$BASALT_GPUS" "BASALT_CONTEXT=$BASALT_CONTEXT" "BASALT_PARALLEL=$BASALT_PARALLEL" \
     "BASALT_KV=$BASALT_KV" "BASALT_KV_RESIDENT=$BASALT_KV_RESIDENT" \
-    "BASALT_VRAM_RESERVE_MIB=$BASALT_VRAM_RESERVE_MIB" "BASALT_PORT=$BASALT_PORT" \
+    "BASALT_VRAM_RESERVE_MIB=$BASALT_VRAM_RESERVE_MIB" "BASALT_MTP=$BASALT_MTP" "BASALT_DRAFTER=$BASALT_DRAFTER" \
+    "BASALT_PORT=$BASALT_PORT" \
     "BASALT_READY_TIMEOUT=$BASALT_READY_TIMEOUT" "BASALT_ALLOW_NO_KEY=$BASALT_ALLOW_NO_KEY" \
     "CUDA_VERSION=$CUDA_VERSION" \
     bash /root/basalt-target-deploy/install-target.sh

@@ -66,6 +66,7 @@ for helper in help_has help_choices check_choice validate_setup_options setup_ar
 done
 POLYSTRATA_FAMILY=qwen POLYSTRATA_MODEL=IQ2_XS POLYSTRATA_CONTEXT=32768 POLYSTRATA_PARALLEL=1 POLYSTRATA_KV=auto POLYSTRATA_MESSAGE_CACHE=false POLYSTRATA_VISION=no
 POLYSTRATA_PORT=8080 POLYSTRATA_DATA_DIR=/var/lib/polystrata POLYSTRATA_ALLOW_NO_KEY=false
+POLYSTRATA_MTP=auto POLYSTRATA_DRAFTER=auto POLYSTRATA_ETC_DIR=$tmp_root/helper-etc
 
 SETUP_HELP=$(< "$help_documented")
 help_has --host && help_has --api-key && help_has --no-start && help_has --data-dir || fail 'documented flags'
@@ -78,6 +79,52 @@ args=$(setup_args | tr '\n' ' ')
     fail "setup args: $args"
 [[ $(setup_args) != *api-key* ]] || fail 'the key must never be in the args'
 pass 'documented setup.sh options are used'
+
+# The draft layer and the drafter: auto passes neither; on, off, mtp and dflash2
+# are passed to a checkout that has --mtp and --drafter and checked against the
+# family; auto after a recorded off passes --mtp on (upstream keeps an off).
+help_draft_unit=$tmp_root/help-draft-unit
+sed 's/\[--context CONTEXT\]/[--context CONTEXT] [--mtp {on,off}] [--drafter {mtp,dflash2,dfly2}]/' "$help_documented" > "$help_draft_unit"
+SETUP_HELP=$(< "$help_draft_unit")
+[[ $(setup_args) != *--mtp* && $(setup_args) != *--drafter* ]] || fail 'auto passed --mtp or --drafter'
+POLYSTRATA_MTP=off
+(validate_setup_options) || fail '--mtp off refused by a checkout that has it'
+[[ $(setup_args | tr '\n' ' ') == *'--mtp off '* ]] || fail "mtp args: $(setup_args | tr '\n' ' ')"
+out=$( (validate_settings) 2>&1 ) || fail "--mtp off refused for qwen: $out"
+POLYSTRATA_DRAFTER=dflash2
+out=$( (validate_settings) 2>&1 ) && fail 'a drafter was accepted with the draft layer off'
+[[ $out == *'needs the draft layer'* ]] || fail "mtp off + drafter message: $out"
+POLYSTRATA_MTP=auto
+(validate_settings) || fail 'dflash2 refused for qwen'
+[[ $(setup_args | tr '\n' ' ') == *'--drafter dflash2 '* ]] || fail "drafter args: $(setup_args | tr '\n' ' ')"
+POLYSTRATA_FAMILY=swift
+out=$( (validate_settings) 2>&1 ) && fail 'dflash2 was accepted for swift'
+[[ $out == *'does not fit the swift family; choose one of: auto mtp'* ]] || fail "swift drafter message: $out"
+POLYSTRATA_FAMILY=qwen4 POLYSTRATA_MODEL=UD-Q4_K_XL
+(validate_settings) || fail 'dflash2 refused for qwen4'
+POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MODEL=SQ-64 POLYSTRATA_DRAFTER=auto POLYSTRATA_MTP=off
+out=$( (validate_settings) 2>&1 ) && fail 'the draft layer switch was accepted for hy4-flash'
+[[ $out == *'does not fit the hy4-flash family; choose one of: auto'* ]] || fail "hy4 mtp message: $out"
+POLYSTRATA_FAMILY=qwen POLYSTRATA_MODEL=IQ2_XS POLYSTRATA_MTP=nope
+out=$( (validate_settings) 2>&1 ) && fail 'an unknown draft layer value was accepted'
+POLYSTRATA_MTP=auto POLYSTRATA_DRAFTER=dfly2
+out=$( (validate_settings) 2>&1 ) && fail 'dfly2 was accepted (Hy4-Flash keeps its own)'
+POLYSTRATA_DRAFTER=auto
+mkdir -p "$POLYSTRATA_ETC_DIR"; printf 'POLYSTRATA_FAMILY=qwen\nPOLYSTRATA_MTP=off\n' > "$POLYSTRATA_ETC_DIR/installed-env"
+[[ $(setup_args | tr '\n' ' ') == *'--mtp on '* ]] || fail 'auto after a recorded off did not pass --mtp on'
+POLYSTRATA_FAMILY=swift
+[[ -z $(setup_mtp) ]] || fail 'a new family replayed the old family'"'"'s --mtp off'
+POLYSTRATA_FAMILY=qwen
+rm -f "$POLYSTRATA_ETC_DIR/installed-env"
+SETUP_HELP=$(< "$help_documented")
+POLYSTRATA_DRAFTER=mtp
+out=$( (validate_setup_options) 2>&1 ) && fail 'a drafter was accepted by a checkout without --drafter'
+[[ $out == *'has no --drafter option'* ]] || fail "no --drafter message: $out"
+POLYSTRATA_DRAFTER=auto POLYSTRATA_MTP=on
+out=$( (validate_setup_options) 2>&1 ) && fail 'the draft layer was accepted by a checkout without --mtp'
+[[ $out == *'has no --mtp option'* ]] || fail "no --mtp message: $out"
+POLYSTRATA_MTP=auto
+pass 'the draft layer and the drafter are passed only when chosen and checked against the family'
 
 SETUP_HELP=$(< "$help_minimal")
 [[ $(help_choices --model) == 'Q2_0 IQ2_XS IQ3_XXS IQ3_S' ]] || fail 'model choices'
@@ -127,7 +174,7 @@ POLYSTRATA_KV=auto
 [[ $(setup_args) != *--kv* ]] || fail '--kv passed to a checkout without it'
 POLYSTRATA_KV=q8
 out=$( (validate_settings) 2>&1 ) && fail 'an unknown cache was accepted'
-[[ $out == *'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0 or int8k'* ]] || fail "kv validation: $out"
+[[ $out == *'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0, fp8 or int8k'* ]] || fail "kv validation: $out"
 POLYSTRATA_KV=q8_0
 out=$( (validate_settings) 2>&1 ) && fail 'q8_0 was accepted for a Strata-engine family'
 [[ $out == *'does not fit the qwen family'*'auto int8 k8v4 q4_0'* ]] || fail "family kv message: $out"
@@ -190,7 +237,7 @@ pass 'an unnamed launcher falls back to the one setup just wrote, never a guess'
 # all-or-nothing, never sourced.
 POLYSTRATA_FAMILY=qwen POLYSTRATA_MODEL=IQ2_XS POLYSTRATA_CONTEXT=32768 POLYSTRATA_VISION=no POLYSTRATA_PORT=8080
 settings_env > "$tmp_root/installed-env"
-[[ $(grep -c '^POLYSTRATA_' "$tmp_root/installed-env") == 9 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
+[[ $(grep -c '^POLYSTRATA_' "$tmp_root/installed-env") == 11 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
 POLYSTRATA_MODEL=IQ3_S POLYSTRATA_PORT=11434
 load_settings "$tmp_root/installed-env" || fail 'a valid record was not loaded'
 [[ $POLYSTRATA_MODEL == IQ2_XS && $POLYSTRATA_PORT == 8080 ]] || fail "record not restored: $POLYSTRATA_MODEL $POLYSTRATA_PORT"
@@ -209,6 +256,11 @@ pass 'the settings record is read back all-or-nothing and never executed'
 # names only non-default values.
 grep -v '^POLYSTRATA_KV=' "$tmp_root/installed-env" > "$tmp_root/short-env"
 load_settings "$tmp_root/short-env" && fail 'a record without POLYSTRATA_KV was loaded'
+# A record from before POLYSTRATA_MTP and POLYSTRATA_DRAFTER is complete: both auto.
+grep -v -e '^POLYSTRATA_MTP=' -e '^POLYSTRATA_DRAFTER=' "$tmp_root/installed-env" > "$tmp_root/older-env"
+POLYSTRATA_MTP=off POLYSTRATA_DRAFTER=mtp
+load_settings "$tmp_root/older-env" || fail 'a record from before the draft settings was not loaded'
+[[ $POLYSTRATA_MTP == auto && $POLYSTRATA_DRAFTER == auto ]] || fail "older record: $POLYSTRATA_MTP $POLYSTRATA_DRAFTER"
 api_key=test-key
 [[ $(settings_fingerprint) != *kv=* ]] || fail 'auto changed the fingerprint'
 POLYSTRATA_KV=k8v4
@@ -222,6 +274,27 @@ load_settings <(fingerprint_env "$tmp_root/fingerprint-kv") || fail 'a fingerpri
 [[ $POLYSTRATA_KV == k8v4 ]] || fail "the fingerprint's cache was not read back: $POLYSTRATA_KV"
 POLYSTRATA_KV=auto
 pass 'records are complete; the fingerprint names non-default settings only'
+
+# A family change must not inherit a drafter or draft-layer choice made for
+# the old family. An explicit choice still wins over the new defaults.
+POLYSTRATA_FAMILY=qwen POLYSTRATA_MODEL=IQ2_XS POLYSTRATA_MTP=on POLYSTRATA_DRAFTER=dflash2
+settings_env > "$POLYSTRATA_ETC_DIR/installed-env"
+(
+    for key in "${SETTING_KEYS[@]}"; do unset "$key"; done
+    POLYSTRATA_FAMILY=swift
+    saved_settings
+    [[ ! -v POLYSTRATA_MODEL && $POLYSTRATA_MTP == auto && $POLYSTRATA_DRAFTER == auto && -z $(setup_mtp) ]] ||
+        fail "family change kept an old draft choice: ${POLYSTRATA_MODEL-} $POLYSTRATA_MTP $POLYSTRATA_DRAFTER"
+)
+(
+    for key in "${SETTING_KEYS[@]}"; do unset "$key"; done
+    POLYSTRATA_FAMILY=swift POLYSTRATA_DRAFTER=mtp
+    saved_settings
+    [[ $POLYSTRATA_DRAFTER == mtp && $POLYSTRATA_MTP == auto ]] || fail 'an explicit new-family drafter was lost'
+)
+rm -f "$POLYSTRATA_ETC_DIR/installed-env"
+POLYSTRATA_FAMILY=qwen POLYSTRATA_MODEL=IQ2_XS POLYSTRATA_MTP=auto POLYSTRATA_DRAFTER=auto
+pass 'a family change resets saved drafting choices but keeps explicit ones'
 
 # The message cache: when on, a fingerprint line and the engine setting in the
 # unit's environment file.
@@ -443,6 +516,22 @@ if [[ \${FAKE_NO_RUN_SCRIPT:-0} != 1 ]]; then
     printf '#!/bin/sh\nexit 0\n' > "\$home/run-iq2_xs.sh"
     chmod +x "\$home/run-iq2_xs.sh"
 fi
+# FAKE_REAL_LAUNCHER=1: upstream's launcher and run config. Setup keeps a key it
+# does not write (here "drafting"), as upstream's carry_over does.
+if [[ \${FAKE_REAL_LAUNCHER:-0} == 1 ]]; then
+    root=\$(cd "\$home" && pwd)
+    printf '#!/bin/sh\ncd "%s"\nexec "%s" "%s/serve/server.py" "--engine" "strata" "--config" "%s/strata-iq2_xs.json" "--port" "8080"\n' \
+        "\$root" "$tmp_root/fakepy" "\$root" "\$root" > "\$home/run-iq2_xs.sh"
+    : > "\$home/strata.py"
+    python3 - "\$root/strata-iq2_xs.json" <<'CFG'
+import json, os, sys
+path = sys.argv[1]
+old = json.load(open(path)) if os.path.exists(path) else {}
+cfg = {"exe": "strata", "args": ["--native", "m.gguf"], "model_name": "qwen3.8-flash-next-iq2_xs", "port": 8080}
+cfg.update({k: v for k, v in old.items() if k not in cfg})
+json.dump(cfg, open(path, "w"), indent=1)
+CFG
+fi
 [[ \${FAKE_NO_START_LINE:-0} == 1 ]] || echo '  [ok] start script: run-iq2_xs.sh'
 STUB
 
@@ -563,6 +652,66 @@ POLYSTRATA_MESSAGE_CACHE=false POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit r
 grep -q 'STRATA_CACHE_MESSAGE_BOUNDARY' "$tree/etc/polystrata-target/polystrata.env" && fail 'the message cache stayed on'
 grep -q '^message_cache=' "$tree/etc/polystrata-target/installed-settings" && fail 'off left a message_cache line'
 pass 'the message cache is switched through the unit environment and recorded'
+
+# The draft layer and the drafter: --mtp and --drafter reach setup, the drafter
+# is written to the run config ("drafting"), DFlash2 on the Strata engine is
+# fetched with upstream's strata drafting fetch, and auto undoes both.
+cat > "$tmp_root/fakepy" <<FAKEPY
+#!/usr/bin/env bash
+echo "fakepy \$* @\$PWD" >> "$log"
+exit \${FAKE_FETCH_RC:-0}
+FAKEPY
+chmod +x "$tmp_root/fakepy"
+help_draft=$tmp_root/help-draft
+sed 's/\[--context CONTEXT\]/[--context CONTEXT] [--mtp {on,off}] [--drafter {mtp,dflash2,dfly2}]/' "$help_documented" > "$help_draft"
+drafting_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("drafting", "-"))' "$tree/opt/polystrata/strata-iq2_xs.json"; }
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 POLYSTRATA_DRAFTER=dflash2 POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'DFlash2 rerun'; }
+contains '--drafter dflash2' "$log"
+grep -q -- '--mtp' "$log" && fail 'auto passed --mtp'
+[[ $(drafting_of) == dflash2 ]] || fail "run config drafting: $(drafting_of)"
+contains "fakepy strata.py drafting fetch --config $tree/opt/polystrata/strata-iq2_xs.json --mode dflash2 --if-needed @$tree/opt/polystrata" "$log"
+grep -qx 'drafter=dflash2' "$tree/etc/polystrata-target/installed-settings" || fail 'the drafter is not in the fingerprint'
+contains 'POLYSTRATA_DRAFTER=dflash2' "$tree/etc/polystrata-target/installed-env"
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'rerun keeping the drafter'; }
+contains 'nothing to do' "$tmp_root/out"
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 FAKE_FETCH_RC=1 POLYSTRATA_DRAFTER=mtp POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'rerun with the MTP drafter'; }
+[[ $(drafting_of) == mtp ]] || fail "run config drafting after mtp: $(drafting_of)"
+grep -q 'drafting fetch' "$log" && fail 'the MTP drafter fetched DFlash2'
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 POLYSTRATA_DRAFTER=auto POLYSTRATA_MTP=off POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'rerun with the draft layer off'; }
+contains '--mtp off' "$log"
+grep -q -- '--drafter' "$log" && fail 'auto passed --drafter'
+[[ $(drafting_of) == - ]] || fail "auto left the drafter this target wrote: $(drafting_of)"
+grep -qx 'mtp=off' "$tree/etc/polystrata-target/installed-settings" || fail 'the draft layer is not in the fingerprint'
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 POLYSTRATA_MTP=auto POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'rerun with the draft layer back to auto'; }
+contains '--mtp on' "$log"     # upstream keeps "mtp": false until --mtp on
+grep -q '^mtp=' "$tree/etc/polystrata-target/installed-settings" && fail 'auto left an mtp line in the fingerprint'
+: > "$log"
+FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 POLYSTRATA_PORT=11434 POLYSTRATA_COMMIT=$commit \
+    run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'rerun after auto'; }
+contains 'nothing to do' "$tmp_root/out"
+pass 'the draft layer and the drafter reach setup and the run config, are recorded, and auto undoes them'
+
+# A failed DFlash2 fetch fails the run, which rolls back to the previous runtime.
+: > "$log"
+if FAKE_HELP=$help_draft FAKE_REAL_LAUNCHER=1 FAKE_FETCH_RC=1 POLYSTRATA_DRAFTER=dflash2 POLYSTRATA_PORT=11434 \
+        POLYSTRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1; then
+    cat "$tmp_root/out"; fail 'a failed DFlash2 fetch was accepted'
+fi
+contains 'The DFlash2 drafter could not be fetched' "$tmp_root/out"
+contains 'Upgrade failed' "$tmp_root/out"
+contains 'POLYSTRATA_DRAFTER=auto' "$tree/etc/polystrata-target/installed-env"
+[[ $(drafting_of) == - ]] || fail "the rollback kept the failed drafter: $(drafting_of)"
+pass 'a failed DFlash2 fetch rolls back'
 
 # An incomplete record (a line removed by hand) stops the run before anything
 # is changed; restoring it makes the next rerun a no-op again.

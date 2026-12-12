@@ -146,6 +146,9 @@ basalt_settings_problem() {
         echo "$1 runs one request at a time: set BASALT_PARALLEL=1."
     elif [[ -n $most ]] && (( BASALT_CONTEXT > most )); then
         echo "$1 takes at most $most context tokens: lower BASALT_CONTEXT."
+    elif [[ ${BASALT_DRAFTER:-auto} != auto && $arch != qwen4exp ]]; then
+        # Only Qwen4 (qwen4exp) packs can hold several drafters (--drafter).
+        echo "$1 drafts with its pack's own drafter only: set BASALT_DRAFTER=auto (BASALT_MTP=off drafts nothing)."
     fi
 }
 # END shared pack architecture

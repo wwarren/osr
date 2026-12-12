@@ -121,6 +121,20 @@ has 'BASALT_CONTEXT=262144'
 has 'BASALT_BUILD_MODELS=gemma4'
 reject 'takes at most 262144 context tokens' "${gemma[@]}" BASALT_CONTEXT=262145
 reject 'takes no BASALT_KV=q4_0' "${gemma[@]}" BASALT_KV=q4_0
+# Drafting: auto by default; off for any pack; a named drafter for Qwen4 packs only.
+plan
+has 'draft layer auto, drafter auto'
+has 'BASALT_MTP=auto'
+has 'BASALT_DRAFTER=auto'
+plan BASALT_DRAFTER=dflash2
+has 'draft layer auto, drafter dflash2'
+has 'BASALT_DRAFTER=dflash2'
+plan "${gemma[@]}" BASALT_MTP=off
+has 'BASALT_MTP=off'
+reject 'BASALT_MTP must be auto or off' BASALT_MTP=on
+reject 'BASALT_DRAFTER must be auto, mtp, dflash2 or dmtp' BASALT_DRAFTER=dfly2
+reject 'BASALT_MTP=off drafts nothing' BASALT_MTP=off BASALT_DRAFTER=mtp
+reject "drafts with its pack's own drafter only" "${gemma[@]}" BASALT_DRAFTER=mtp
 # GLM-5.3-Flash (converted locally): fp16 only, one request at a time.
 glm=(BASALT_HF_REPO=https://huggingface.co/example/glm-local BASALT_MODEL=GLM5.3-Flash-UD-IQ1_S.basalt
      BASALT_ALIAS=glm-5.3-flash BASALT_BUILD_MODELS=glm5next)

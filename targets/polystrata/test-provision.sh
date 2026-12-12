@@ -100,6 +100,24 @@ has 'POLYSTRATA_KV=int8k'; has '--memory 16384'; has '--rootfs local-lvm:60'
 reject 'does not fit the glm family' POLYSTRATA_FAMILY=glm POLYSTRATA_KV=q8_0
 reject 'does not fit the qwen36 family' POLYSTRATA_FAMILY=qwen36 POLYSTRATA_KV=k8v4
 reject 'is a Strata-engine setting' POLYSTRATA_FAMILY=qwen36 POLYSTRATA_MESSAGE_CACHE=true
+# The draft layer and the drafter: not asked, auto by default, passed to the
+# guest and shown; checked against the family.
+plan
+has 'POLYSTRATA_MTP=auto'; has 'POLYSTRATA_DRAFTER=auto'; has 'draft layer auto, drafter auto'
+plan POLYSTRATA_MTP=off
+has 'POLYSTRATA_MTP=off'; has 'draft layer off, drafter auto'
+plan POLYSTRATA_DRAFTER=dflash2
+has 'POLYSTRATA_DRAFTER=dflash2'
+plan POLYSTRATA_FAMILY=qwen4 POLYSTRATA_DRAFTER=dflash2
+has 'POLYSTRATA_DRAFTER=dflash2'
+plan POLYSTRATA_FAMILY=gemma4 POLYSTRATA_DRAFTER=mtp POLYSTRATA_MTP=on
+has 'draft layer on, drafter mtp'
+reject 'does not fit the swift family; choose one of: auto mtp' POLYSTRATA_FAMILY=swift POLYSTRATA_DRAFTER=dflash2
+reject 'does not fit the gemma4 family; choose one of: auto mtp' POLYSTRATA_FAMILY=gemma4 POLYSTRATA_DRAFTER=dflash2
+reject 'needs the draft layer' POLYSTRATA_MTP=off POLYSTRATA_DRAFTER=mtp
+reject 'does not fit the qwen family' POLYSTRATA_MTP=maybe
+reject 'does not fit the hy4-flash family; choose one of: auto.' POLYSTRATA_FAMILY=hy4-flash POLYSTRATA_MODEL=SQ-64 POLYSTRATA_MTP=off
+reject 'does not fit the qwen family' POLYSTRATA_DRAFTER=dfly2
 # Hy4-Flash is in the menu on its own engine: SQ-64 by default, KV auto only.
 plan POLYSTRATA_FAMILY=hy4-flash MEMORY_MB=65536
 has 'POLYSTRATA_FAMILY=hy4-flash'; has 'POLYSTRATA_MODEL=SQ-64'; has 'POLYSTRATA_KV=auto'
@@ -310,7 +328,7 @@ has '[--kv k8v4]'
 if output=$(env -i "PATH=$PATH" POLYSTRATA_KV=q8 bash "$guest" --dry-run 2>&1); then
     printf 'FAIL accepted POLYSTRATA_KV=q8\n' >&2; exit 1
 fi
-has 'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0 or int8k.'
+has 'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0, fp8 or int8k.'
 output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=minicpmv POLYSTRATA_KV=q8_0 bash "$guest" --dry-run 2>&1)
 has '[--family minicpmv] --model Q4_K_M'; has '[--kv q8_0]'
 if output=$(env -i "PATH=$PATH" POLYSTRATA_FAMILY=minicpmv POLYSTRATA_KV=int8 bash "$guest" --dry-run 2>&1); then

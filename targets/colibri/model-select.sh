@@ -45,13 +45,16 @@ COLIBRI_MODEL_GROUPS=(chat-ram chat-disk image)
 # limit worth showing), _LANES (the GPU backends its engine has, from the
 # GPU column of colibri's README model tables; the CPU always works) and
 # _SERVED (for an image model, the id colibri serves it as: the router's
-# image model name).
+# image model name) and _MTP (the engine's own switch for drafting with the
+# model's MTP head, which COLIBRI_MTP=on|off sets to 1|0: Q36_MTP for qwen36's
+# dense GGUFs with a head, Q38_MTP for qwen38's Qwen3.8-Flash-Next, DRAFT for
+# colibri.c's GLM; empty: no head this target can switch, COLIBRI_MTP=auto only).
 # The COLIBRI_MODEL_* values are read by the scripts that source this file.
 # shellcheck disable=SC2034
 colibri_model_details() {
     COLIBRI_MODEL_INCLUDE='' COLIBRI_MODEL_EXCLUDE='' COLIBRI_MODEL_FORMER_REPOS='' COLIBRI_MODEL_POST='' COLIBRI_MODEL_NOTE=''
     COLIBRI_MODEL_TYPE=chat-disk COLIBRI_MODEL_LANES='cuda vulkan'
-    COLIBRI_MODEL_SERVED=''
+    COLIBRI_MODEL_SERVED='' COLIBRI_MODEL_MTP=''
     case $1 in
         bonsai-4b)
             COLIBRI_MODEL_NAME='Ternary-Bonsai-2-4B Q2_0'
@@ -70,13 +73,15 @@ colibri_model_details() {
             COLIBRI_MODEL_REPO=prism-ml/Ternary-Bonsai-2.5-27B-GGUF
             COLIBRI_MODEL_REVISION=28a7093cc25bc151cc2b284c5570f12ce343fdcf
             COLIBRI_MODEL_GB=7.91 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=35 COLIBRI_MODEL_TYPE=chat-ram
-            COLIBRI_MODEL_INCLUDE=Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json COLIBRI_MODEL_NOTE='Prism ML asks for a credit line where it is deployed' ;;
+            COLIBRI_MODEL_INCLUDE=Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json COLIBRI_MODEL_NOTE='Prism ML asks for a credit line where it is deployed'
+            COLIBRI_MODEL_MTP=Q36_MTP ;;
         qwen38-27b-iq2)
             COLIBRI_MODEL_NAME='Qwen3.8-27B UD-IQ2_XXS'
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-27B-GGUF
             COLIBRI_MODEL_REVISION=4af51b3542f775b0a8e4b310bfb3f17e01c306c9
             COLIBRI_MODEL_GB=8.58 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=30 COLIBRI_MODEL_TYPE=chat-ram
-            COLIBRI_MODEL_INCLUDE='Qwen3.8-27B-UD-IQ2_XXS.gguf MTP/mtp-Qwen3.8-27B-Q4_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+            COLIBRI_MODEL_INCLUDE='Qwen3.8-27B-UD-IQ2_XXS.gguf MTP/mtp-Qwen3.8-27B-Q4_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
+            COLIBRI_MODEL_MTP=Q36_MTP ;;
         inkling2-mini-iq2)
             COLIBRI_MODEL_NAME='Inkling-2-Mini UD-IQ2_XXS'
             COLIBRI_MODEL_REPO=unsloth/Inkling-2-Mini-GGUF
@@ -147,7 +152,8 @@ colibri_model_details() {
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
             COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
             COLIBRI_MODEL_GB=80.0 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=55296 COLIBRI_MODEL_RANK=44
-            COLIBRI_MODEL_INCLUDE='UD-IQ2_XS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+            COLIBRI_MODEL_INCLUDE='UD-IQ2_XS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
+            COLIBRI_MODEL_MTP=Q38_MTP ;;
         deepseek-v4-flash-reap)
             COLIBRI_MODEL_NAME='DeepSeek V4 Flash REAP 150B'
             COLIBRI_MODEL_REPO=puwaer/DeepSeek-V4-Flash-0731-reap-150b
@@ -158,7 +164,8 @@ colibri_model_details() {
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
             COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
             COLIBRI_MODEL_GB=87.8 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=63488 COLIBRI_MODEL_RANK=47
-            COLIBRI_MODEL_INCLUDE='UD-IQ3_XXS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
+            COLIBRI_MODEL_INCLUDE='UD-IQ3_XXS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
+            COLIBRI_MODEL_MTP=Q38_MTP ;;
         deepseek-v4-flash)
             COLIBRI_MODEL_NAME='DeepSeek V4 Flash'
             COLIBRI_MODEL_REPO=deepseek-ai/DeepSeek-V4-Flash-0731
@@ -174,7 +181,8 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME=Qwen3.8-Flash-Next
             COLIBRI_MODEL_REPO=Qwen/Qwen3.8-Flash-Next-FP8
             COLIBRI_MODEL_REVISION=bcd9f01ddc9cff2316eb84281bebcd5b058bddce
-            COLIBRI_MODEL_GB=185.6 COLIBRI_MODEL_MIN_MIB=24576 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=50 ;;
+            COLIBRI_MODEL_GB=185.6 COLIBRI_MODEL_MIN_MIB=24576 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=50
+            COLIBRI_MODEL_MTP=Q38_MTP ;;
         glm-5.3)
             COLIBRI_MODEL_NAME=GLM-5.3
             COLIBRI_MODEL_REPO=Justvugg/GLM-5.3-colibri-int4-g64
@@ -184,7 +192,8 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME=GLM-5.2
             COLIBRI_MODEL_REPO=mastouri/GLM-5.2-colibri-int4-g64-with-int8-mtp
             COLIBRI_MODEL_REVISION=6bbb01ed3e515a8730b694dfae73aadfd6774581
-            COLIBRI_MODEL_GB=429.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=80 ;;
+            COLIBRI_MODEL_GB=429.3 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=80
+            COLIBRI_MODEL_MTP=DRAFT ;;
         inkling)
             COLIBRI_MODEL_NAME=Inkling
             COLIBRI_MODEL_REPO=nbeerbower/Inkling-colibri-int4

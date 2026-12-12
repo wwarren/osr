@@ -132,8 +132,8 @@ pass 'the engine build names its models (-DBASALT_MODELS=qwen4exp)'
 # record. Its next run must keep the old fp16, all-VRAM behavior, backfill the
 # new settings instead of rejecting the record, and leave the service running:
 # default KV settings add nothing to the fingerprint.
-grep -Eq '^(kv|kv_resident|build_models)=' "$etc/installed-settings" && fail 'default KV or build settings were written to the fingerprint'
-sed -i '/^BASALT_KV=/d; /^BASALT_KV_RESIDENT=/d; /^BASALT_BUILD_MODELS=/d' "$etc/installed-env"
+grep -Eq '^(kv|kv_resident|build_models|mtp|drafter)=' "$etc/installed-settings" && fail 'default KV, build or drafting settings were written to the fingerprint'
+sed -i '/^BASALT_KV=/d; /^BASALT_KV_RESIDENT=/d; /^BASALT_BUILD_MODELS=/d; /^BASALT_MTP=/d; /^BASALT_DRAFTER=/d' "$etc/installed-env"
 sed -i '/^kv=/d; /^kv_resident=/d; /^build_models=/d' "$etc/installed-settings"
 : > "$log"
 BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'legacy KV settings migration'; }
@@ -143,7 +143,9 @@ contains 'BASALT_KV=fp16' "$etc/installed-env"
 contains 'BASALT_KV_RESIDENT=0' "$etc/installed-env"
 contains 'BASALT_VRAM_RESERVE_MIB=700' "$etc/installed-env"
 contains 'BASALT_BUILD_MODELS=qwen4exp' "$etc/installed-env"
-pass 'an older settings record retains the original KV and build defaults without a restart'
+contains 'BASALT_MTP=auto' "$etc/installed-env"
+contains 'BASALT_DRAFTER=auto' "$etc/installed-env"
+pass 'an older settings record retains the original KV, build and drafting defaults without a restart'
 
 : > "$log"
 BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'no-op rerun'; }
@@ -294,6 +296,21 @@ saved_upgrade BASALT_PORT=8124 > "$tmp_root/out" 2>&1 ||
 sed 's/^BASALT_PORT=.*/BASALT_PORT=8124/' "$tmp_root/custom-settings" > "$tmp_root/expected-settings"
 cmp -s "$record" "$tmp_root/expected-settings" || fail 'an explicit override reset another saved setting'
 pass 'an explicit upgrade setting overrides only that saved value'
+# A drafting change is saved, fingerprinted and reaches the launcher; going
+# back to auto removes the flags and the fingerprint lines again.
+saved_upgrade BASALT_DRAFTER=dflash2 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'drafter change'; }
+contains 'BASALT_DRAFTER=dflash2' "$record"
+contains 'drafter=dflash2' "$tree/etc/basalt-target/installed-settings"
+contains '--drafter dflash2' "$launcher"
+saved_upgrade BASALT_DRAFTER=auto BASALT_MTP=off > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'drafting off'; }
+contains '--spec 0' "$launcher"
+grep -q -- '--drafter' "$launcher" && fail 'BASALT_MTP=off kept the drafter'
+contains 'mtp=off' "$tree/etc/basalt-target/installed-settings"
+grep -q '^drafter=' "$tree/etc/basalt-target/installed-settings" && fail 'an auto drafter stayed in the fingerprint'
+saved_upgrade BASALT_MTP=auto > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'drafting back to auto'; }
+grep -Eq -- '--spec |--drafter' "$launcher" && fail "auto drafting left a flag: $(cat "$launcher")"
+cmp -s "$record" "$tmp_root/expected-settings" || fail 'drafting back to auto did not restore the record'
+pass 'drafting settings are saved, fingerprinted and reach the launcher'
 cp "$record" "$tmp_root/valid-settings"
 sed -i 's/^BASALT_PORT=.*/BASALT_PORT=99999/' "$record"
 : > "$log"

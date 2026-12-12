@@ -65,7 +65,8 @@ for helper in help_has help_choices check_choice validate_setup_options setup_ar
               validate_settings settings_env load_settings fingerprint_env saved_settings; do
     declare -F "$helper" >/dev/null || die "Helper extraction failed: $helper"
 done
-STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS STRATA_CONTEXT=32768 STRATA_PARALLEL=1 STRATA_KV=int8 STRATA_MESSAGE_CACHE=false STRATA_VISION=no
+STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS STRATA_CONTEXT=32768 STRATA_PARALLEL=1 STRATA_KV=int8 STRATA_MTP=auto STRATA_DRAFTER=auto
+STRATA_MESSAGE_CACHE=false STRATA_VISION=no
 STRATA_PORT=8080 STRATA_DATA_DIR=/var/lib/strata STRATA_ALLOW_NO_KEY=false
 
 SETUP_HELP=$(< "$help_documented")
@@ -169,6 +170,90 @@ STRATA_FAMILY=qwen36 STRATA_KV=auto SETUP_HELP=$(sed 's/{qwen,swift,coder}/{qwen
 (validate_setup_options) || fail 'auto refused by a checkout without --kv'
 STRATA_FAMILY=qwen STRATA_KV=int8
 pass 'each family takes its own engine'"'"'s KV formats; auto and a saved int8 the engine lacks pass no --kv'
+
+# Drafting (STRATA_MTP) and the drafter (STRATA_DRAFTER): each engine's own
+# setup flags, passed only when the checkout lists them; the run config's
+# "drafting" where the server reads it.
+help_drafter=$tmp_root/help-drafter
+sed -e 's/\[--context CONTEXT\]/[--context CONTEXT] [--mtp {on,off,auto}] [--drafter {mtp,dflash2,dfly2,dspark,off}]/' \
+    -e 's/{qwen,swift,coder}/{qwen,swift,coder,qwen36,hy4-flash,inkling-2-mini,ling-3.2-air,qwen4-35b-a3b}/g' \
+    "$help_documented" > "$help_drafter"
+SETUP_HELP=$(< "$help_drafter")
+STRATA_ETC_DIR=$tmp_root/no-record   # no installed-env: nothing recorded
+drafter_case() {  # FAMILY MODEL MTP DRAFTER EXPECTED-ARGS DRAFTING ("" for none)
+    local family=$1 model=$2 mtp=$3 drafter=$4 want=$5 key=$6 got
+    STRATA_FAMILY=$family STRATA_MODEL=$model STRATA_MTP=$mtp STRATA_DRAFTER=$drafter
+    (validate_settings) || fail "$family $model refused STRATA_MTP=$mtp STRATA_DRAFTER=$drafter"
+    (validate_setup_options) || fail "$family: the checkout refused STRATA_MTP=$mtp STRATA_DRAFTER=$drafter"
+    got=$(strata_drafter_args | paste -sd' ')
+    [[ $got == "$want" ]] || fail "$family $mtp/$drafter args: '$got', want '$want'"
+    if [[ $want ]]; then [[ $(setup_args | paste -sd' ') == *" $want "* ]] || fail "$family $mtp/$drafter: not in setup_args"; fi
+    got=$(strata_drafting_value "$mtp" "$drafter")
+    [[ $got == "$key" ]] || fail "$family $mtp/$drafter drafting: '$got', want '$key'"
+}
+drafter_case qwen IQ2_XS auto auto '' ''
+drafter_case qwen IQ2_XS auto mtp '--drafter mtp' mtp
+drafter_case qwen IQ2_XS on dflash2 '--mtp on --drafter dflash2' dflash2
+drafter_case qwen IQ2_XS off auto '--mtp off' off
+drafter_case coder IQ1_M auto dflash2 '--drafter dflash2' dflash2
+drafter_case swift IQ2_XS auto mtp '--drafter mtp' mtp
+drafter_case qwen36 UD-Q4_K_XL off auto '--mtp off' ''
+drafter_case ling-3.2-air SQ-96 on auto '--mtp on' ''
+drafter_case qwen4-35b-a3b Compact off auto '--mtp off' ''
+drafter_case hy4-flash SQ-64 auto dfly2 '--drafter dfly2' dfly2
+drafter_case hy4-flash SQ-64 off auto '--mtp off' off
+drafter_case hy4-flash Q4_K_M_MTP_Q8_0 auto mtp '--drafter mtp' mtp
+drafter_case inkling-2-mini SQ-20 off auto '--drafter off' ''
+drafter_case inkling-2-mini SQ-20 on auto '' ''
+drafter_case inkling-2-mini SQ-20 auto dflash2 '--drafter dflash2' ''
+reject_drafter() {  # FAMILY MODEL MTP DRAFTER MESSAGE
+    local out
+    STRATA_FAMILY=$1 STRATA_MODEL=$2 STRATA_MTP=$3 STRATA_DRAFTER=$4
+    out=$( (validate_settings) 2>&1 ) && fail "$1 $2 took STRATA_MTP=$3 STRATA_DRAFTER=$4"
+    [[ $out == *"$5"* ]] || fail "$1 $3/$4 message: $out"
+}
+reject_drafter swift IQ2_XS auto dflash2 'does not fit swift IQ2_XS; choose one of: auto mtp.'
+reject_drafter qwen36 UD-Q4_K_XL auto mtp 'choose one of: auto.'
+reject_drafter hy4-flash SQ-64 auto mtp 'choose one of: auto dfly2.'
+reject_drafter hy4-flash Q4_K_M_MTP_Q8_0 auto dfly2 'choose one of: auto mtp.'
+reject_drafter inkling-2-mini SQ-20 auto mtp 'choose one of: auto dflash2.'
+reject_drafter qwen IQ2_XS auto eagle 'STRATA_DRAFTER must be one of: auto mtp dflash2 dfly2'
+reject_drafter qwen IQ2_XS maybe auto 'STRATA_MTP must be auto, on or off.'
+reject_drafter qwen IQ2_XS off mtp 'needs drafting on: STRATA_MTP=off starts without any drafter'
+STRATA_FAMILY=not-in-catalog STRATA_MODEL=X STRATA_MTP=auto STRATA_DRAFTER=auto
+(validate_settings) || fail 'a family the catalog does not list refused auto'
+reject_drafter not-in-catalog X off auto 'choose one of: auto.'
+# Auto after a recorded off passes --mtp on where setup keeps "mtp": false
+# (flash, q36), and nothing where it clears it (ling32, qwen4).
+STRATA_ETC_DIR=$tmp_root/recorded; mkdir -p "$STRATA_ETC_DIR"
+printf 'STRATA_FAMILY=qwen\nSTRATA_MTP=off\nSTRATA_DRAFTER=auto\n' > "$STRATA_ETC_DIR/installed-env"
+drafter_case qwen IQ2_XS auto auto '--mtp on' ''
+drafter_case swift IQ2_XS auto auto '' ''
+printf 'STRATA_FAMILY=qwen36\nSTRATA_MTP=off\nSTRATA_DRAFTER=auto\n' > "$STRATA_ETC_DIR/installed-env"
+drafter_case qwen36 UD-Q4_K_XL auto auto '--mtp on' ''
+drafter_case ling-3.2-air SQ-96 auto auto '' ''
+drafter_case qwen4-35b-a3b Compact auto auto '' ''
+STRATA_ETC_DIR=$tmp_root/no-record
+# A checkout without the flags takes auto only.
+STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS SETUP_HELP=$(< "$help_documented") STRATA_MTP=off STRATA_DRAFTER=auto
+out=$( (validate_setup_options) 2>&1 ) && fail 'a checkout without --mtp took STRATA_MTP=off'
+[[ $out == *'has no --mtp option, so STRATA_MTP=off STRATA_DRAFTER=auto cannot be set'* ]] || fail "no --mtp message: $out"
+SETUP_HELP=$(sed 's/{mtp,dflash2,dfly2,dspark,off}/{mtp,off}/' "$help_drafter") STRATA_MTP=auto STRATA_DRAFTER=dflash2
+out=$( (validate_setup_options) 2>&1 ) && fail 'a checkout without --drafter dflash2 took it'
+[[ $out == *'does not accept --drafter dflash2 (it offers: mtp off)'* ]] || fail "drafter choice message: $out"
+SETUP_HELP=$(< "$help_documented") STRATA_DRAFTER=auto
+(validate_setup_options) || fail 'auto refused by a checkout without the flags'
+# The launcher setup writes (write_run_script) is parsed, never run.
+printf '#!/bin/sh\ncd "/opt/strata/terminal"\nexec "/opt/strata/terminal/.venv/bin/python" "/opt/strata/terminal/serve/server.py" "--engine" "strata" "--config" "/opt/strata/terminal/strata-iq2_xs.json" "--port" "8080"\n' \
+    > "$tmp_root/run-parse.sh"
+[[ $(launcher_parts "$tmp_root/run-parse.sh" | paste -sd'|') == \
+    '/opt/strata/terminal/.venv/bin/python|/opt/strata/terminal|/opt/strata/terminal/strata-iq2_xs.json' ]] ||
+    fail "launcher parts: $(launcher_parts "$tmp_root/run-parse.sh" | paste -sd'|')"
+printf '#!/bin/sh\nexit 0\n' > "$tmp_root/run-parse.sh"
+launcher_parts "$tmp_root/run-parse.sh" >/dev/null && fail 'a launcher without --config was parsed'
+unset STRATA_ETC_DIR
+STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS STRATA_MTP=auto STRATA_DRAFTER=auto
+pass 'each engine gets its own drafting flags and run-config key; families and sizes take only their drafters'
 STRATA_PARALLEL=4
 out=$( (validate_setup_options) 2>&1 ) && fail 'parallel accepted without checkout support'
 [[ $out == *'no --parallel option'* ]] || fail "parallel support message: $out"
@@ -208,7 +293,7 @@ pass 'an unnamed launcher falls back to the one setup just wrote, never a guess'
 # all-or-nothing, never sourced.
 STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS STRATA_CONTEXT=32768 STRATA_VISION=no STRATA_PORT=8080
 settings_env > "$tmp_root/installed-env"
-[[ $(grep -c '^STRATA_' "$tmp_root/installed-env") == 9 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
+[[ $(grep -c '^STRATA_' "$tmp_root/installed-env") == 11 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
 STRATA_MODEL=IQ3_S STRATA_PORT=11434
 load_settings "$tmp_root/installed-env" || fail 'a valid record was not loaded'
 [[ $STRATA_MODEL == IQ2_XS && $STRATA_PORT == 8080 ]] || fail "record not restored: $STRATA_MODEL $STRATA_PORT"
@@ -237,6 +322,19 @@ STRATA_KV=int8
 load_settings <(fingerprint_env "$tmp_root/fingerprint-kv") || fail 'a fingerprint with kv= was not loaded'
 [[ $STRATA_KV == k8v4 ]] || fail "the fingerprint's cache was not read back: $STRATA_KV"
 STRATA_KV=int8
+grep -v -e '^STRATA_MTP=' -e '^STRATA_DRAFTER=' "$tmp_root/installed-env" > "$tmp_root/legacy-env"
+STRATA_MTP=off STRATA_DRAFTER=mtp
+load_settings "$tmp_root/legacy-env" || fail 'a record from before STRATA_MTP/STRATA_DRAFTER was not loaded'
+[[ $STRATA_MTP == auto && $STRATA_DRAFTER == auto ]] || fail "an older record is not auto: $STRATA_MTP $STRATA_DRAFTER"
+[[ $(settings_fingerprint) != *mtp=* && $(settings_fingerprint) != *drafter=* ]] || fail 'auto changed the fingerprint'
+STRATA_MTP=on STRATA_DRAFTER=dflash2
+settings_fingerprint > "$tmp_root/fingerprint-dr"
+grep -qx 'mtp=on' "$tmp_root/fingerprint-dr" && grep -qx 'drafter=dflash2' "$tmp_root/fingerprint-dr" ||
+    fail "drafting is not in the fingerprint: $(cat "$tmp_root/fingerprint-dr")"
+STRATA_MTP=auto STRATA_DRAFTER=auto
+load_settings <(fingerprint_env "$tmp_root/fingerprint-dr") || fail 'a fingerprint with mtp= and drafter= was not loaded'
+[[ $STRATA_MTP == on && $STRATA_DRAFTER == dflash2 ]] || fail "the fingerprint's drafting was not read back"
+STRATA_MTP=auto STRATA_DRAFTER=auto
 pass 'records and fingerprints from before STRATA_KV mean int8'
 
 # The message cache: off in older records and fingerprints; when on, a
@@ -459,8 +557,16 @@ if [[ \$home == terminal ]]; then
     mkdir -p terminal/.venv; : > terminal/.venv/new-venv
 fi
 if [[ \${FAKE_NO_RUN_SCRIPT:-0} != 1 ]]; then
-    printf '#!/bin/sh\nexit 0\n' > "\$home/run-iq2_xs.sh"
+    # write_run_script's format; the run config keeps keys setup does not
+    # write (write_setup_config), such as "drafting" for the flash families.
+    root=\$(cd "\$home" && pwd)
+    printf '#!/bin/sh\ncd "%s"\nexec "python3" "%s/serve/server.py" "--engine" "strata" "--config" "%s/strata-iq2_xs.json" "--port" "8080"\n' \
+        "\$root" "\$root" "\$root" > "\$home/run-iq2_xs.sh"
     chmod +x "\$home/run-iq2_xs.sh"
+    [[ -f \$home/strata-iq2_xs.json ]] || printf '{"model_name": "qwen3.8-flash-next-iq2_xs"}\n' > "\$home/strata-iq2_xs.json"
+    if [[ -n \${FAKE_FETCH_PY:-} ]]; then cp "\$FAKE_FETCH_PY" "\$home/strata.py"; else
+        printf 'import sys\nopen("%s", "a").write("strata.py " + " ".join(sys.argv[1:]) + "\\\\n")\n' "$log" > "\$home/strata.py"
+    fi
 fi
 [[ \${FAKE_NO_START_LINE:-0} == 1 ]] || echo '  [ok] start script: run-iq2_xs.sh'
 STUB
@@ -556,6 +662,69 @@ FAKE_HELP=$help_kv STRATA_KV=int8 STRATA_PORT=11434 STRATA_COMMIT=$commit run_ta
 contains '--kv int8' "$log"
 grep -q '^kv=' "$tree/etc/strata-target/installed-settings" && fail 'int8 left a kv line in the fingerprint'
 pass 'a KV cache change re-runs setup with --kv, is recorded and kept'
+
+# Drafting and the drafter: a change re-runs setup with its flags and writes
+# the run config's "drafting"; DFlash2 also fetches its drafter; auto after a
+# value this target wrote removes it; off, and auto after off (--mtp on).
+drafting_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("drafting", "-"))' "$tree/opt/strata/strata-iq2_xs.json"; }
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_DRAFTER=mtp STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'drafter rerun'; }
+contains 'Re-applying Strata' "$tmp_root/out"
+contains '--drafter mtp' "$log"
+[[ $(drafting_of) == mtp ]] || fail "run config drafting after mtp: $(drafting_of)"
+contains 'STRATA_DRAFTER=mtp' "$tree/etc/strata-target/installed-env"
+grep -qx 'drafter=mtp' "$tree/etc/strata-target/installed-settings" || fail 'the drafter is not in the fingerprint'
+grep -q '^strata.py ' "$log" && fail 'mtp fetched a DFlash2 drafter'
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'rerun keeping the drafter'; }
+contains 'nothing to do' "$tmp_root/out"
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_DRAFTER=dflash2 STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'dflash2 rerun'; }
+contains '--drafter dflash2' "$log"
+contains "strata.py drafting fetch --config $tree/opt/strata/strata-iq2_xs.json --mode dflash2 --if-needed" "$log"
+[[ $(drafting_of) == dflash2 ]] || fail "run config drafting after dflash2: $(drafting_of)"
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_DRAFTER=auto STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'back to auto'; }
+grep -q '^setup.sh .*--drafter' "$log" && fail 'auto passed --drafter'
+[[ $(drafting_of) == - ]] || fail "auto left the drafter this target wrote: $(drafting_of)"
+grep -q '^drafter=' "$tree/etc/strata-target/installed-settings" && fail 'auto left a drafter line'
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_MTP=off STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'drafting off'; }
+contains '--mtp off' "$log"
+[[ $(drafting_of) == off ]] || fail "run config drafting after off: $(drafting_of)"
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_MTP=auto STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'off back to auto'; }
+contains '--mtp on' "$log"
+[[ $(drafting_of) == - ]] || fail "auto after off left the drafting key: $(drafting_of)"
+# Auto leaves a "drafting" that Strata's own app wrote.
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["drafting"]="dflash2"; json.dump(c,open(p,"w"))' \
+    "$tree/opt/strata/strata-iq2_xs.json"
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_MESSAGE_CACHE=true STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'rerun with the app'"'"'s drafter'; }
+contains 'Re-applying Strata' "$tmp_root/out"
+grep -q '^setup.sh .*--mtp' "$log" && fail 'auto after auto passed --mtp'
+[[ $(drafting_of) == dflash2 ]] || fail "auto overwrote the app's own drafter: $(drafting_of)"
+: > "$log"
+FAKE_HELP=$help_drafter STRATA_MESSAGE_CACHE=false STRATA_PORT=11434 STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'message cache off again after the drafter cases'; }
+# A failed DFlash2 fetch fails the run, which rolls back.
+printf 'import sys\nsys.exit(3)\n' > "$tmp_root/strata-fetch-fails.py"
+: > "$log"
+if FAKE_FETCH_PY=$tmp_root/strata-fetch-fails.py FAKE_HELP=$help_drafter STRATA_DRAFTER=dflash2 STRATA_PORT=11434 \
+        STRATA_COMMIT=$commit run_target > "$tmp_root/out" 2>&1; then
+    fail 'a failed DFlash2 fetch reported success'
+fi
+contains 'the DFlash2 drafter could not be fetched' "$tmp_root/out"
+contains 'Upgrade failed' "$tmp_root/out"
+grep -q '^drafter=' "$tree/etc/strata-target/installed-settings" && fail 'a failed fetch was recorded'
+pass 'drafting and drafter changes re-run setup with their flags and set the run config; auto leaves the app'"'"'s choice; a failed fetch rolls back'
 
 # The message cache: turning it on re-applies with the engine setting in the
 # unit's environment; turning it off again removes it.

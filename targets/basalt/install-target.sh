@@ -95,6 +95,11 @@ Environment:
   BASALT_GPUS=0                     (--gpu list, e.g. 0 or 0,1)
   BASALT_CONTEXT=65536              (maximum context tokens, up to 999999)
   BASALT_PARALLEL=1                  (most concurrent requests, 1 to 64; 1 leaves it to Basalt)
+  BASALT_MTP=auto                   (drafting: auto uses the pack's drafter (MTP, DFlash2, DSpark or
+                                     DFly), as Basalt does by default; off passes --spec 0 and drafts
+                                     nothing, at the price of speed)
+  BASALT_DRAFTER=auto               (which drafter a Qwen4 pack uses: auto, mtp, dflash2 or dmtp, if
+                                     the pack holds it (--drafter); other packs take auto only)
   BASALT_KV=fp16                    (fp16, fp8, int8, q4_0 or k8v4, as the model takes;
                                      fp16 passes no --kv: the model's own default)
   BASALT_KV_RESIDENT=0              (KV cells kept in VRAM; 0 disables RAM streaming)
@@ -135,6 +140,10 @@ generate_run_script() {
     [[ $BASALT_KV == fp16 ]] || args+=( --kv "$BASALT_KV" )
     (( BASALT_KV_RESIDENT == 0 )) || args+=( --kv-resident "$BASALT_KV_RESIDENT" )
     [[ $BASALT_VRAM_RESERVE_MIB == 700 ]] || args+=( --vram-reserve-mib "$BASALT_VRAM_RESERVE_MIB" )
+    # Drafting: --spec below 2 drafts nothing on every architecture; a Qwen4
+    # pack's --drafter picks one of the drafters it holds.
+    [[ $BASALT_MTP != off ]] || args+=( --spec 0 )
+    [[ $BASALT_DRAFTER == auto ]] || args+=( --drafter "$BASALT_DRAFTER" )
     if [[ $BASALT_ALLOW_NO_KEY != true ]]; then args+=( --api-key "$api_key" ); fi
     local part
     {
@@ -172,6 +181,8 @@ settings_fingerprint() {
     if [[ $BASALT_PARALLEL != 1 ]]; then printf 'parallel=%s\n' "$BASALT_PARALLEL"; fi
     if [[ $BASALT_KV_RESIDENT != 0 ]]; then printf 'kv_resident=%s\n' "$BASALT_KV_RESIDENT"; fi
     if [[ $BASALT_VRAM_RESERVE_MIB != 700 ]]; then printf 'vram_reserve_mib=%s\n' "$BASALT_VRAM_RESERVE_MIB"; fi
+    if [[ $BASALT_MTP != auto ]]; then printf 'mtp=%s\n' "$BASALT_MTP"; fi
+    if [[ $BASALT_DRAFTER != auto ]]; then printf 'drafter=%s\n' "$BASALT_DRAFTER"; fi
     # The engine build list likewise: installs from before it built qwen4exp.
     if [[ $BASALT_BUILD_MODELS != qwen4exp ]]; then printf 'build_models=%s\n' "$BASALT_BUILD_MODELS"; fi
 }
@@ -180,7 +191,7 @@ settings_fingerprint() {
 # records them after every successful install or upgrade, so a failed upgrade
 # can roll back to what last worked rather than relaunching with the settings
 # that failed (including another model).
-SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASALT_GPUS BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
+SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASALT_GPUS BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_MTP BASALT_DRAFTER BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
 
 # The pack's architecture and what Basalt takes for it; model-select.sh holds
 # an identical copy (test-provision.sh checks it).
@@ -230,6 +241,9 @@ basalt_settings_problem() {
         echo "$1 runs one request at a time: set BASALT_PARALLEL=1."
     elif [[ -n $most ]] && (( BASALT_CONTEXT > most )); then
         echo "$1 takes at most $most context tokens: lower BASALT_CONTEXT."
+    elif [[ ${BASALT_DRAFTER:-auto} != auto && $arch != qwen4exp ]]; then
+        # Only Qwen4 (qwen4exp) packs can hold several drafters (--drafter).
+        echo "$1 drafts with its pack's own drafter only: set BASALT_DRAFTER=auto (BASALT_MTP=off drafts nothing)."
     fi
 }
 # END shared pack architecture
@@ -246,6 +260,10 @@ validate_settings() {
     [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
     [[ $BASALT_KV =~ ^(fp16|fp8|int8|q4_0|k8v4)$ ]] || die 'Invalid BASALT_KV (fp16, fp8, int8, q4_0 or k8v4).'
     [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'Invalid BASALT_KV_RESIDENT.'
+    [[ $BASALT_MTP =~ ^(auto|off)$ ]] || die 'BASALT_MTP must be auto or off.'
+    [[ $BASALT_DRAFTER =~ ^(auto|mtp|dflash2|dmtp)$ ]] || die 'BASALT_DRAFTER must be auto, mtp, dflash2 or dmtp.'
+    [[ $BASALT_MTP != off || $BASALT_DRAFTER == auto ]] ||
+        die "BASALT_DRAFTER=$BASALT_DRAFTER needs drafting: BASALT_MTP=off drafts nothing. Set one of them back to auto."
     if (( BASALT_KV_RESIDENT > 0 )); then
         (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT )) ||
             die 'BASALT_KV_RESIDENT must be at least 20480 and no greater than BASALT_CONTEXT.'
@@ -288,6 +306,8 @@ load_settings() {
     [[ -v found[BASALT_KV_RESIDENT] ]] || found[BASALT_KV_RESIDENT]=0
     [[ -v found[BASALT_VRAM_RESERVE_MIB] ]] || found[BASALT_VRAM_RESERVE_MIB]=700
     [[ -v found[BASALT_BUILD_MODELS] ]] || found[BASALT_BUILD_MODELS]=qwen4exp
+    [[ -v found[BASALT_MTP] ]] || found[BASALT_MTP]=auto
+    [[ -v found[BASALT_DRAFTER] ]] || found[BASALT_DRAFTER]=auto
     for key in "${SETTING_KEYS[@]}"; do [[ -v found[$key] ]] || return 1; done
     # Validate in a subshell first: validate_settings dies on a bad value.
     (
@@ -312,6 +332,8 @@ fingerprint_env() {
         -e 's/^kv=/BASALT_KV=/p' \
         -e 's/^kv_resident=/BASALT_KV_RESIDENT=/p' \
         -e 's/^vram_reserve_mib=/BASALT_VRAM_RESERVE_MIB=/p' \
+        -e 's/^mtp=/BASALT_MTP=/p' \
+        -e 's/^drafter=/BASALT_DRAFTER=/p' \
         -e 's/^port=/BASALT_PORT=/p' \
         -e 's/^cuda_version=/CUDA_VERSION=/p' \
         -e 's/^allow_no_key=/BASALT_ALLOW_NO_KEY=/p' "$1"
@@ -358,6 +380,12 @@ saved_settings() {
                     die "$missing; set ${SETTING_KEYS[*]} explicitly, or restore a record."
             done
         fi
+    fi
+    # A drafter belongs to its pack. A new pack, including another Qwen4 pack,
+    # starts with its own drafter unless one is explicitly chosen for it.
+    if [[ -v overrides[BASALT_MODEL] && ! -v overrides[BASALT_DRAFTER] &&
+          ${overrides[BASALT_MODEL]} != "${BASALT_MODEL:-}" ]]; then
+        BASALT_DRAFTER=auto
     fi
     for key in "${!overrides[@]}"; do printf -v "$key" '%s' "${overrides[$key]}"; done
 }
@@ -1038,6 +1066,8 @@ BASALT_PARALLEL=${BASALT_PARALLEL:-1}
 BASALT_KV=${BASALT_KV:-fp16}
 BASALT_KV_RESIDENT=${BASALT_KV_RESIDENT:-0}
 BASALT_VRAM_RESERVE_MIB=${BASALT_VRAM_RESERVE_MIB:-700}
+BASALT_MTP=${BASALT_MTP:-auto}
+BASALT_DRAFTER=${BASALT_DRAFTER:-auto}
 BASALT_PORT=${BASALT_PORT:-8080}
 BASALT_READY_TIMEOUT=${BASALT_READY_TIMEOUT:-3600}
 BASALT_ALLOW_NO_KEY=${BASALT_ALLOW_NO_KEY:-false}

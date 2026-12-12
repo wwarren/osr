@@ -71,6 +71,10 @@ Optional: CT_HOSTNAME=colibri-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
                     know. The API key is required either way),
           COLIBRI_DASHBOARD=true (colibri's web dashboard at http://<CT>:<port>/,
                     built in the CT with Node.js; false: API only),
+          COLIBRI_MTP=auto (drafting with the model's MTP head: auto leaves
+                    it to the engine; on or off for the catalog models with
+                    a switch: bonsai-27b, qwen38-27b-iq2, the three
+                    qwen38-flash-next and glm-5.2),
           COLIBRI_READY_TIMEOUT=900.
 
 GPU passthrough is optional: a host without a usable GPU (or COLIBRI_BACKEND=cpu)
@@ -160,6 +164,7 @@ COLIBRI_PORT=${COLIBRI_PORT:-8080}
 COLIBRI_ALLOWED_HOST=${COLIBRI_ALLOWED_HOST:-}
 COLIBRI_READY_TIMEOUT=${COLIBRI_READY_TIMEOUT:-900}
 COLIBRI_DASHBOARD=${COLIBRI_DASHBOARD:-true}
+COLIBRI_MTP=${COLIBRI_MTP:-auto}
 
 # --- --reconfigure: change the model of an existing Colibri CT ---------------
 # Reads the CT (read-only, so a dry run reads it too), asks, then runs the
@@ -264,6 +269,7 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 [[ $COLIBRI_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( COLIBRI_PORT <= 65535 )) || die 'COLIBRI_PORT must be 1..65535.'
 [[ $COLIBRI_READY_TIMEOUT =~ ^[1-9][0-9]{0,5}$ ]] || die 'COLIBRI_READY_TIMEOUT must be a positive number of seconds.'
 [[ $COLIBRI_DASHBOARD == true || $COLIBRI_DASHBOARD == false ]] || die 'COLIBRI_DASHBOARD must be true or false.'
+[[ $COLIBRI_MTP =~ ^(auto|on|off)$ ]] || die 'COLIBRI_MTP must be auto, on or off.'
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # Where to send a host without a GPU driver (the router installer runs it too).
@@ -420,6 +426,13 @@ model_disk=$(( (ROOTFS_GB > 10 ? ROOTFS_GB - 10 : 0) * 1073741824 ))
 colibri_choose_model "$MEMORY_MB" "$model_backend" "$COLIBRI_MODEL_DIR" "$(if pve_asks && (( ! dry_run )); then echo true; else echo false; fi)" "$model_disk" ||
     die 'Could not choose a Colibri model.'
 [[ -z $COLIBRI_MODEL_ID || -n $COLIBRI_MODEL_DIR ]] || die 'COLIBRI_MODEL_DIR is required when downloading a model.'
+# COLIBRI_MTP=on|off sets the model's own engine switch; a model without one
+# drafts as its engine decides, so asking for either there is refused.
+if [[ $COLIBRI_MTP != auto && -n $COLIBRI_MODEL_ID ]]; then
+    colibri_model_details "$COLIBRI_MODEL_ID"
+    [[ -n $COLIBRI_MODEL_MTP ]] ||
+        die "COLIBRI_MTP=$COLIBRI_MTP: $COLIBRI_MODEL_NAME has no drafting switch this target sets (bonsai-27b, qwen38-27b-iq2, the qwen38-flash-next models and glm-5.2 do). Use COLIBRI_MTP=auto."
+fi
 
 ostype=debian
 [[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
@@ -461,6 +474,9 @@ pve_row 'Dashboard' "$( [[ $COLIBRI_DASHBOARD == true ]] && echo "only with a co
 if [[ -n $COLIBRI_MODEL_ID ]]; then
     colibri_model_details "$COLIBRI_MODEL_ID"
     pve_row 'Model' "$COLIBRI_MODEL_NAME ($COLIBRI_MODEL_GB GB) from $COLIBRI_MODEL_REPO into $COLIBRI_MODEL_DIR"
+    if [[ -n $COLIBRI_MODEL_MTP ]]; then
+        pve_row 'Drafting' "MTP head $COLIBRI_MTP$( [[ $COLIBRI_MTP == auto ]] || printf ' (%s=%s)' "$COLIBRI_MODEL_MTP" "$( [[ $COLIBRI_MTP == on ]] && echo 1 || echo 0 )")"
+    fi
 else
     pve_row 'Model' "$COLIBRI_MODEL_DIR, created empty (parked until a model is copied in; none is downloaded)"
 fi
@@ -522,7 +538,7 @@ run pct exec "$CT_ID" -- env "COLIBRI_REF=$COLIBRI_REF" "COLIBRI_COMMIT=$COLIBRI
     "COLIBRI_HOST=$COLIBRI_HOST" "COLIBRI_PORT=$COLIBRI_PORT" \
     "COLIBRI_ALLOWED_HOST=$COLIBRI_ALLOWED_HOST" \
     "COLIBRI_READY_TIMEOUT=$COLIBRI_READY_TIMEOUT" "COLIBRI_DASHBOARD=$COLIBRI_DASHBOARD" \
-    bash /root/colibri-target-deploy/install-target.sh
+    "COLIBRI_MTP=$COLIBRI_MTP" bash /root/colibri-target-deploy/install-target.sh
 
 printf '\nColibri target CT %s: API port %s. Read its generated key with:\n' "$CT_ID" "$COLIBRI_PORT"
 printf '  pct exec %s -- cat /etc/colibri-target/api-key\n' "$CT_ID"

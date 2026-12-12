@@ -1582,8 +1582,8 @@ assert_not_contains 'a plain dry run says nothing about the model' 'whether to c
 colibri_ct
 run_tool 'y\nglm-5.3\ny\n' --only colibri --pinned --colibri-model
 assert_eq 'the run succeeds' 0 "$rc"
-assert_contains 'it names the served model' 'Colibri CT 270 serves Qwen3-Coder-30B-A3B (19.4 GB)' "$out"
-assert_contains 'the menu shows what fits' 'glm-5.3                 GLM-5.3                        419.3 GB  RAM  16- 24 GiB  fits' "$out"
+assert_contains 'it names the served model' 'Colibri CT 270 serves Qwen3-Coder-30B-A3B int4 (19.4 GB)' "$out"
+assert_contains 'the menu shows what fits' 'glm-5.3                 GLM-5.3                          419.3 GB  RAM  16- 24 GiB  fits' "$out"
 assert_contains 'the plan names the model change' 'then install-target.sh --model: serve GLM-5.3 (419.3 GB)' "$out"
 install_lines=$(grep '^INSTALL 270 ' "$tmp/mock/installs.log")
 assert_contains 'the upgrade runs first' 'bash /root/colibri-target-deploy/install-target.sh --upgrade' "$install_lines"

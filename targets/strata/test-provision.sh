@@ -208,6 +208,22 @@ reject 'families.sh has no sizes for STRATA_FAMILY=newer-family' STRATA_FAMILY=n
 reject 'STRATA_KV=k8v4 does not fit the qwen36 family; choose one of: auto, fp16, fp8.' STRATA_FAMILY=qwen36 STRATA_KV=k8v4
 reject 'STRATA_KV=auto does not fit the qwen family' STRATA_KV=auto
 reject 'is a Qwen3.8-Flash-Next engine setting' STRATA_FAMILY=qwen36 STRATA_MESSAGE_CACHE=true
+# Drafting and the drafter: not asked, auto by default, checked against the
+# family (and hy4-flash's size), shown in the summary and passed to the guest.
+plan
+has 'STRATA_MTP=auto'; has 'STRATA_DRAFTER=auto'; has 'draft layer auto, drafter auto'
+plan STRATA_MTP=off
+has 'STRATA_MTP=off'; has 'draft layer off, drafter auto'
+plan STRATA_DRAFTER=dflash2
+has 'STRATA_DRAFTER=dflash2'
+plan STRATA_FAMILY=hy4-flash STRATA_DRAFTER=dfly2
+has 'STRATA_DRAFTER=dfly2'
+plan STRATA_FAMILY=hy4-flash STRATA_MODEL=Q4_K_M_MTP_Q8_0 STRATA_DRAFTER=mtp MEMORY_MB=163840 ROOTFS_GB=300
+has 'STRATA_DRAFTER=mtp'
+reject 'STRATA_DRAFTER=dflash2 does not fit swift IQ2_XS; choose one of: auto mtp.' STRATA_FAMILY=swift STRATA_DRAFTER=dflash2
+reject 'STRATA_DRAFTER=mtp does not fit hy4-flash SQ-64; choose one of: auto dfly2.' STRATA_FAMILY=hy4-flash STRATA_DRAFTER=mtp
+reject 'STRATA_MTP=maybe does not fit the qwen family; choose one of: auto on off.' STRATA_MTP=maybe
+reject 'needs drafting on: STRATA_MTP=off starts without any drafter' STRATA_MTP=off STRATA_DRAFTER=mtp
 plan
 has 'families.sh /root/strata-target-deploy/families.sh'
 

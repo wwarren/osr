@@ -57,6 +57,13 @@ Optional: CT_HOSTNAME=polystrata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
           POLYSTRATA_MESSAGE_CACHE=<asked on the Strata engine, default false>
                     (true: checkpoint a long conversation before its last
                     message, for agents that rewrite it),
+          POLYSTRATA_MTP=auto (the draft layer: auto keeps setup's default,
+                    on wherever the model has one; off frees about 1 GB of VRAM
+                    and skips its download, at the price of speed; on turns it
+                    back on), not for hy4-flash,
+          POLYSTRATA_DRAFTER=auto (which drafter: auto, mtp, or dflash2 for
+                    qwen, gyro, unsloth, coder, qwen4 and qwen4-gsq; not with
+                    POLYSTRATA_MTP=off),
           POLYSTRATA_VISION=no, POLYSTRATA_PORT=8080 (or 11434),
           POLYSTRATA_READY_TIMEOUT=900, POLYSTRATA_ALLOW_NO_KEY=false.
 
@@ -242,6 +249,8 @@ POLYSTRATA_CONTEXT=${POLYSTRATA_CONTEXT:-65536}
 POLYSTRATA_PARALLEL=${POLYSTRATA_PARALLEL:-1}
 POLYSTRATA_KV=${POLYSTRATA_KV:-}
 POLYSTRATA_MESSAGE_CACHE=${POLYSTRATA_MESSAGE_CACHE:-}
+POLYSTRATA_MTP=${POLYSTRATA_MTP:-auto}
+POLYSTRATA_DRAFTER=${POLYSTRATA_DRAFTER:-auto}
 POLYSTRATA_VISION=${POLYSTRATA_VISION:-no}
 POLYSTRATA_PORT=${POLYSTRATA_PORT:-8080}
 POLYSTRATA_READY_TIMEOUT=${POLYSTRATA_READY_TIMEOUT:-900}
@@ -380,6 +389,16 @@ fi
 [[ $POLYSTRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'POLYSTRATA_MESSAGE_CACHE must be true or false.'
 [[ $POLYSTRATA_MESSAGE_CACHE == false || $polystrata_engine == strata ]] ||
     die "POLYSTRATA_MESSAGE_CACHE=true is a Strata-engine setting; the $POLYSTRATA_FAMILY family runs on another engine."
+# The draft layer and the drafter: not asked (auto keeps upstream's defaults);
+# the guest checks them again against its checkout's setup.sh.
+polystrata_mtp_formats=$(polystrata_mtp_choices "$POLYSTRATA_FAMILY")
+[[ " $polystrata_mtp_formats " == *" $POLYSTRATA_MTP "* ]] ||
+    die "POLYSTRATA_MTP=$POLYSTRATA_MTP does not fit the $POLYSTRATA_FAMILY family; choose one of: $polystrata_mtp_formats."
+polystrata_drafters=$(polystrata_drafter_choices "$POLYSTRATA_FAMILY")
+[[ " $polystrata_drafters " == *" $POLYSTRATA_DRAFTER "* ]] ||
+    die "POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER does not fit the $POLYSTRATA_FAMILY family; choose one of: $polystrata_drafters."
+[[ $POLYSTRATA_MTP != off || $POLYSTRATA_DRAFTER == auto ]] ||
+    die "POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER needs the draft layer: POLYSTRATA_MTP=off starts without any drafter."
 
 ostype=debian
 [[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
@@ -434,6 +453,7 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Model' "$POLYSTRATA_FAMILY $POLYSTRATA_MODEL ($( polystrata_family_title "$POLYSTRATA_FAMILY" 2>/dev/null || printf 'not in families.sh' ))${polystrata_ram_gb:+, about $polystrata_ram_gb GB of RAM}"
 pve_row 'Server' "context $POLYSTRATA_CONTEXT, parallel $POLYSTRATA_PARALLEL, KV cache $POLYSTRATA_KV, message cache $POLYSTRATA_MESSAGE_CACHE, port $POLYSTRATA_PORT"
+pve_row 'Drafting' "draft layer $POLYSTRATA_MTP, drafter $POLYSTRATA_DRAFTER"
 pve_confirm "Create PolyStrata CT $CT_ID?"
 (umask 022; run "${create[@]}")
 # PolyStrata pins tens of GiB of model memory. systemd's LimitMEMLOCK must be
@@ -485,6 +505,7 @@ nvidia_lxc_install_guest "$CT_ID" "$NVIDIA_DRIVER_VERSION" /root/polystrata-targ
 run pct exec "$CT_ID" -- env "POLYSTRATA_REF=$POLYSTRATA_REF" "POLYSTRATA_COMMIT=$POLYSTRATA_COMMIT" \
     "POLYSTRATA_MODEL=$POLYSTRATA_MODEL" "POLYSTRATA_FAMILY=$POLYSTRATA_FAMILY" \
     "POLYSTRATA_CONTEXT=$POLYSTRATA_CONTEXT" "POLYSTRATA_PARALLEL=$POLYSTRATA_PARALLEL" "POLYSTRATA_KV=$POLYSTRATA_KV" "POLYSTRATA_MESSAGE_CACHE=$POLYSTRATA_MESSAGE_CACHE" \
+    "POLYSTRATA_MTP=$POLYSTRATA_MTP" "POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER" \
     "POLYSTRATA_VISION=$POLYSTRATA_VISION" "POLYSTRATA_PORT=$POLYSTRATA_PORT" \
     "POLYSTRATA_READY_TIMEOUT=$POLYSTRATA_READY_TIMEOUT" "POLYSTRATA_ALLOW_NO_KEY=$POLYSTRATA_ALLOW_NO_KEY" \
     bash /root/polystrata-target-deploy/install-target.sh

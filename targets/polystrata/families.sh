@@ -127,3 +127,36 @@ polystrata_menu_models() {
     sizes=$(polystrata_family_field "$1" 5) || return 1
     for size in $sizes; do printf '%s|about %s GB of RAM\n' "${size%%:*}" "${size#*:}"; done
 }
+
+# The draft layer and the drafter (upstream's setup --mtp and --drafter, and
+# the run config's "drafting" key). POLYSTRATA_MTP: auto (pass nothing), on or
+# off, for the Strata engine and PolyStrata's; Hy4-Flash's own installer has
+# no such switch (its DFly2 drafter is on whenever its engine has one), and a
+# family the catalog does not list gets auto only.
+polystrata_mtp_choices() {
+    case $(polystrata_family_engine "$1" 2>/dev/null) in
+        strata|poly) printf 'auto on off\n' ;;
+        *) printf 'auto\n' ;;
+    esac
+}
+
+# polystrata_dflash2_families: the families DFlash2 is made for. Upstream's
+# drafting.SUPPORTED_FAMILIES (Auto picks it there) and NAMED_ONLY_FAMILIES
+# (by name only: the Coder), on the Strata engine, whose drafter
+# `strata drafting fetch` downloads; and the Qwen4 families, whose own DFlash2
+# drafter setup downloads with --drafter dflash2 (their "dflash2_hf").
+# Swift and NVFP4 are excluded upstream.
+polystrata_dflash2_families() { printf '%s\n' qwen gyro unsloth coder qwen4 qwen4-gsq; }
+
+# polystrata_drafter_choices FAMILY: the POLYSTRATA_DRAFTER values it accepts.
+# auto: setup's and the server's Auto rule; mtp: the model's own draft layer
+# or draft block; dflash2: the DFlash2 drafter where it exists for the family.
+polystrata_drafter_choices() {
+    local choices
+    case $(polystrata_family_engine "$1" 2>/dev/null) in
+        strata|poly) choices='auto mtp' ;;
+        *) printf 'auto\n'; return 0 ;;
+    esac
+    if polystrata_dflash2_families | grep -qx -- "$1"; then choices+=' dflash2'; fi
+    printf '%s\n' "$choices"
+}

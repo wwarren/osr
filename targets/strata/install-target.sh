@@ -89,7 +89,16 @@ STRATA_KV=<the family's default> (the KV cache. Qwen3.8-Flash-Next families:
 int8 (default), k8v4 = 8-bit keys and 4-bit values, or q4_0, used above an
 8192-token context. Other families: auto (default: pass no --kv, setup's own
 choice) or the formats families.sh lists for them, e.g. fp8 for qwen36.
-Installs from before this setting keep int8), STRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
+Installs from before this setting keep int8),
+STRATA_MTP=auto (drafting, as PolyStrata's POLYSTRATA_MTP: auto passes nothing
+and keeps setup's default, on wherever the model has a drafter; off starts
+without one, frees about 1 GB of VRAM and skips the MTP download, at the price
+of speed; on turns it back on, also after an earlier off),
+STRATA_DRAFTER=auto (which drafter: auto is Strata's Auto rule; mtp the MTP
+draft layer; dflash2 the DFlash2 drafter (qwen, gyro, unsloth, coder;
+Inkling); dfly2 Hy4-Flash's drafter (its SQ sizes). families.sh lists each
+family's; not with STRATA_MTP=off),
+STRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
 before its last message, for agents that rewrite it; Strata's
 STRATA_CACHE_MESSAGE_BOUNDARY=1 in the service environment),
 STRATA_VISION=no, STRATA_PORT=8080, STRATA_READY_TIMEOUT=900 (seconds),
@@ -141,6 +150,74 @@ validate_setup_options() {
     if strata_kv_passed; then check_choice --kv "$STRATA_KV"; fi
     help_has --parallel || [[ $STRATA_PARALLEL == 1 ]] ||
         die 'This Strata checkout has no --parallel option; choose STRATA_PARALLEL=1 or a newer STRATA_COMMIT.'
+    local -a drafter_args
+    local i
+    mapfile -t drafter_args < <(strata_drafter_args)
+    for (( i = 0; i < ${#drafter_args[@]}; i += 2 )); do
+        help_has "${drafter_args[i]}" ||
+            die "This Strata checkout has no ${drafter_args[i]} option, so STRATA_MTP=$STRATA_MTP STRATA_DRAFTER=$STRATA_DRAFTER cannot be set. Use auto, or pin STRATA_REF/STRATA_COMMIT to a release that has it."
+        check_choice "${drafter_args[i]}" "${drafter_args[i + 1]}"
+    done
+}
+
+# strata_recorded KEY: KEY's value in the last good install's record
+# (installed-env), or nothing. Parsed, never sourced.
+strata_recorded() {
+    [[ -n ${STRATA_ETC_DIR:-} && -r $STRATA_ETC_DIR/installed-env ]] || return 0
+    sed -n "s/^$1=//p" "$STRATA_ETC_DIR/installed-env" | tail -n1
+}
+
+# strata_drafter_args: setup's flags for STRATA_MTP and STRATA_DRAFTER, flag
+# and value on their own lines (nothing for auto). Each engine reads its own:
+# Inkling turns drafting off with --drafter off, the others with --mtp off;
+# --drafter names the drafter (for the flash families it only decides what
+# setup downloads: the server reads the run config's "drafting",
+# apply_drafting). The flash and q36 setups keep an earlier --mtp off in the
+# run config ("mtp": false) until --mtp on, so auto after a recorded off passes
+# on for that same family, upstream's "back to the default" (ling32's and
+# qwen4's setups clear it themselves). A new family gets its own default.
+strata_drafter_args() {
+    local engine mtp=$STRATA_MTP
+    engine=$(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) || engine=''
+    if [[ $mtp == auto && ( $engine == flash || $engine == q36 ) &&
+          $(strata_recorded STRATA_FAMILY) == "$STRATA_FAMILY" && $(strata_recorded STRATA_MTP) == off ]]; then
+        mtp=on
+    fi
+    case $mtp in
+        off) if [[ $engine == inkling ]]; then printf '%s\n' --drafter off; else printf '%s\n' --mtp off; fi ;;
+        on) if [[ $engine != inkling ]]; then printf '%s\n' --mtp on; fi ;;
+    esac
+    if [[ $STRATA_DRAFTER != auto ]]; then printf '%s\n' --drafter "$STRATA_DRAFTER"; fi
+    return 0
+}
+
+# strata_drafting_value MTP DRAFTER: the run config's "drafting" for those
+# settings on an engine whose server reads it there (flash, hy4): off when
+# drafting is off, else the drafter; nothing for auto (Strata's own value).
+strata_drafting_value() {
+    case $(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) in
+        flash|hy4) ;;
+        *) return 0 ;;
+    esac
+    if [[ $1 == off ]]; then printf 'off\n'
+    elif [[ $2 != auto ]]; then printf '%s\n' "$2"; fi
+}
+
+# launcher_parts SCRIPT: the Python, the Strata folder (the parent of
+# serve/server.py) and the run config (--config) of setup's run-<model>.sh,
+# one per line. The launcher is parsed as text, never run.
+launcher_parts() {
+    python3 -I - "$1" <<'PY'
+import shlex, sys
+from pathlib import Path
+for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    words = shlex.split(line)
+    if words[:1] == ["exec"] and "--config" in words and len(words) > 3:
+        server = Path(words[2])
+        print(words[1]); print(server.parent.parent); print(words[words.index("--config") + 1])
+        sys.exit(0)
+sys.exit(1)
+PY
 }
 
 # strata_kv_passed: is --kv STRATA_KV given to setup? Not for auto (setup's
@@ -163,6 +240,7 @@ setup_args() {
     printf '%s\n' --model "$STRATA_MODEL"
     if help_has --context; then printf '%s\n' --context "$STRATA_CONTEXT"; fi
     if help_has --kv && strata_kv_passed; then printf '%s\n' --kv "$STRATA_KV"; fi
+    strata_drafter_args
     if help_has --parallel && (( STRATA_PARALLEL > 1 )); then printf '%s\n' --parallel "$STRATA_PARALLEL"; fi
     if help_has --vision; then printf '%s\n' --vision "$STRATA_VISION"; fi
     printf '%s\n' --host 0.0.0.0 --port "$STRATA_PORT"
@@ -235,16 +313,19 @@ settings_fingerprint() {
     if [[ $STRATA_KV != int8 ]]; then printf 'kv=%s\n' "$STRATA_KV"; fi
     if [[ $STRATA_PARALLEL != 1 ]]; then printf 'parallel=%s\n' "$STRATA_PARALLEL"; fi
     if [[ $STRATA_MESSAGE_CACHE == true ]]; then printf 'message_cache=true\n'; fi
+    if [[ $STRATA_MTP != auto ]]; then printf 'mtp=%s\n' "$STRATA_MTP"; fi
+    if [[ $STRATA_DRAFTER != auto ]]; then printf 'drafter=%s\n' "$STRATA_DRAFTER"; fi
 }
 
 # The settings that decide how setup runs. save_settings records them after
 # every successful install or upgrade, so a failed upgrade can roll back to
 # what last worked rather than re-running setup with the settings that failed.
-SETTING_KEYS=(STRATA_FAMILY STRATA_MODEL STRATA_CONTEXT STRATA_PARALLEL STRATA_KV STRATA_MESSAGE_CACHE STRATA_VISION STRATA_PORT
-              STRATA_ALLOW_NO_KEY)
+SETTING_KEYS=(STRATA_FAMILY STRATA_MODEL STRATA_CONTEXT STRATA_PARALLEL STRATA_KV STRATA_MTP STRATA_DRAFTER
+              STRATA_MESSAGE_CACHE STRATA_VISION STRATA_PORT STRATA_ALLOW_NO_KEY)
 # Settings added after records existed, with the value those installs ran with.
 # A record without one of them is still complete.
-declare -gA SETTING_LEGACY_DEFAULTS=([STRATA_KV]=int8 [STRATA_PARALLEL]=1 [STRATA_MESSAGE_CACHE]=false)
+declare -gA SETTING_LEGACY_DEFAULTS=([STRATA_KV]=int8 [STRATA_PARALLEL]=1 [STRATA_MTP]=auto [STRATA_DRAFTER]=auto
+                                  [STRATA_MESSAGE_CACHE]=false)
 
 # required_setting_keys: the settings every record must hold.
 required_setting_keys() {
@@ -267,6 +348,15 @@ validate_settings() {
     # strata_kv_passed).
     [[ $STRATA_KV == int8 || " $(strata_kv_choices "$STRATA_FAMILY") " == *" $STRATA_KV "* ]] ||
         die "STRATA_KV=$STRATA_KV does not fit the $STRATA_FAMILY family; choose one of: $(strata_kv_choices "$STRATA_FAMILY")."
+    [[ $STRATA_MTP =~ ^(auto|on|off)$ ]] || die 'STRATA_MTP must be auto, on or off.'
+    [[ " $(strata_mtp_choices "$STRATA_FAMILY") " == *" $STRATA_MTP "* ]] ||
+        die "STRATA_MTP=$STRATA_MTP does not fit the $STRATA_FAMILY family; choose one of: $(strata_mtp_choices "$STRATA_FAMILY")."
+    [[ " $(strata_all_drafters) " == *" $STRATA_DRAFTER "* ]] ||
+        die "STRATA_DRAFTER must be one of: $(strata_all_drafters) (the family's drafters in families.sh)."
+    [[ " $(strata_drafter_choices "$STRATA_FAMILY" "$STRATA_MODEL") " == *" $STRATA_DRAFTER "* ]] ||
+        die "STRATA_DRAFTER=$STRATA_DRAFTER does not fit $STRATA_FAMILY $STRATA_MODEL; choose one of: $(strata_drafter_choices "$STRATA_FAMILY" "$STRATA_MODEL")."
+    [[ $STRATA_MTP != off || $STRATA_DRAFTER == auto ]] ||
+        die "STRATA_DRAFTER=$STRATA_DRAFTER needs drafting on: STRATA_MTP=off starts without any drafter. Set one of them back to auto."
     [[ $STRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'STRATA_MESSAGE_CACHE must be true or false.'
     [[ $STRATA_VISION =~ ^(yes|no|gpu|cpu)$ ]] || die 'Invalid STRATA_VISION.'
     [[ $STRATA_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( STRATA_PORT <= 65535 )) || die 'Invalid STRATA_PORT.'
@@ -323,6 +413,8 @@ fingerprint_env() {
         -e 's/^context=/STRATA_CONTEXT=/p' \
         -e 's/^parallel=/STRATA_PARALLEL=/p' \
         -e 's/^kv=/STRATA_KV=/p' \
+        -e 's/^mtp=/STRATA_MTP=/p' \
+        -e 's/^drafter=/STRATA_DRAFTER=/p' \
         -e 's/^message_cache=/STRATA_MESSAGE_CACHE=/p' \
         -e 's/^vision=/STRATA_VISION=/p' \
         -e 's/^port=/STRATA_PORT=/p' \
@@ -379,6 +471,8 @@ saved_settings() {
     if [[ -v overrides[STRATA_FAMILY] && ${overrides[STRATA_FAMILY]} != "${STRATA_FAMILY:-}" ]]; then
         [[ -v overrides[STRATA_MODEL] ]] || unset STRATA_MODEL
         [[ -v overrides[STRATA_KV] ]] || unset STRATA_KV
+        [[ -v overrides[STRATA_MTP] ]] || unset STRATA_MTP
+        [[ -v overrides[STRATA_DRAFTER] ]] || unset STRATA_DRAFTER
     fi
     for key in "${!overrides[@]}"; do printf -v "$key" '%s' "${overrides[$key]}"; done
 }
@@ -659,6 +753,55 @@ nothing_to_do() {
         probe_health
 }
 
+# apply_drafting: after setup, the run config's "drafting" for STRATA_MTP and
+# STRATA_DRAFTER where the server reads the drafter there (the flash and hy4
+# engines; strata_drafting_value), and for DFlash2 on a flash family its
+# drafter (`strata drafting fetch`: setup's --drafter dflash2 skips the MTP
+# layer's download but leaves this fetch to the app). Setup keeps a key it
+# does not write itself, so auto after a value this target wrote (the last
+# good install's record) removes that value; a value Strata's own app wrote
+# stays. Runs as the service account, inside the rollback-protected path.
+apply_drafting() {
+    local want previous engine
+    local -a parts
+    want=$(strata_drafting_value "$STRATA_MTP" "$STRATA_DRAFTER")
+    previous=$(strata_drafting_value "$(strata_recorded STRATA_MTP)" "$(strata_recorded STRATA_DRAFTER)")
+    [[ $(strata_recorded STRATA_FAMILY) == "$STRATA_FAMILY" ]] || previous=''
+    engine=$(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) || engine=''
+    [[ -n $want || -n $previous || ( $STRATA_DRAFTER == dflash2 && $engine == flash ) ]] || return 0
+    mapfile -t parts < <(launcher_parts "$run_script")
+    if (( ${#parts[@]} != 3 )) || [[ ! -f ${parts[2]} ]]; then
+        printf 'Error: cannot find the run config in %s to set its drafter.\n' "$run_script" >&2
+        return 1
+    fi
+    as_service "${parts[0]}" -I - "${parts[2]}" "${want:-auto}" "${previous:-auto}" <<'PY' || return 1
+import json, os, sys, tempfile
+path, want, previous = sys.argv[1:4]
+with open(path, encoding="utf-8-sig") as f:
+    cfg = json.load(f)
+if want != "auto":
+    if cfg.get("drafting") == want:
+        sys.exit(0)
+    cfg["drafting"] = want
+elif previous != "auto" and cfg.get("drafting") == previous:
+    del cfg["drafting"]
+else:
+    sys.exit(0)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".drafting.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+os.replace(tmp, path)
+print(f"Run config {path}: drafting {want if want != 'auto' else 'back to Auto'}.")
+PY
+    if [[ $STRATA_DRAFTER == dflash2 && $engine == flash ]]; then
+        printf '+ strata drafting fetch --config %s --mode dflash2 --if-needed\n' "${parts[2]}"
+        (cd "${parts[1]}" && as_service "${parts[0]}" strata.py drafting fetch --config "${parts[2]}" \
+            --mode dflash2 --if-needed) || { printf 'Error: the DFlash2 drafter could not be fetched.\n' >&2; return 1; }
+    fi
+}
+
 write_unit() {
     start_env > "$STRATA_ETC_DIR/strata.env"
     chmod 0644 "$STRATA_ETC_DIR/strata.env"
@@ -741,6 +884,12 @@ do_install() {
             "$STRATA_FAMILY" "$STRATA_MODEL" "$STRATA_CONTEXT" "$(strata_kv_passed && printf '[--kv %s] ' "$STRATA_KV")" \
             "$STRATA_VISION" "$STRATA_PORT" "$STRATA_DATA_DIR"
         printf '+ if setup needs a local engine build: install NVIDIA CUDA toolkit as root (13.0 on Ubuntu/Debian 12, 13.1 on Debian 13), then retry setup once\n'
+        if [[ $STRATA_MTP != auto || $STRATA_DRAFTER != auto ]]; then
+            printf '+ drafting %s, drafter %s: setup gets [%s]%s\n' "$STRATA_MTP" "$STRATA_DRAFTER" \
+                "$(strata_drafter_args | paste -sd' ')" \
+                "$(value=$(strata_drafting_value "$STRATA_MTP" "$STRATA_DRAFTER") && [[ -n $value ]] &&
+                    printf '; the run config gets "drafting": "%s"' "$value")"
+        fi
         printf '+ verify setup generated run-<model>.sh; write %s/strata.env (%sSTRATA_RUN_SCRIPT) and %s/strata.service\n' \
             "$STRATA_ETC_DIR" "$( [[ $STRATA_MESSAGE_CACHE == true ]] && printf 'STRATA_CACHE_MESSAGE_BOUNDARY=1, ' )" "$UNIT_DIR"
         run systemctl enable strata.service
@@ -765,6 +914,7 @@ do_install() {
     checkout_local "$target"
     probe_setup_help
     run_setup
+    apply_drafting
     write_unit
     systemctl enable strata.service
     systemctl restart strata.service
@@ -779,6 +929,7 @@ apply_checkout() {
     checkout_local "$1"
     probe_setup_help
     run_setup
+    apply_drafting
     write_unit
     systemctl restart strata.service
     wait_ready
@@ -957,6 +1108,8 @@ fi
 STRATA_CONTEXT=${STRATA_CONTEXT:-65536}
 STRATA_PARALLEL=${STRATA_PARALLEL:-1}
 STRATA_KV=${STRATA_KV:-$(strata_kv_default "$STRATA_FAMILY")}
+STRATA_MTP=${STRATA_MTP:-auto}
+STRATA_DRAFTER=${STRATA_DRAFTER:-auto}
 STRATA_MESSAGE_CACHE=${STRATA_MESSAGE_CACHE:-false}
 STRATA_VISION=${STRATA_VISION:-no}
 STRATA_PORT=${STRATA_PORT:-8080}

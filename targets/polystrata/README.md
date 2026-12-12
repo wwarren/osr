@@ -111,6 +111,42 @@ message of a prompt of 8,192+ tokens, for agents that rewrite their last
 message. It is a Strata-engine setting, asked only for those families and
 refused for the others. Default `false`, as upstream.
 
+## Draft layer and drafter
+
+Most models guess a few words ahead with a small drafter, and the model checks
+the guesses in one pass. Two settings choose how; both default to `auto`, which
+passes nothing and keeps upstream's defaults:
+
+| Setting | Values | What it does |
+| --- | --- | --- |
+| `POLYSTRATA_MTP` | `auto`, `on`, `off` | The draft layer (MTP) or draft block. Upstream has it on wherever the model has one (about 6 GB more download for Qwen3.8-Flash-Next). `off` (setup's `--mtp off`) starts without it, frees about 1 GB of VRAM for the expert cache and skips its download, at the price of speed; upstream keeps that in the run config (`"mtp": false`). `on`, or `auto` after an `off` for the same family, passes `--mtp on`. Not for hy4-flash |
+| `POLYSTRATA_DRAFTER` | `auto`, `mtp`, `dflash2` | Which drafter guesses: `auto` is upstream's Auto rule (DFlash2 where the engine has it for the model and card, else the draft layer); `mtp` the model's draft layer; `dflash2` the DFlash2 drafter. Not with `POLYSTRATA_MTP=off` |
+
+`dflash2` exists for qwen, gyro, unsloth and coder (the Strata engine) and for
+qwen4 and qwen4-gsq; Swift and NVFP4 have none, and the other families only
+their own draft block. Upstream's model notes list DeepSeek V4 Flash, LFM2.5,
+Flint, Clover, MiniCPM-V and Kolibri as having none, so the engine guesses
+only from earlier text there and `POLYSTRATA_MTP` changes little. The installer passes `--drafter` to setup and writes the
+choice to the run config's `"drafting"` key, which the server reads at every
+start (upstream's `strata launch --drafting` and Models screen write the same
+key). On the Strata engine setup does not download a named DFlash2 drafter, so
+the installer then runs upstream's
+`strata drafting fetch --config <run config> --mode dflash2 --if-needed` as the
+`polystrata` account (about 1.2 GB from Hugging Face, packed to 0.5 GB); the
+Qwen4 drafter comes with setup. Going back to `auto` removes the `"drafting"`
+value the installer wrote. A failed fetch fails the run, which rolls back.
+
+Hy4-Flash keeps its own DFly2 drafter, on whenever its engine has one; both
+settings stay `auto` there. Change either on an existing CT with a rerun:
+
+```bash
+pct exec <id> -- env POLYSTRATA_DRAFTER=dflash2 bash /root/polystrata-target-deploy/install-target.sh
+pct exec <id> -- env POLYSTRATA_MTP=off bash /root/polystrata-target-deploy/install-target.sh
+```
+
+The provisioner does not ask for them; preset them, as above, or through the
+OSR installer's environment. Installs from before these settings run `auto`.
+
 ## Requirements
 
 Run as root on the Proxmox VE 9 **GPU host** with a downloaded amd64

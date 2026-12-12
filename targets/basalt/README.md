@@ -242,6 +242,29 @@ running model keeps serving, then rerun `install-target.sh` with the new
 settings. Router registration is the same as for any Basalt CT; add a
 `[model_sizes]` line for the alias.
 
+## Drafting
+
+Basalt drafts with the pack's own drafter by default. Two settings change it;
+both default to `auto`, which passes nothing:
+
+| Setting | Values | What it does |
+| --- | --- | --- |
+| `BASALT_MTP` | `auto`, `off` | `off` passes `--spec 0`: no draft tokens, on every pack architecture. It saves the drafter's VRAM, at the price of speed |
+| `BASALT_DRAFTER` | `auto`, `mtp`, `dflash2`, `dmtp` | Qwen4 (`qwen4exp`) packs only: which of the pack's drafters guesses (`--drafter`). The pack must hold it. Not with `BASALT_MTP=off` |
+
+The other architectures (DeepSeek V4.1, Hy4-flash, Gemma 4, GLM-5.3-Flash)
+have one drafter each, so the provisioner and installer refuse a
+`BASALT_DRAFTER` for them. A rerun with any new pack resets a saved drafter
+to `auto`, since even two Qwen4 packs may hold different drafters. Change
+either on an existing CT with a rerun:
+
+```bash
+pct exec <id> -- env BASALT_DRAFTER=dflash2 bash /root/basalt-target-deploy/install-target.sh
+```
+
+The provisioner does not ask for them; its summary shows them on the
+`Drafting` row. Installs from before these settings run `auto`.
+
 ## Compaction from clients
 
 Basalt's chat and Responses APIs are stateless: a client sends the active

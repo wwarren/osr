@@ -22,6 +22,7 @@ source <(awk '
     /^# End build and upgrade helpers\./ { capture=0 }
     capture { print }
 ' "$script_dir/install-target.sh")
+source "$script_dir/speculative.sh"
 for helper in valid_extra_args build_info fetch_llama_source build_llama_server install_bridge \
     write_build_info set_aside copy_aside restore_aside ensure_env_key target_healthy upgrade_unchanged \
     install_dashboard dashboard_port dashboard_healthy \
@@ -35,6 +36,97 @@ valid_extra_args '' || die 'empty flags rejected'
 ! valid_extra_args '--x;reboot' || die 'metacharacters accepted'
 ! valid_extra_args '$(id)' || die 'substitution accepted'
 pass 'LLAMA_EXTRA_ARGS validation'
+
+# Speculative decoding: the GGUF header reader and the flags it leads to.
+real_python=$(command -v python3)
+# make_gguf PATH ARCH BLOCKS TENSOR...: a header-only GGUF (v3) with a string,
+# a u32, an array and a float key, and the named tensors.
+make_gguf() {
+    "$real_python" - "$@" <<'PY'
+import struct, sys
+path, arch, blocks, *tensors = sys.argv[1:]
+def s(x):
+    b = x.encode()
+    return struct.pack("<Q", len(b)) + b
+kv = [("general.architecture", 8, s(arch)), (f"{arch}.block_count", 4, struct.pack("<I", int(blocks))),
+      ("general.tags", 9, struct.pack("<IQ", 8, 2) + s("a") + s("b")), ("x.scale", 6, struct.pack("<f", 1.0))]
+out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
+for key, kind, value in kv:
+    out += s(key) + struct.pack("<I", kind) + value
+for name in tensors:
+    out += s(name) + struct.pack("<I", 2) + struct.pack("<QQ", 4, 4) + struct.pack("<IQ", 0, 0)
+open(path, "wb").write(out)
+PY
+}
+spec=$tmp_root/spec; mkdir -p "$spec"
+make_gguf "$spec/mtp.gguf" glm4moe 4 blk.0.attn_q.weight blk.3.nextn.eh_proj.weight
+make_gguf "$spec/plain.gguf" llama 4 blk.0.attn_q.weight
+make_gguf "$spec/small.gguf" llama 2 blk.0.attn_q.weight
+make_gguf "$spec/dflash.gguf" dflash 2 fc.weight
+make_gguf "$spec/early.gguf" glm4moe 4 blk.1.nextn.eh_proj.weight
+make_gguf "$spec/big-00001-of-00002.gguf" qwen3next 4 blk.0.attn_q.weight
+make_gguf "$spec/big-00002-of-00002.gguf" qwen3next 4 blk.3.nextn.eh_proj.weight
+printf 'junk' > "$spec/junk.gguf"
+# shellcheck disable=SC2034  # read by the sourced gguf_spec_kind
+GGUF_PYTHON=$real_python
+for kind_case in 'mtp mtp' 'plain plain' 'dflash dflash' 'early plain' 'big-00001-of-00002 mtp'; do
+    read -r file want <<< "$kind_case"
+    [[ $(gguf_spec_kind "$spec/$file.gguf") == "$want" ]] || die "gguf_spec_kind $file: $(gguf_spec_kind "$spec/$file.gguf")"
+done
+[[ -z $(gguf_spec_kind "$spec/junk.gguf") && -z $(gguf_spec_kind "$spec/missing.gguf") ]] || die 'a non-GGUF was read'
+spec_case() {  # MTP DRAFTER MAIN DRAFT EXPECTED (FAIL: refused)
+    local got
+    got=$(LLAMA_MTP=$1 LLAMA_DRAFTER=$2 MODEL_PATH=$3 LLAMA_DRAFT_MODEL=$4 llama_spec_args 2>/dev/null) || got=FAIL
+    [[ $got == "$5" ]] || die "llama_spec_args $1 $2 ${3##*/} ${4##*/}: '$got', want '$5'"
+}
+spec_case auto auto "$spec/mtp.gguf" '' '--spec-type draft-mtp'
+spec_case on auto "$spec/mtp.gguf" '' '--spec-type draft-mtp'
+spec_case auto auto "$spec/big-00001-of-00002.gguf" '' '--spec-type draft-mtp'
+spec_case auto auto "$spec/plain.gguf" '' ''
+spec_case off auto "$spec/mtp.gguf" '' ''
+spec_case off auto "$spec/plain.gguf" "$spec/small.gguf" ''
+spec_case auto auto "$spec/plain.gguf" "$spec/small.gguf" "--spec-draft-model $spec/small.gguf --spec-type draft-simple"
+spec_case auto draft "$spec/mtp.gguf" "$spec/dflash.gguf" "--spec-draft-model $spec/dflash.gguf"
+spec_case auto mtp "$spec/plain.gguf" "$spec/mtp.gguf" "--spec-draft-model $spec/mtp.gguf"
+spec_case on auto "$spec/plain.gguf" '' FAIL
+spec_case auto mtp "$spec/plain.gguf" '' FAIL
+spec_case auto draft "$spec/mtp.gguf" '' FAIL
+spec_case auto draft "$spec/plain.gguf" "$spec/junk.gguf" FAIL
+spec_case auto draft "$spec/plain.gguf" "$spec/missing.gguf" FAIL
+spec_case auto auto "$spec/missing.gguf" '' ''
+spec_case on auto "$spec/missing.gguf" '' FAIL
+spec_case auto mtp "$spec/missing.gguf" '' FAIL
+out=$(LLAMA_MTP=auto LLAMA_DRAFTER=auto MODEL_PATH=$spec/missing.gguf LLAMA_DRAFT_MODEL='' llama_spec_args 2>&1)
+[[ $out == *'is not there yet, so its MTP layer was not checked'* && $out == *'checks it when started'* ]] || die "missing GGUF note: $out"
+valid_llama_mtp auto && valid_llama_mtp off && ! valid_llama_mtp yes || die 'LLAMA_MTP validation'
+valid_llama_drafter draft && ! valid_llama_drafter dflash2 || die 'LLAMA_DRAFTER validation'
+unset GGUF_PYTHON
+pass 'speculative decoding: GGUF MTP layers (also split), draft models, and every refusal'
+
+# The service makes the decision again at start, including after a model was
+# staged later or replaced at the same path. The recorded install-time flags
+# are deliberately empty here.
+fake_server=$tmp_root/fake-llama-server
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@"\n' > "$fake_server"
+chmod +x "$fake_server"
+late=$spec/staged.gguf
+launch() {
+    MODEL_PATH=$late MODEL_ALIAS=test:latest CONTEXT_SIZE=8192 PARALLEL_SLOTS=1 THREADS=4 \
+        GPU_LAYERS=0 LLAMA_MTP=${1:-auto} LLAMA_DRAFTER=auto LLAMA_DRAFT_MODEL='' LLAMA_SPEC_ARGS='' \
+        LLAMA_EXTRA_ARGS='--flash-attn on' \
+        LLAMA_SERVER_BIN=$fake_server GGUF_PYTHON=$real_python \
+        bash "$script_dir/llama-server-launch.sh"
+}
+make_gguf "$late" glm4moe 4 blk.3.nextn.eh_proj.weight
+out=$(launch) || die 'service launcher failed for a newly staged MTP GGUF'
+[[ $out == *'--spec-type'* && $out == *'draft-mtp'* && $out == *'--metrics'* ]] &&
+    grep -qx -- '--flash-attn' <<< "$out" && grep -qx -- 'on' <<< "$out" || die "staged MTP flags: $out"
+out=$(launch off) || die 'service launcher failed with drafting off'
+[[ $out != *'--spec-type'* ]] || die "LLAMA_MTP=off drafted: $out"
+make_gguf "$late" llama 4 blk.0.attn_q.weight
+out=$(launch) || die 'service launcher failed for the replacement plain GGUF'
+[[ $out != *'--spec-type'* && $out == *'--slots'* ]] || die "plain GGUF retained speculative flags: $out"
+pass 'service start resolves auto from the current GGUF, including a later staged model'
 
 TARGET_ROOT=$tmp_root/h; mkdir -p "$TARGET_ROOT"
 printf 'requested_ref=v1\nresolved_commit=abc\nbackend=cpu\n' > "$TARGET_ROOT/build-info.txt"
@@ -205,7 +297,7 @@ printf 'GGUF' > "$model_fixture/second.gguf"
 ln -s "$model_fixture" "$model_fixture/via"
 reconfigure() {
     env -i "PATH=$bin:/usr/bin:/bin" TARGET_ROOT="$tmp_root/opt" TARGET_ETC="$tmp_root/etc" \
-        SYSTEMD_RUN_DIR="$tmp_root/run" OS_RELEASE_FILE="$tmp_root/os-release" \
+        TARGET_UNITS="$tmp_root/units" SYSTEMD_RUN_DIR="$tmp_root/run" OS_RELEASE_FILE="$tmp_root/os-release" \
         FAKE_ACTIVE_RC="${FAKE_ACTIVE_RC:-0}" FAKE_HEALTH="${FAKE_HEALTH:-ok}" \
         UPGRADE_HEALTH_TIMEOUT=10 "$@" bash "$script_dir/install-target.sh" --reconfigure
 }
@@ -312,7 +404,7 @@ for file in dashboard.py monitor.html; do
     cmp -s "$script_dir/$file" "$tmp_root/opt/dashboard/$file" || die "dashboard $file not installed"
 done
 cmp -s "$script_dir/llama-dashboard.service" "$tmp_root/units/llama-dashboard.service" || die 'dashboard unit not installed'
-grep -q -- '--metrics --slots' "$tmp_root/units/llama-server.service" || die 'llama-server does not serve the metrics and slots'
+grep -q -- '--metrics --slots' "$script_dir/llama-server-launch.sh" || die 'llama-server does not serve the metrics and slots'
 grep -q 'venv-python -m py_compile .*/opt/dashboard/dashboard.py' "$log" || die 'dashboard.py not compiled'
 grep -q 'systemctl enable llama-dashboard.service' "$log" || die 'a new dashboard was not enabled'
 grep -q 'systemctl restart llama-dashboard.service' "$log" || die 'a new dashboard was not started on a running target'
@@ -642,5 +734,74 @@ out=$(rebuild 2>&1) && die 'a CUDA rebuild on a host without NVIDIA was accepted
 [[ $out == *'sees no NVIDIA driver'*'BACKEND=vulkan|cpu'* ]] || die "no NVIDIA: $out"
 grep -q 'cmake' "$log" && die 'built without an NVIDIA driver'
 pass 'rebuild checks the GPU first: user-space mismatch, an old host driver, no NVIDIA at all'
+
+# Speculative decoding on an upgrade: an older target keeps running without it.
+make_install
+out=$(upgrade 2>&1) || die "upgrade adding the speculative keys failed: $out"
+for line in LLAMA_MTP=off LLAMA_DRAFTER=auto LLAMA_DRAFT_MODEL= LLAMA_SPEC_ARGS=; do
+    grep -qx "$line" "$tmp_root/etc/llama-server.env" || die "upgrade did not add $line: $(cat "$tmp_root/etc/llama-server.env")"
+done
+grep -q 'ExecStart=/opt/llama-target/bin/llama-server-launch.sh' "$tmp_root/units/llama-server.service" || die 'the unit lacks the runtime launcher'
+[[ -f $tmp_root/opt/bin/speculative.sh && -x $tmp_root/opt/bin/llama-server-launch.sh ]] || die 'upgrade did not install the runtime drafting helpers'
+pass 'an upgrade adds LLAMA_MTP=off and installs the runtime drafting launcher'
+
+# Speculative decoding on a reconfigure: the GGUF's MTP layer, a draft model,
+# back to auto, off; a choice the GGUF cannot meet changes nothing; an older
+# env file with nothing else changed stays a no-op.
+reconfigure_install
+: > "$log"
+out=$(reconfigure 2>&1) || die "legacy reconfigure failed: $out"
+[[ $out == *'unchanged; nothing to do'* ]] || die "an env file without the speculative keys was changed: $out"
+make_gguf "$model_fixture/model.gguf" glm4moe 4 blk.0.attn_q.weight blk.3.nextn.eh_proj.weight
+make_gguf "$model_fixture/draft.gguf" llama 2 blk.0.attn_q.weight
+spec_reconfigure() { reconfigure GGUF_PYTHON="$real_python" "$@"; }
+# A target not yet upgraded runs a unit without the launcher (make_install's
+# 'old unit'): drafting would be ignored there, so it is refused before
+# anything changes, and the refusal says to upgrade first. Off still works.
+: > "$log"
+out=$(spec_reconfigure LLAMA_MTP=auto 2>&1) && die 'drafting was accepted on a unit without the launcher'
+[[ $out == *'without the speculative-decoding launcher'* && $out == *'--upgrade first'* ]] || die "old unit message: $out"
+settings_unchanged || die 'a refused drafting reconfigure changed the settings'
+grep -q 'systemctl restart' "$log" && die 'a refused drafting reconfigure restarted the services'
+out=$(spec_reconfigure LLAMA_MTP=on LLAMA_DRAFTER=draft LLAMA_DRAFT_MODEL_URL=https://huggingface.co/org/repo/resolve/main/d.gguf 2>&1) &&
+    die 'a draft model was accepted on a unit without the launcher'
+[[ $out == *'--upgrade first'* ]] || die "old unit draft message: $out"
+[[ ! -e $model_fixture/d.gguf && ! -e $model_fixture/d.gguf.part ]] || die 'a refused drafting reconfigure downloaded the draft model'
+grep -q '^curl ' "$log" && die 'a refused drafting reconfigure fetched something'
+out=$(spec_reconfigure LLAMA_MTP=off CONTEXT_SIZE=16384 2>&1) || die "an off reconfigure on the old unit failed: $out"
+grep -qx 'CONTEXT_SIZE=16384' "$tmp_root/etc/llama-server.env" || die 'the off reconfigure on the old unit was not applied'
+# The launcher alone is not enough: the unit must start it.
+reconfigure_install
+cp "$script_dir/llama-server-launch.sh" "$script_dir/speculative.sh" "$tmp_root/opt/bin/"
+chmod 0755 "$tmp_root/opt/bin/llama-server-launch.sh"
+out=$(spec_reconfigure LLAMA_MTP=auto 2>&1) && die 'drafting was accepted with the launcher but the old unit'
+[[ $out == *'--upgrade first'* ]] || die "launcher without the unit: $out"
+# An upgraded target (the launcher and the unit that starts it) takes them.
+cp "$script_dir/llama-server.service" "$tmp_root/units/llama-server.service"
+pass 'reconfigure refuses drafting on a target whose unit predates the launcher, before downloading or writing'
+out=$(spec_reconfigure LLAMA_MTP=auto 2>&1) || die "MTP reconfigure failed: $out"
+grep -qx 'LLAMA_SPEC_ARGS=--spec-type draft-mtp' "$tmp_root/etc/llama-server.env" || die "MTP not applied: $(cat "$tmp_root/etc/llama-server.env")"
+grep -qx 'LLAMA_MTP=auto' "$tmp_root/etc/llama-server.env" || die 'LLAMA_MTP not recorded'
+[[ $out == *'Speculative decoding: --spec-type draft-mtp'* && $out == *'the target is healthy'* ]] || die "MTP reconfigure output: $out"
+out=$(spec_reconfigure LLAMA_DRAFTER=draft LLAMA_DRAFT_MODEL="$model_fixture/draft.gguf" 2>&1) || die "draft reconfigure failed: $out"
+grep -qx "LLAMA_SPEC_ARGS=--spec-draft-model $model_fixture/draft.gguf --spec-type draft-simple" "$tmp_root/etc/llama-server.env" ||
+    die "draft model not applied: $(cat "$tmp_root/etc/llama-server.env")"
+out=$(spec_reconfigure 2>&1) || die "kept draft reconfigure failed: $out"
+[[ $out == *'unchanged; nothing to do'* ]] || die "the recorded draft model did not stay: $out"
+out=$(spec_reconfigure LLAMA_DRAFTER=auto LLAMA_DRAFT_MODEL=none 2>&1) || die "back to auto failed: $out"
+grep -qx 'LLAMA_SPEC_ARGS=--spec-type draft-mtp' "$tmp_root/etc/llama-server.env" && grep -qx 'LLAMA_DRAFT_MODEL=' "$tmp_root/etc/llama-server.env" ||
+    die "auto without a draft model: $(cat "$tmp_root/etc/llama-server.env")"
+cp "$tmp_root/etc/llama-server.env" "$tmp_root/server-spec"
+out=$(spec_reconfigure LLAMA_MTP=off LLAMA_DRAFTER=mtp 2>&1) && die 'LLAMA_MTP=off with LLAMA_DRAFTER=mtp was accepted'
+[[ $out == *'needs speculative decoding: LLAMA_MTP=off starts without a drafter'* ]] || die "off/mtp message: $out"
+make_gguf "$model_fixture/model.gguf" llama 4 blk.0.attn_q.weight
+out=$(spec_reconfigure LLAMA_MTP=on 2>&1) && die 'LLAMA_MTP=on without an MTP layer was accepted'
+[[ $out == *'has no MTP layer and no LLAMA_DRAFT_MODEL is set'* ]] || die "on without MTP: $out"
+cmp -s "$tmp_root/etc/llama-server.env" "$tmp_root/server-spec" || die 'a refused speculative setting changed the env file'
+out=$(spec_reconfigure LLAMA_MTP=off 2>&1) || die "off reconfigure failed: $out"
+grep -qx 'LLAMA_SPEC_ARGS=' "$tmp_root/etc/llama-server.env" && grep -qx 'LLAMA_MTP=off' "$tmp_root/etc/llama-server.env" ||
+    die "off not applied: $(cat "$tmp_root/etc/llama-server.env")"
+printf 'GGUF' > "$model_fixture/model.gguf"; rm -f "$model_fixture/draft.gguf"
+pass 'reconfigure applies the MTP layer, a draft model, auto and off; refuses what the GGUF cannot do; leaves older targets alone'
 
 printf '%s upgrade cases passed. No system files, builds or services were touched.\n' "$passed"

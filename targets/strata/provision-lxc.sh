@@ -54,6 +54,14 @@ Optional: CT_HOSTNAME=strata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536,
           STRATA_MESSAGE_CACHE=<asked, default false; Qwen3.8-Flash-Next
                     families only> (true: checkpoint a long conversation
                     before its last message, for agents that rewrite it),
+          STRATA_MTP=auto (drafting: auto keeps setup's default, on wherever
+                    the model has a drafter; off frees about 1 GB of VRAM and
+                    skips the MTP download, at the price of speed; on turns it
+                    back on),
+          STRATA_DRAFTER=auto (which drafter: auto, or the family's in
+                    families.sh: mtp, dflash2 for qwen, gyro, unsloth, coder
+                    and inkling-2-mini, dfly2 for hy4-flash's SQ sizes; not
+                    with STRATA_MTP=off),
           STRATA_VISION=no, STRATA_PORT=8080 (or 11434),
           STRATA_READY_TIMEOUT=900, STRATA_ALLOW_NO_KEY=false.
 
@@ -203,6 +211,8 @@ STRATA_CONTEXT=${STRATA_CONTEXT:-65536}
 STRATA_PARALLEL=${STRATA_PARALLEL:-1}
 STRATA_KV=${STRATA_KV:-}
 STRATA_MESSAGE_CACHE=${STRATA_MESSAGE_CACHE:-}
+STRATA_MTP=${STRATA_MTP:-auto}
+STRATA_DRAFTER=${STRATA_DRAFTER:-auto}
 STRATA_VISION=${STRATA_VISION:-no}
 STRATA_PORT=${STRATA_PORT:-8080}
 STRATA_READY_TIMEOUT=${STRATA_READY_TIMEOUT:-900}
@@ -345,6 +355,16 @@ fi
 [[ $STRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'STRATA_MESSAGE_CACHE must be true or false.'
 [[ $STRATA_MESSAGE_CACHE == false || $strata_engine == flash || -z $strata_engine ]] ||
     die "STRATA_MESSAGE_CACHE=true is a Qwen3.8-Flash-Next engine setting; the $STRATA_FAMILY family runs on another engine."
+# Drafting and the drafter: not asked (auto keeps Strata's own choice, as
+# PolyStrata's); the guest checks them again against its checkout's setup.sh.
+strata_mtp_formats=$(strata_mtp_choices "$STRATA_FAMILY")
+[[ " $strata_mtp_formats " == *" $STRATA_MTP "* ]] ||
+    die "STRATA_MTP=$STRATA_MTP does not fit the $STRATA_FAMILY family; choose one of: $strata_mtp_formats."
+strata_drafters=$(strata_drafter_choices "$STRATA_FAMILY" "$STRATA_MODEL")
+[[ " $strata_drafters " == *" $STRATA_DRAFTER "* ]] ||
+    die "STRATA_DRAFTER=$STRATA_DRAFTER does not fit $STRATA_FAMILY $STRATA_MODEL; choose one of: $strata_drafters."
+[[ $STRATA_MTP != off || $STRATA_DRAFTER == auto ]] ||
+    die "STRATA_DRAFTER=$STRATA_DRAFTER needs drafting on: STRATA_MTP=off starts without any drafter."
 
 ostype=debian
 [[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
@@ -399,6 +419,7 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Model' "$STRATA_FAMILY $STRATA_MODEL ($( strata_family_title "$STRATA_FAMILY" 2>/dev/null || printf 'not in families.sh' ))${strata_ram_gb:+, about $strata_ram_gb GB of RAM}"
 pve_row 'Server' "context $STRATA_CONTEXT, parallel $STRATA_PARALLEL, KV cache $STRATA_KV, message cache $STRATA_MESSAGE_CACHE, port $STRATA_PORT"
+pve_row 'Drafting' "draft layer $STRATA_MTP, drafter $STRATA_DRAFTER"
 pve_confirm "Create Strata CT $CT_ID?"
 (umask 022; run "${create[@]}")
 # Strata pins tens of GiB of model memory. systemd's LimitMEMLOCK must be
@@ -450,6 +471,7 @@ nvidia_lxc_install_guest "$CT_ID" "$NVIDIA_DRIVER_VERSION" /root/strata-target-d
 run pct exec "$CT_ID" -- env "STRATA_REF=$STRATA_REF" "STRATA_COMMIT=$STRATA_COMMIT" \
     "STRATA_MODEL=$STRATA_MODEL" "STRATA_FAMILY=$STRATA_FAMILY" \
     "STRATA_CONTEXT=$STRATA_CONTEXT" "STRATA_PARALLEL=$STRATA_PARALLEL" "STRATA_KV=$STRATA_KV" "STRATA_MESSAGE_CACHE=$STRATA_MESSAGE_CACHE" \
+    "STRATA_MTP=$STRATA_MTP" "STRATA_DRAFTER=$STRATA_DRAFTER" \
     "STRATA_VISION=$STRATA_VISION" "STRATA_PORT=$STRATA_PORT" \
     "STRATA_READY_TIMEOUT=$STRATA_READY_TIMEOUT" "STRATA_ALLOW_NO_KEY=$STRATA_ALLOW_NO_KEY" \
     bash /root/strata-target-deploy/install-target.sh

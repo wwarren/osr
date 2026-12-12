@@ -11,9 +11,9 @@ Group=llama-target
 WorkingDirectory=/var/lib/llama-target
 EnvironmentFile=/etc/llama-target/llama-server.env
 ExecStartPre=/usr/bin/test -r ${MODEL_PATH}
-# $LLAMA_EXTRA_ARGS (unbraced) is split into separate arguments; empty adds none.
-# --metrics and --slots feed the monitor dashboard; both stay on loopback.
-ExecStart=/opt/llama-target/bin/llama-server --host 127.0.0.1 --port 8081 --model ${MODEL_PATH} --alias ${MODEL_ALIAS} --ctx-size ${CONTEXT_SIZE} --parallel ${PARALLEL_SLOTS} --threads ${THREADS} --n-gpu-layers ${GPU_LAYERS} --jinja --metrics --slots $LLAMA_EXTRA_ARGS
+# The launcher checks the current GGUF for an MTP layer each time the service
+# starts. --metrics and --slots feed the monitor dashboard on loopback.
+ExecStart=/opt/llama-target/bin/llama-server-launch.sh
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=120

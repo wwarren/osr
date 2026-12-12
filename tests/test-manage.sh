@@ -2281,17 +2281,26 @@ assert_eq "LiteLLM gets no deployment for them" "$yaml_before" "$(cat "$LITELLM_
 assert_eq "they are not model servers" "" "$(get_servers | grep 8188 || true)"
 assert_contains "list names them" 'ComfyUI image servers: http://10.0.0.30:8188, http://10.0.0.31:8188' "$(cmd_list false)"
 assert_eq "the configuration still validates" "" "$(validate_config)"
+assert_fail "a URL with a path is refused" cmd_set_comfyui http://10.0.0.30:8188/prompt
+assert_fail "a URL is required" cmd_set_comfyui ''
+cmd_set_comfyui --off >/dev/null 2>&1
+assert_eq "--off clears them" "" "$(env_get COMFYUI_SERVERS)"
+assert_not_contains "list no longer names them" 'ComfyUI image servers' "$(cmd_list false)"
+reset_repo
+
+describe cmd_add_comfyui
+reset_repo
+cmd_add_comfyui http://10.0.0.30:8188/ >/dev/null 2>&1
+assert_eq "the first one starts the list, without its slash" 'http://10.0.0.30:8188' "$(env_get COMFYUI_SERVERS)"
+cmd_set_comfyui 'http://10.0.0.30:8188,http://10.0.0.31:8188' >/dev/null 2>&1
 cmd_add_comfyui http://10.0.0.32:8188 >/dev/null 2>&1
 assert_eq "add-comfyui appends" 'http://10.0.0.30:8188,http://10.0.0.31:8188,http://10.0.0.32:8188' "$(env_get COMFYUI_SERVERS)"
 CHANGED=false
 assert_contains "adding one already there changes nothing" 'unchanged' "$(cmd_add_comfyui http://10.0.0.31:8188/ 2>&1)"
 assert_eq "and does not mark the config changed" false "$CHANGED"
-assert_fail "a URL with a path is refused" cmd_set_comfyui http://10.0.0.30:8188/prompt
-assert_fail "a URL is required" cmd_set_comfyui ''
 assert_fail "add-comfyui needs a URL" cmd_add_comfyui ''
-cmd_set_comfyui --off >/dev/null 2>&1
-assert_eq "--off clears them" "" "$(env_get COMFYUI_SERVERS)"
-assert_not_contains "list no longer names them" 'ComfyUI image servers' "$(cmd_list false)"
+assert_fail "a URL with a path is refused" cmd_add_comfyui http://10.0.0.33:8188/prompt
+assert_eq "and the list is left as it was" 'http://10.0.0.30:8188,http://10.0.0.31:8188,http://10.0.0.32:8188' "$(env_get COMFYUI_SERVERS)"
 reset_repo
 kv_set "$ENV_FILE" COMFYUI_SERVERS 'http://10.0.0.30:8188,ftp://x'
 assert_contains "validate_config refuses a bad ComfyUI URL" "COMFYUI_SERVERS: 'ftp://x' is not a root URL" "$(validate_config)"

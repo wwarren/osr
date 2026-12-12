@@ -224,6 +224,20 @@ has 'only with a colibri from before 2026-12'
 plan COLIBRI_DASHBOARD=false
 has 'COLIBRI_DASHBOARD=false'; has 'none (API only)'; lacks 'Dashboard: the tested'
 reject 'COLIBRI_DASHBOARD must be true or false' COLIBRI_DASHBOARD=yes
+# Drafting: auto by default; on or off reaches the guest for a model with a
+# switch, and is refused for a model without one.
+plan COLIBRI_MODEL_ID=bonsai-27b
+has 'COLIBRI_MTP=auto'; has 'MTP head auto'
+plan COLIBRI_MODEL_ID=bonsai-27b COLIBRI_MTP=off
+has 'COLIBRI_MTP=off'; has 'MTP head off (Q36_MTP=0)'
+plan COLIBRI_MODEL_ID=glm-5.2 COLIBRI_MTP=on ROOTFS_GB=500
+has 'MTP head on (DRAFT=1)'
+plan COLIBRI_MODEL_ID=qwen36-35b
+lacks 'MTP head'
+plan COLIBRI_MODEL_ID=none COLIBRI_MTP=off
+has 'COLIBRI_MTP=off'
+reject 'has no drafting switch this target sets' COLIBRI_MODEL_ID=qwen36-35b COLIBRI_MTP=on
+reject 'COLIBRI_MTP must be auto, on or off' COLIBRI_MTP=yes
 plan COLIBRI_HOST=127.0.0.1 COLIBRI_ALLOWED_HOST=colibri.internal,192.0.2.80 COLIBRI_PORT=11434
 has 'COLIBRI_HOST=127.0.0.1'; has 'COLIBRI_ALLOWED_HOST=colibri.internal\,192.0.2.80'
 has 'COLIBRI_PORT=11434'; has 'host 127.0.0.1, port 11434'

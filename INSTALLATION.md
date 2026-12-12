@@ -144,6 +144,15 @@ a card it cannot read yet. It then asks about Strata's message cache
 message of a long conversation, for agents that rewrite it. A Strata window of
 8192 or less keeps a 16-bit cache, so neither is asked.
 
+**Drafting.** Strata, PolyStrata, llama.cpp, Basalt and Colibri can draft a
+few tokens ahead with a model's MTP layer or a drafter. The installer does
+not ask: each defaults to `auto` (the engine's own choice). Preset
+`STRATA_MTP`/`STRATA_DRAFTER`, `POLYSTRATA_MTP`/`POLYSTRATA_DRAFTER`,
+`LLAMA_MTP`/`LLAMA_DRAFTER`/`LLAMA_DRAFT_MODEL`/`LLAMA_DRAFT_MODEL_URL`,
+`BASALT_MTP`/`BASALT_DRAFTER` or `COLIBRI_MTP` in the environment and they
+reach that target's provisioner only; each target's README has a drafting
+section with the values its models take.
+
 **Host drivers.** Before creating CTs, the installer checks for a working
 driver for each chosen card and once for the NVIDIA-only targets. If one is
 missing, [tools/setup-host-gpu.sh](tools/setup-host-gpu.sh) identifies the card

@@ -52,6 +52,10 @@ def git(repo, *args, binary=False):
     return out if binary else out.decode("utf-8")
 
 
+# COLIBRI_MODEL_MTP: the engine switch, by the family (colibri's engine) that reads it.
+MTP_SWITCH_FAMILY = {"": None, "Q36_MTP": "qwen36", "Q38_MTP": "qwen38", "DRAFT": "glm"}
+
+
 def check(condition, message):
     if not condition:
         raise SystemExit(f"FAIL {message}")
@@ -184,6 +188,14 @@ def main():
               f"{model_id}: includes {fields.get('INCLUDE')} != catalog {entry.include}")
         check(fields.get("EXCLUDE", "").split() == list(entry.exclude),
               f"{model_id}: excludes {fields.get('EXCLUDE')} != catalog {entry.exclude}")
+        # COLIBRI_MTP=on|off sets the engine's own switch: the one its family reads.
+        switch = fields.get("MTP", "")
+        check(switch in MTP_SWITCH_FAMILY, f"{model_id}: unknown drafting switch {switch!r}")
+        if switch:
+            check(entry.family == MTP_SWITCH_FAMILY[switch],
+                  f"{model_id}: {switch} is the {MTP_SWITCH_FAMILY[switch]} engine's switch; the model runs on {entry.family}")
+        check(not any("mtp" in path.lower() for path in entry.include) or switch,
+              f"{model_id}: downloads an MTP head but has no COLIBRI_MODEL_MTP switch")
         post = ",".join(f"{tool}:{creates}" for tool, creates in entry.post_install)
         check(fields.get("POST", "") == post, f"{model_id}: post-download step {fields.get('POST')} != catalog {post}")
         # install-target.sh runs it as upstream's setup does: python3
@@ -195,6 +207,24 @@ def main():
                   f"c/tools/{tool}.py imports beyond the standard library: {sorted(imported - set(sys.stdlib_module_names))}")
             check("sys.argv" in source or "argparse" in source, f"c/tools/{tool}.py no longer takes the model folder")
     check("$(LIBEXECDIR)/tools/" in install, "make install no longer installs tools/ (the post-download steps)")
+    # The drafting switches mtp_env writes: each its engine's own (coli_env.h
+    # warns about another engine's), unset is the engine's automatic choice, 0
+    # turns drafting off and 1 asks for it.
+    env_table = show("c/coli_env.h")
+    for name, engine in (("Q36_MTP", "CE_QWEN"), ("Q38_MTP", "CE_QWEN38"), ("DRAFT", "CE_COLIBRI")):
+        row = re.search(rf'\{{"{name}",\s*CE_[A-Z]+\s*,\s*([A-Z0-9_| ]+?)\s*,', env_table)
+        engines = [part.strip() for part in row.group(1).split("|")] if row else None
+        check(engines == [engine], f"{name} is no longer read by {engine} alone: {engines}")
+    q36 = show("c/qwen36_mtp.h")
+    check('return (!path || !*path) && m->c.n_experts <= 0 && mt_has(m, "mtp.fc.weight");' in q36
+          and '(!autod && (!path || strcmp(path, "1")))' in q36,
+          "Q36_MTP no longer means unset = auto for a dense model with a head, 1 = on, anything else off")
+    check('if(!q38_env_bool("Q38_MTP",1))return;' in show("c/qwen38_core.h")
+          and "Q38_MTP=1 drafts anyway" in show("c/qwen38.c"),
+          "Q38_MTP no longer means default on (with CUDA gates), 0 off, 1 past the gates")
+    glm = show("c/colibri.c")
+    check('g_draft = getenv("DRAFT")?atoi(getenv("DRAFT")):-1;' in glm and "if(g_draft<0){" in glm,
+          "DRAFT no longer means unset = auto (the MTP head where it helps), 0 off")
     # The dashboard (COLIBRI_DASHBOARD) was colibri's web/ app, built with npm
     # and served by coli serve at /. Since 2026-12 colibri has no web/: its chat
     # UI is ui/ (no build), a server of its own beside the gateway (coli ui /
@@ -235,7 +265,7 @@ def main():
         check(name in announced, f"router.ini's {name} is not an id colibri announces")
     print(f"PASS colibri {expected}: build layout, serve flags, key, Host guard, GPU run flags, "
           f"the {len(listed)} catalog models (grouped) and their downloader, image launch, "
-          f"/v1/models and {len(sized)} sized ids match the target")
+          f"the drafting switches, /v1/models and {len(sized)} sized ids match the target")
 
 
 if __name__ == "__main__":

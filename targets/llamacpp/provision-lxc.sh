@@ -50,7 +50,11 @@ Optional: CT_HOSTNAME=llama-target, BRIDGE=vmbr0, GATEWAY, NAMESERVER, VLAN_TAG,
            MODEL_QUANTIZATION=unknown, MODEL_CAPABILITIES=completion,
            CUDA_ARCHITECTURES=auto, CUDA_COMPILER=<optional-path-inside-CT>,
            CPU_TARGET=auto|native|portable (see install-target.sh --help),
-           MODEL_DOWNLOAD_URL=<direct-public-Hugging-Face-GGUF-URL>.
+           MODEL_DOWNLOAD_URL=<direct-public-Hugging-Face-GGUF-URL>,
+           LLAMA_MTP=auto|on|off (speculative decoding with the GGUF's MTP
+           layer; auto: when it has one), LLAMA_DRAFTER=auto|mtp|draft,
+           LLAMA_DRAFT_MODEL=<draft .gguf path>, LLAMA_DRAFT_MODEL_URL=<direct
+           public Hugging Face GGUF URL> (see install-target.sh --help).
 
 --create-only explicitly skips the guest installer (the default), overriding
 INSTALL_TARGET=1 or --install-target. Prepare host-matched NVIDIA userspace
@@ -72,7 +76,8 @@ variables are applied; omitted settings retain their installed values. Supported
 settings: MODEL_ALIAS, MODEL_PATH, MODEL_DOWNLOAD_URL, CONTEXT_SIZE,
 PARALLEL_SLOTS, THREADS, GPU_LAYERS, MODEL_PARAMETER_SIZE, MODEL_FAMILY,
 MODEL_QUANTIZATION, MODEL_CAPABILITIES, REQUEST_TIMEOUT_SECONDS,
-LLAMA_EXTRA_ARGS. BACKEND may be supplied
+LLAMA_EXTRA_ARGS, LLAMA_MTP, LLAMA_DRAFTER, LLAMA_DRAFT_MODEL (none removes it),
+LLAMA_DRAFT_MODEL_URL. BACKEND may be supplied
 only to verify the installed backend. Use --upgrade in the CT to change builds.
 Creation makes an unprivileged CT. No host drivers or host configuration change.
 USAGE
@@ -546,7 +551,7 @@ if (( reconfigure )); then
         [[ ! -v $name ]] || die "$name changes CT hardware; --reconfigure accepts guest model settings only. Use pct set or pct resize for CT changes."
     done
     source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-    files=(install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example bridge.env.example dashboard.py monitor.html llama-dashboard.service)
+    files=(install-target.sh bridge.py requirements.txt speculative.sh llama-server-launch.sh llama-server.service llama-ollama-bridge.service llama-server.env.example bridge.env.example dashboard.py monitor.html llama-dashboard.service)
     for file in "${files[@]}"; do [[ -r $source_dir/$file ]] || die "Missing deployment file: $source_dir/$file"; done
     if (( ! dry_run )); then
         [[ $EUID -eq 0 ]] || die 'Run as root on the intended PVE host.'
@@ -562,7 +567,8 @@ if (( reconfigure )); then
     fi
     ensure_ct_tags "$CT_ID" ai ai-model osr-target llamacpp
     guest_env=(env NONINTERACTIVE=true)
-    for name in BACKEND MODEL_ALIAS MODEL_PATH MODEL_DOWNLOAD_URL CONTEXT_SIZE PARALLEL_SLOTS THREADS GPU_LAYERS MODEL_PARAMETER_SIZE MODEL_FAMILY MODEL_QUANTIZATION MODEL_CAPABILITIES REQUEST_TIMEOUT_SECONDS LLAMA_EXTRA_ARGS UPGRADE_HEALTH_TIMEOUT; do
+    for name in BACKEND MODEL_ALIAS MODEL_PATH MODEL_DOWNLOAD_URL CONTEXT_SIZE PARALLEL_SLOTS THREADS GPU_LAYERS MODEL_PARAMETER_SIZE MODEL_FAMILY MODEL_QUANTIZATION MODEL_CAPABILITIES REQUEST_TIMEOUT_SECONDS LLAMA_EXTRA_ARGS \
+            LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL UPGRADE_HEALTH_TIMEOUT; do
         if [[ -v $name ]]; then guest_env+=("$name=${!name}"); fi
     done
     run() {
@@ -608,12 +614,27 @@ CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES:-auto}
 CUDA_COMPILER=${CUDA_COMPILER:-}
 LLAMA_EXTRA_ARGS=${LLAMA_EXTRA_ARGS:-}
 CPU_TARGET=${CPU_TARGET:-auto}
+LLAMA_MTP=${LLAMA_MTP:-auto}
+LLAMA_DRAFTER=${LLAMA_DRAFTER:-auto}
+LLAMA_DRAFT_MODEL=${LLAMA_DRAFT_MODEL:-}
+LLAMA_DRAFT_MODEL_URL=${LLAMA_DRAFT_MODEL_URL:-}
 
 configure_gpu_devices
 for name in BUILD_JOBS CONTEXT_SIZE PARALLEL_SLOTS THREADS; do positive_int "$name" "${!name}"; done
 [[ $SWAP_MB =~ ^(0|[1-9][0-9]{0,8})$ ]] || die 'SWAP_MB must be a nonnegative integer.'
 [[ $GPU_LAYERS == auto || $GPU_LAYERS == all || $GPU_LAYERS =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'GPU_LAYERS must be auto, all, or a nonnegative integer.'
 [[ $ONBOOT =~ ^[01]$ ]] || die 'ONBOOT must be 0 or 1.'
+# Speculative decoding: the guest reads the GGUFs and checks the rest.
+[[ $LLAMA_MTP =~ ^(auto|on|off)$ ]] || die 'LLAMA_MTP must be auto, on or off.'
+[[ $LLAMA_DRAFTER =~ ^(auto|mtp|draft)$ ]] || die 'LLAMA_DRAFTER must be auto, mtp or draft.'
+[[ $LLAMA_MTP != off || $LLAMA_DRAFTER == auto ]] || die "LLAMA_DRAFTER=$LLAMA_DRAFTER needs speculative decoding: LLAMA_MTP=off starts without a drafter."
+[[ -z $LLAMA_DRAFT_MODEL || $LLAMA_DRAFT_MODEL == none ||
+   ( $LLAMA_DRAFT_MODEL =~ ^/[A-Za-z0-9_./-]+\.gguf$ && $LLAMA_DRAFT_MODEL != *'/../'* && $LLAMA_DRAFT_MODEL != *'/./'* ) ]] ||
+    die 'LLAMA_DRAFT_MODEL must be an absolute .gguf path without spaces or traversal components.'
+if [[ -n $LLAMA_DRAFT_MODEL_URL ]]; then
+    LLAMA_DRAFT_MODEL_URL=$(normalize_huggingface_gguf_url "$LLAMA_DRAFT_MODEL_URL") ||
+        die 'LLAMA_DRAFT_MODEL_URL must be an HTTPS huggingface.co GGUF file URL containing /resolve/ or /blob/.'
+fi
 [[ $CPU_TARGET == auto || $CPU_TARGET == native || $CPU_TARGET == portable ]] || die 'CPU_TARGET must be auto, native or portable.'
 [[ -z $NAMESERVER ]] || ipv4 "$NAMESERVER" || die 'NAMESERVER must be one IPv4 address.'
 if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 4094 )) || die 'VLAN_TAG must be 1..4094.'; fi
@@ -646,7 +667,7 @@ nvidia_installer=''
 if [[ -r $source_dir/../../tools/install-nvidia-driver.sh ]]; then
     nvidia_installer=$(cd -- "$source_dir/../../tools" && pwd)/install-nvidia-driver.sh
 fi
-files=(install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example bridge.env.example dashboard.py monitor.html llama-dashboard.service)
+files=(install-target.sh bridge.py requirements.txt speculative.sh llama-server-launch.sh llama-server.service llama-ollama-bridge.service llama-server.env.example bridge.env.example dashboard.py monitor.html llama-dashboard.service)
 for file in "${files[@]}"; do [[ -r $source_dir/$file ]] || die "Missing deployment file: $source_dir/$file"; done
 [[ -n $nvidia_installer ]] || die 'Missing tools/install-nvidia-driver.sh from the repository.'
 net="name=eth0,bridge=$BRIDGE,ip=$IP_CIDR,firewall=1"
@@ -676,7 +697,7 @@ for i in "${!devices[@]}"; do
     if (( ! dry_run )); then [[ -c $device ]] || die "Not an existing character device on this host: $device"; fi
     create+=("--dev$i" "path=$device,gid=993,mode=0660")
 done
-guest_env=(env "NONINTERACTIVE=true" "LLAMA_CPP_REF=$LLAMA_CPP_REF" "MODEL_ALIAS=$MODEL_ALIAS" "MODEL_PATH=$MODEL_PATH" "MODEL_DOWNLOAD_URL=$MODEL_DOWNLOAD_URL" "BACKEND=$BACKEND" "BUILD_JOBS=$BUILD_JOBS" "CONTEXT_SIZE=$CONTEXT_SIZE" "PARALLEL_SLOTS=$PARALLEL_SLOTS" "THREADS=$THREADS" "GPU_LAYERS=$GPU_LAYERS" "MODEL_PARAMETER_SIZE=$MODEL_PARAMETER_SIZE" "MODEL_FAMILY=$MODEL_FAMILY" "MODEL_QUANTIZATION=$MODEL_QUANTIZATION" "MODEL_CAPABILITIES=$MODEL_CAPABILITIES" "CUDA_ARCHITECTURES=$CUDA_ARCHITECTURES" "CUDA_COMPILER=$CUDA_COMPILER" "LLAMA_EXTRA_ARGS=$LLAMA_EXTRA_ARGS" "CPU_TARGET=$CPU_TARGET")
+guest_env=(env "NONINTERACTIVE=true" "LLAMA_CPP_REF=$LLAMA_CPP_REF" "MODEL_ALIAS=$MODEL_ALIAS" "MODEL_PATH=$MODEL_PATH" "MODEL_DOWNLOAD_URL=$MODEL_DOWNLOAD_URL" "BACKEND=$BACKEND" "BUILD_JOBS=$BUILD_JOBS" "CONTEXT_SIZE=$CONTEXT_SIZE" "PARALLEL_SLOTS=$PARALLEL_SLOTS" "THREADS=$THREADS" "GPU_LAYERS=$GPU_LAYERS" "MODEL_PARAMETER_SIZE=$MODEL_PARAMETER_SIZE" "MODEL_FAMILY=$MODEL_FAMILY" "MODEL_QUANTIZATION=$MODEL_QUANTIZATION" "MODEL_CAPABILITIES=$MODEL_CAPABILITIES" "CUDA_ARCHITECTURES=$CUDA_ARCHITECTURES" "CUDA_COMPILER=$CUDA_COMPILER" "LLAMA_EXTRA_ARGS=$LLAMA_EXTRA_ARGS" "CPU_TARGET=$CPU_TARGET" "LLAMA_MTP=$LLAMA_MTP" "LLAMA_DRAFTER=$LLAMA_DRAFTER" "LLAMA_DRAFT_MODEL=$LLAMA_DRAFT_MODEL" "LLAMA_DRAFT_MODEL_URL=$LLAMA_DRAFT_MODEL_URL")
 run() {
     printf '+'
     printf ' %q' "$@"

@@ -188,6 +188,9 @@ _parallel="${OLLAMA_NUM_PARALLEL:-}|${PARALLEL_SLOTS:-}|${STRATA_PARALLEL:-}|${B
 [[ -z ${BASALT_KV:-} ]] || printf 'basalt-kv %s\n' "$BASALT_KV" >> "$MOCK_LOG"
 [[ -z ${BASALT_KV_RESIDENT:-} ]] || printf 'basalt-kv-resident %s\n' "$BASALT_KV_RESIDENT" >> "$MOCK_LOG"
 [[ -z ${BASALT_BUILD_MODELS:-} ]] || printf 'basalt-build-models %s\n' "$BASALT_BUILD_MODELS" >> "$MOCK_LOG"
+for _draft in STRATA_MTP STRATA_DRAFTER POLYSTRATA_MTP POLYSTRATA_DRAFTER BASALT_MTP BASALT_DRAFTER LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL COLIBRI_MTP AVALON_MTP MAYA_DRAFT KINDI_SPEC XOLOTL_DSPARK; do
+  [[ -z ${!_draft:-} ]] || printf 'drafting-env %s=%s\n' "$_draft" "${!_draft}" >> "$MOCK_LOG"
+done
 [[ -z ${MEMORY_MB:-} ]] || printf 'memory-env %s\n' "$MEMORY_MB" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != opencode ]] ||
   printf 'opencode-env %s|%s\n' "${OPENCODE_MODEL:-}" "${OPENCODE_ACCESS_CIDR:-}" >> "$MOCK_LOG"
@@ -1419,10 +1422,31 @@ assert_eq "Xolotl has its own parallel setting" XOLOTL_PARALLEL "$(target_parall
 assert_eq "Ollama uses its documented server setting" OLLAMA_NUM_PARALLEL "$(target_parallel_var ollama)"
 assert_eq "llama.cpp keeps its existing slot setting" PARALLEL_SLOTS "$(target_parallel_var llamacpp)"
 assert_fail "Kindi has no parallel setting" target_parallel_var kindi
+
+describe target_parallel_env
 assert_eq "Basalt parallel reaches the provisioner" BASALT_PARALLEL=4 "$(BASALT_PARALLEL=4 target_parallel_env basalt)"
+assert_eq "llama.cpp's as its slot setting" PARALLEL_SLOTS=3 "$(PARALLEL_SLOTS=3 target_parallel_env llamacpp)"
+assert_eq "an unset count passes nothing" "" "$(unset BASALT_PARALLEL; target_parallel_env basalt)"
+assert_eq "nor does a target without the setting" "" "$(target_parallel_env kindi)"
+
+describe target_parallel_count
 assert_eq "an unset count is one" 1 "$(unset BASALT_PARALLEL; target_parallel_count basalt)"
+assert_eq "a set count" 4 "$(STRATA_PARALLEL=4 target_parallel_count strata)"
+assert_eq "a value that is not a count is one" 1 "$(OLLAMA_NUM_PARALLEL=two target_parallel_count ollama)"
+assert_eq "a target without the setting serves one" 1 "$(target_parallel_count kindi)"
+
+describe valid_target_parallel
 assert_ok "four is valid" valid_target_parallel 4
+assert_ok "one" valid_target_parallel 1
+assert_ok "eight" valid_target_parallel 8
 assert_fail "nine exceeds the common prompt limit" valid_target_parallel 9
+assert_fail "zero" valid_target_parallel 0
+assert_fail "empty" valid_target_parallel ""
+assert_fail "not a number" valid_target_parallel 2x
+
+describe prompt_target_parallel
+TARGETS="hermes kindi"
+assert_eq "no target with the setting: nothing asked" "" "$(prompt_target_parallel)"
 TARGETS="basalt ollama"; unset BASALT_PARALLEL BASALT_KV OLLAMA_NUM_PARALLEL
 _out="$(mktemp)"
 prompt_target_parallel > "$_out" 2>&1 <<< $'4\n2\n'
@@ -1430,6 +1454,14 @@ assert_eq "Basalt slot answer" 4 "$BASALT_PARALLEL"
 assert_eq "Basalt parallel leaves the KV format alone (current Basalt serves slots in any)" "" "${BASALT_KV:-}"
 assert_contains "and says a larger number caps Basalt" "a larger number caps it" "$(cat "$_out")"
 assert_eq "Ollama slot answer" 2 "$OLLAMA_NUM_PARALLEL"
+unset BASALT_PARALLEL OLLAMA_NUM_PARALLEL
+TARGETS="ollama"
+prompt_target_parallel > "$_out" 2>&1 <<< $'9\n3\n'
+assert_contains "nine is asked again" "Not a valid value: '9'" "$(cat "$_out")"
+assert_eq "then takes the valid answer" 3 "$OLLAMA_NUM_PARALLEL"
+OLLAMA_NUM_PARALLEL=5
+prompt_target_parallel > "$_out" 2>&1 <<< $'\n'
+assert_eq "a preset is the default" 5 "$OLLAMA_NUM_PARALLEL"
 rm -f "$_out"
 unset BASALT_PARALLEL BASALT_KV OLLAMA_NUM_PARALLEL
 TARGETS=""
@@ -1906,6 +1938,14 @@ assert_eq "the default family too" flash "$(unset STRATA_FAMILY; strata_engine)"
 assert_eq "qwen4-35b-a3b on its own" qwen4 "$(STRATA_FAMILY=qwen4-35b-a3b strata_engine)"
 assert_eq "a family the catalog does not list: none" "" "$(STRATA_FAMILY=newer strata_engine)"
 
+describe strata_kv_formats
+assert_eq "qwen: int8 first, then the Flash-Next formats" "int8 k8v4 q4_0" "$(STRATA_FAMILY=qwen strata_kv_formats)"
+assert_eq "the default family is qwen" "int8 k8v4 q4_0" "$(unset STRATA_FAMILY; strata_kv_formats)"
+assert_eq "qwen4: auto first, then its own" "auto int8 k8v4 q4_0 fp8 fp16" "$(STRATA_FAMILY=qwen4-35b-a3b strata_kv_formats)"
+assert_eq "an engine without --kv: auto only" auto "$(STRATA_FAMILY=ling-3.2-air strata_kv_formats)"
+assert_eq "without families.sh: the Flash-Next formats" "int8 k8v4 q4_0" \
+  "$(_strata_reset "$_fake_targets"; STRATA_FAMILY=qwen4-35b-a3b strata_kv_formats)"
+
 describe "valid_strata_kv (families.sh)"
 STRATA_FAMILY=qwen36
 assert_ok "qwen36 takes fp8" valid_strata_kv fp8
@@ -1928,6 +1968,25 @@ describe valid_strata_family
 assert_ok "a family name with a dot" valid_strata_family ling-3.2-air
 assert_ok "or a menu number" valid_strata_family 12
 assert_fail "not junk" valid_strata_family 'Qwen;x'
+
+describe valid_strata_model
+assert_ok "blank takes the family's default" valid_strata_model ""
+assert_ok "a quantization" valid_strata_model IQ2_XS
+assert_ok "an Unsloth size" valid_strata_model UD-Q4_K_XL
+assert_ok "a named size" valid_strata_model Gyro-S
+assert_ok "or a menu number" valid_strata_model 3
+assert_fail "not a path" valid_strata_model ../IQ2_XS
+assert_fail "nor a leading dash" valid_strata_model -x
+assert_fail "nor a space" valid_strata_model 'IQ2 XS'
+assert_fail "nor shell" valid_strata_model 'IQ2;x'
+
+describe strata_pick
+assert_eq "a number picks from the list" b "$(strata_pick 2 a b c)"
+assert_eq "the last one" c "$(strata_pick 3 a b c)"
+assert_eq "a number past the list stays as given" 4 "$(strata_pick 4 a b c)"
+assert_eq "zero is not a pick" 0 "$(strata_pick 0 a b c)"
+assert_eq "a name stays as given" IQ3_S "$(strata_pick IQ3_S IQ2_XS IQ3_S)"
+assert_eq "an empty list picks nothing" 1 "$(strata_pick 1)"
 
 describe prompt_strata_model
 unset STRATA_FAMILY STRATA_MODEL
@@ -2028,6 +2087,65 @@ unset BASALT_BUILD_MODELS
 mock_reset_log
 run_target_provisioner basalt
 assert_not_contains "unset KV settings are not invented" "basalt-kv" "$(mock_calls)"
+assert_not_contains "nor drafting settings" "drafting-env" "$(mock_calls)"
+describe target_drafting_settings
+assert_eq "Strata's drafting settings" "STRATA_MTP STRATA_DRAFTER" "$(target_drafting_settings strata)"
+assert_eq "PolyStrata's drafting settings" "POLYSTRATA_MTP POLYSTRATA_DRAFTER" "$(target_drafting_settings polystrata)"
+assert_eq "llama.cpp's include the draft model" "LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL" "$(target_drafting_settings llamacpp)"
+assert_eq "Avalon's MTP setting" "AVALON_MTP" "$(target_drafting_settings avalon)"
+assert_eq "Maya's drafter setting" "MAYA_DRAFT" "$(target_drafting_settings maya)"
+assert_eq "Kindi's speculative setting" "KINDI_SPEC" "$(target_drafting_settings kindi)"
+assert_eq "Xolotl's draft setting" "XOLOTL_DSPARK" "$(target_drafting_settings xolotl)"
+assert_eq "a target without drafting has none" "" "$(target_drafting_settings ollama)"
+# Drafting settings are not asked; set ones (plain shell variables) reach
+# their own target's provisioner and no other.
+declare +x STRATA_MTP=on STRATA_DRAFTER=dflash2 BASALT_MTP=off LLAMA_MTP=off LLAMA_DRAFTER=draft \
+  LLAMA_DRAFT_MODEL=/var/lib/llama/models/draft.gguf COLIBRI_MTP=off
+mock_reset_log
+run_target_provisioner strata
+assert_contains "STRATA_MTP reaches Strata" "drafting-env STRATA_MTP=on" "$(mock_calls)"
+assert_contains "and STRATA_DRAFTER" "drafting-env STRATA_DRAFTER=dflash2" "$(mock_calls)"
+assert_not_contains "but not Basalt's" "drafting-env BASALT_MTP" "$(mock_calls)"
+mock_reset_log
+run_target_provisioner basalt
+assert_contains "BASALT_MTP reaches Basalt" "drafting-env BASALT_MTP=off" "$(mock_calls)"
+assert_not_contains "an unset BASALT_DRAFTER is not invented" "drafting-env BASALT_DRAFTER" "$(mock_calls)"
+assert_not_contains "nor Strata's passed" "drafting-env STRATA_MTP" "$(mock_calls)"
+mock_reset_log
+run_target_provisioner llamacpp
+assert_contains "LLAMA_MTP reaches llama.cpp" "drafting-env LLAMA_MTP=off" "$(mock_calls)"
+assert_contains "with its drafter" "drafting-env LLAMA_DRAFTER=draft" "$(mock_calls)"
+assert_contains "and draft model" "drafting-env LLAMA_DRAFT_MODEL=/var/lib/llama/models/draft.gguf" "$(mock_calls)"
+mock_reset_log
+run_target_provisioner ollama
+assert_not_contains "Ollama gets none" "drafting-env" "$(mock_calls)"
+unset STRATA_MTP STRATA_DRAFTER BASALT_MTP LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL COLIBRI_MTP
+# The older target-specific switches use the same forwarding path. Keep them
+# unexported here so inheritance cannot make a missing export pass the check.
+MAYA_CT_ID=938 MAYA_IP_CIDR=192.0.2.138/24
+declare +x MAYA_DRAFT=dflash2
+mock_reset_log
+run_target_provisioner maya
+assert_contains "MAYA_DRAFT reaches Maya" "drafting-env MAYA_DRAFT=dflash2" "$(mock_calls)"
+unset MAYA_CT_ID MAYA_IP_CIDR MAYA_DRAFT
+AVALON_CT_ID=939 AVALON_IP_CIDR=192.0.2.139/24
+declare +x AVALON_MTP=false
+mock_reset_log
+run_target_provisioner avalon
+assert_contains "AVALON_MTP reaches Avalon" "drafting-env AVALON_MTP=false" "$(mock_calls)"
+unset AVALON_CT_ID AVALON_IP_CIDR AVALON_MTP
+KINDI_CT_ID=940 KINDI_IP_CIDR=192.0.2.140/24
+declare +x KINDI_SPEC=off
+mock_reset_log
+run_target_provisioner kindi
+assert_contains "KINDI_SPEC reaches Kindi" "drafting-env KINDI_SPEC=off" "$(mock_calls)"
+unset KINDI_CT_ID KINDI_IP_CIDR KINDI_SPEC
+XOLOTL_CT_ID=941 XOLOTL_IP_CIDR=192.0.2.141/24
+declare +x XOLOTL_DSPARK=false
+mock_reset_log
+run_target_provisioner xolotl
+assert_contains "XOLOTL_DSPARK reaches Xolotl" "drafting-env XOLOTL_DSPARK=false" "$(mock_calls)"
+unset XOLOTL_CT_ID XOLOTL_IP_CIDR XOLOTL_DSPARK
 BASALT_MEMORY_MB=65536; BASALT_ROOTFS_GB=120
 mock_reset_log
 run_target_provisioner basalt
@@ -2083,6 +2201,13 @@ COLIBRI_MODEL_ID=''
 mock_reset_log
 run_target_provisioner colibri
 assert_contains "a declined download reaches it as none, so it is not suggested again" 'colibri-model none' "$(mock_calls)"
+assert_not_contains "no drafting setting is invented" "drafting-env" "$(mock_calls)"
+declare +x COLIBRI_MTP=off LLAMA_MTP=on
+mock_reset_log
+run_target_provisioner colibri
+assert_contains "COLIBRI_MTP reaches Colibri" "drafting-env COLIBRI_MTP=off" "$(mock_calls)"
+assert_not_contains "and llama.cpp's does not" "drafting-env LLAMA" "$(mock_calls)"
+unset COLIBRI_MTP LLAMA_MTP
 unset COLIBRI_CT_ID COLIBRI_IP_CIDR COLIBRI_STORAGE COLIBRI_TEMPLATE COLIBRI_MEMORY_MB COLIBRI_ROOTFS_GB COLIBRI_MODEL_ID GPU_RESULT_COLIBRI
 POLYSTRATA_CT_ID=925; POLYSTRATA_IP_CIDR=192.0.2.105/24; POLYSTRATA_STORAGE=gpu-store
 POLYSTRATA_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
@@ -2095,6 +2220,12 @@ assert_contains "PolyStrata gets its family, size, KV cache, context and paralle
 assert_contains "and the RAM chosen for it" "memory-env 131072" "$(mock_calls)"
 assert_contains "and the disk" "|200|" "$(mock_calls)"
 assert_not_contains "and no Strata settings" "strata-kv" "$(mock_calls)"
+declare +x POLYSTRATA_MTP=off POLYSTRATA_DRAFTER=auto
+mock_reset_log
+run_target_provisioner polystrata
+assert_contains "POLYSTRATA_MTP reaches PolyStrata" "drafting-env POLYSTRATA_MTP=off" "$(mock_calls)"
+assert_contains "POLYSTRATA_DRAFTER reaches PolyStrata" "drafting-env POLYSTRATA_DRAFTER=auto" "$(mock_calls)"
+unset POLYSTRATA_MTP POLYSTRATA_DRAFTER
 unset POLYSTRATA_CT_ID POLYSTRATA_IP_CIDR POLYSTRATA_STORAGE POLYSTRATA_TEMPLATE POLYSTRATA_MEMORY_MB POLYSTRATA_ROOTFS_GB \
   POLYSTRATA_FAMILY POLYSTRATA_MODEL POLYSTRATA_KV POLYSTRATA_CONTEXT POLYSTRATA_PARALLEL
 mock_reset_log
@@ -3567,6 +3698,7 @@ assert_contains "counts the failure"      "1 failed"       "$out"
 assert_eq "and returns failure, so the clone is checked" 1 "$_rc"
 unset _rc
 
+describe migrate_gitea_service_dirs
 # A repository from before the services were renamed: services/ollama-router
 # holds the operator's router.ini, the old unit and old code. The tuned
 # router.ini is copied to services/osr-router before seeding (so the default
@@ -3824,6 +3956,51 @@ clone_config_repo "SECRETTOKEN" >/dev/null 2>&1
 assert_file_contains "https remote gets an https credential" \
   "https://tester:SECRETTOKEN@git.example.net" "$_cred_seen"
 rm -f "$_cred_seen"
+
+describe integrate_webui_images
+# The router CT runs tools/webui-images.py from a private staging directory;
+# the admin key goes there through stdin into a 0600 file, never an argument.
+_wi="$(mktemp -d)"; mkdir -p "${_wi}/targets" "${_wi}/tools"
+_out="$(mktemp)"
+_wi_targets_dir="$TARGETS_DIR"; TARGETS_DIR="${_wi}/targets"
+CT_ID=910 OPENWEBUI_PORT=8080 TARGET_ADMIN_TOKEN=ADMIN-SECRET-KEY
+run_ct() {
+  echo "ct $*" >> "$MOCK_LOG"
+  case "$1" in
+    mktemp) printf '%s\r\n' "${FAKE_STAGE:-/root/webui-images.Ab12Cd}" ;;
+    sh) cat > "${_wi}/token" ;;
+    python3) [[ -z ${FAKE_IMAGES_FAIL:-} ]] || return 3 ;;
+  esac
+}
+pct() { echo "pct $*" >> "$MOCK_LOG"; }
+mock_reset_log
+assert_fail "without tools/webui-images.py it fails" integrate_webui_images qwen-image-2.1-colibri
+assert_eq "before touching the CT" "" "$(mock_calls)"
+printf '#!/usr/bin/env python3\n' > "${_wi}/tools/webui-images.py"
+mock_reset_log
+integrate_webui_images qwen-image-2.1-colibri > "$_out" 2>&1; _rc=$?
+assert_eq "it succeeds when the tool does" 0 "$_rc"
+_calls="$(mock_calls)"
+assert_contains "the tool is pushed into the stage, executable by root only" \
+  "pct push 910 ${_wi}/targets/../tools/webui-images.py /root/webui-images.Ab12Cd/webui-images.py --perms 0700" "$_calls"
+assert_contains "the key file is written with umask 077" "ct sh -c umask 077; cat > '/root/webui-images.Ab12Cd/admin-token'" "$_calls"
+assert_eq "with the key from stdin" ADMIN-SECRET-KEY "$(cat "${_wi}/token")"
+assert_contains "the tool waits for the router's image model" \
+  "ct python3 /root/webui-images.Ab12Cd/webui-images.py --webui-url http://127.0.0.1:8080 --admin-token-file /root/webui-images.Ab12Cd/admin-token --expect-model qwen-image-2.1-colibri" "$_calls"
+assert_not_contains "the key is never on a command line" ADMIN-SECRET-KEY "$_calls"
+assert_eq "the stage is removed last" "ct rm -rf -- /root/webui-images.Ab12Cd" "$(mock_calls | tail -n1)"
+mock_reset_log
+FAKE_IMAGES_FAIL=1 integrate_webui_images qwen-image-2.1-colibri > "$_out" 2>&1; _rc=$?
+assert_eq "the tool's failure is returned" 3 "$_rc"
+assert_contains "and the stage is still removed" "ct rm -rf -- /root/webui-images.Ab12Cd" "$(mock_calls)"
+mock_reset_log
+FAKE_STAGE=/tmp/elsewhere integrate_webui_images qwen-image-2.1-colibri > "$_out" 2>&1; _rc=$?
+assert_eq "an unexpected staging path fails" 1 "$_rc"
+assert_contains "and says so" "Unexpected staging path: /tmp/elsewhere" "$(cat "$_out")"
+assert_not_contains "before anything is pushed" "pct push" "$(mock_calls)"
+TARGETS_DIR="$_wi_targets_dir"
+unset -f run_ct pct
+rm -rf "$_wi"; rm -f "$_out"; unset _wi _wi_targets_dir _rc _calls TARGET_ADMIN_TOKEN
 
 # ── summary ───────────────────────────────────────────────────────────────────
 rm -rf "$cfgdir"

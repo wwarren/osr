@@ -238,6 +238,42 @@ def check_environment(repo):
     ok("STRATA_EXECV, STRATA_CACHE_MESSAGE_BOUNDARY and the CUDA toolkit message are still there")
 
 
+def check_drafting(repo, text):
+    """POLYSTRATA_MTP and POLYSTRATA_DRAFTER: setup's --mtp {on,off} and --drafter {mtp,dflash2,...}, the
+    server's "drafting" modes, the DFlash2 families families.sh lists, the run config keeping a "drafting" key
+    setup does not write, and `strata drafting fetch --config --mode --if-needed`."""
+    assert help_choices(text, "--mtp") == ["on", "off"], f"--mtp choices: {help_choices(text, '--mtp')}"
+    drafters = help_choices(text, "--drafter") or []
+    assert {"mtp", "dflash2"} <= set(drafters), f"--drafter choices: {drafters}"
+    probe = r"""
+import importlib.util, json, sys
+root = sys.argv[1]
+sys.argv = ["setup.py"]
+sys.path.insert(0, root)
+from strata_control import drafting
+spec = importlib.util.spec_from_file_location("ps_setup", root + "/setup.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print(json.dumps({"modes": list(drafting.MODES), "supported": list(drafting.SUPPORTED_FAMILIES),
+                  "named": list(drafting.NAMED_ONLY_FAMILIES),
+                  "own": [f for f, d in {**m.FAMILIES, **getattr(m, "QWEN4_FAMILIES", {})}.items() if d.get("dflash2_hf")],
+                  "setup_keys": sorted(m.SETUP_KEYS)}))
+"""
+    with tempfile.TemporaryDirectory(prefix="polystrata-drafting-") as cwd:
+        up = json.loads(subprocess.check_output([sys.executable, "-c", probe, str(repo / "terminal")], text=True, cwd=cwd))
+    assert {"auto", "mtp", "dflash2"} <= set(up["modes"]), f"drafting modes: {up['modes']}"
+    mine = bash("source ./families.sh && polystrata_dflash2_families").split()
+    want = up["supported"] + up["named"] + up["own"]
+    assert sorted(mine) == sorted(want), f"polystrata_dflash2_families {mine} != upstream {want}"
+    assert "drafting" not in up["setup_keys"] and "mtp" not in up["setup_keys"], \
+        "setup now rewrites the run config's drafting or mtp key (install-target.sh's apply_drafting assumes it keeps them)"
+    cmd = (repo / "terminal" / "strata_cli" / "drafting_cmd.py").read_text(encoding="utf-8")
+    for flag in ('"--config"', '"--mode"', '"--if-needed"'):
+        assert flag in cmd, f"strata drafting fetch has no {flag}"
+    assert (repo / "terminal" / "strata.py").is_file(), "terminal/strata.py (the strata command) is gone"
+    ok(f"--mtp, --drafter, the drafting modes, DFlash2 for {', '.join(sorted(want))} and strata drafting fetch")
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: test-pinned-upstream.py /path/to/PolyStrata (a checkout of PIN)")
@@ -251,6 +287,7 @@ def main():
     check_launcher(repo)
     check_health(repo)
     check_environment(repo)
+    check_drafting(repo, help_text(repo))
     print(f"PASS PolyStrata {PIN}: {passed} checks")
 
 

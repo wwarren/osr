@@ -160,6 +160,46 @@ rerun:
 pct exec <id> -- env STRATA_MESSAGE_CACHE=true bash /root/strata-target-deploy/install-target.sh
 ```
 
+## Draft layer and drafter
+
+Strata guesses a few tokens ahead with a small drafter and checks the guesses
+in one pass of the model. Two settings choose how, as for PolyStrata; both
+default to `auto`, which passes nothing and keeps setup's defaults:
+
+| Setting | Values | What it does |
+| --- | --- | --- |
+| `STRATA_MTP` | `auto`, `on`, `off` | The draft layer. Setup has it on wherever the model has one. `off` (setup's `--mtp off`) starts without it, frees about 1 GB of VRAM for the expert cache and skips its download, at the price of speed; setup keeps that in the run config (`"mtp": false`). `on`, or `auto` after an `off` for the same family, passes `--mtp on`. Inkling takes `off` as `--drafter off` |
+| `STRATA_DRAFTER` | `auto`, `mtp`, `dflash2`, `dfly2` | Which drafter guesses: `auto` is Strata's Auto rule; `mtp` the model's draft layer; `dflash2` the DFlash2 drafter; `dfly2` Hy4-Flash's. Not with `STRATA_MTP=off` |
+
+Each family takes the drafters `families.sh` lists for it:
+
+| Families | `STRATA_DRAFTER` |
+| --- | --- |
+| qwen, coder, unsloth, gyro | `auto`, `mtp`, `dflash2` |
+| swift, nvfp4 | `auto`, `mtp` |
+| hy4-flash | `auto`, `dfly2` (SQ sizes) or `mtp` (`*_MTP_*` GGUF sizes) |
+| inkling-2-mini | `auto`, `dflash2` |
+| qwen36, ornith, ling-3.2-air, qwen4-35b-a3b | `auto` |
+
+The installer passes `--mtp` and `--drafter` to setup, and for the Flash and
+Hy4 engines writes the choice to the run config's `"drafting"` key, which the
+server reads at every start. Setup does not download a named DFlash2 drafter
+for the Flash engine, so the installer then runs Strata's
+`strata drafting fetch --config <run config> --mode dflash2 --if-needed` as the
+`strata` account. Going back to `auto` removes only the `"drafting"` value the
+installer wrote; a value set in Strata itself stays. A failed fetch fails the
+run, which rolls back. Change either on an existing CT with a rerun:
+
+```bash
+pct exec <id> -- env STRATA_DRAFTER=dflash2 bash /root/strata-target-deploy/install-target.sh
+pct exec <id> -- env STRATA_MTP=off bash /root/strata-target-deploy/install-target.sh
+```
+
+Neither prompt asks for them; preset them, as above, or in the OSR
+installer's environment, and the provisioner's summary shows them on its
+`Drafting` row. A new family without them resets both to `auto`. Installs
+from before these settings run `auto`.
+
 ## Requirements
 
 Run as root on the Proxmox VE 9 **GPU host** with a downloaded

@@ -397,6 +397,31 @@ under `/var/lib/colibri`), and RAM decides how many experts stay resident.
 On the CPU a large model answers slowly; raise the router's
 `read_timeout_seconds` if the first token takes longer than its 300 s.
 
+## Drafting with the MTP head
+
+Some catalog models carry a multi-token-prediction (MTP) head that drafts
+tokens for the model to check. Colibri's engines decide by themselves when it
+helps (for example only with the experts on the card). `COLIBRI_MTP` overrides
+that; it defaults to `auto`, which sets nothing:
+
+| Models | Engine switch | `on` / `off` |
+| --- | --- | --- |
+| bonsai-27b, qwen38-27b-iq2 | `Q36_MTP` | `1` / `0` |
+| qwen38-flash-next-iq2xs, qwen38-flash-next-iq3, qwen38-flash-next | `Q38_MTP` | `1` / `0` |
+| glm-5.2 | `DRAFT` | `1` / `0` (`0` also stops n-gram drafts) |
+
+`on` drafts even where the engine would not; `off` never drafts. The setting
+is saved with the others, and the installer writes the served model's switch
+to `/etc/colibri-target/colibri.env`, again at every model swap (`--model`),
+because each engine reads only its own switch. Other catalog models have no
+head the target can switch (the provisioner refuses `on`/`off` for them), and
+a model placed by hand is not switched: the run says so. Change it with a
+rerun:
+
+```bash
+pct exec <id> -- env COLIBRI_MTP=off bash /root/colibri-target-deploy/install-target.sh
+```
+
 ## Upgrade
 
 `tools/upgrade-all.sh` upgrades the CT (it finds it by its `osr-target` and

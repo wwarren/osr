@@ -100,6 +100,16 @@ formats families.sh lists for them, e.g. q8_0 for qwen36),
 POLYSTRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
 before its last message, for agents that rewrite it; the service then runs
 with upstream's STRATA_CACHE_MESSAGE_BOUNDARY=1; Strata engine only),
+POLYSTRATA_MTP=auto (the draft layer, MTP, which guesses the next words for
+the model to check: auto passes nothing and keeps setup's default, which is
+on wherever the model has one; off starts without it, frees about 1 GB of
+VRAM for the expert cache and skips its download, at the price of speed; on
+turns it back on, also after an earlier off),
+POLYSTRATA_DRAFTER=auto (which drafter guesses ahead: auto is upstream's Auto
+rule; mtp the draft layer; dflash2 the DFlash2 drafter, for qwen, gyro,
+unsloth, coder, qwen4 and qwen4-gsq only. Written to the run config's
+"drafting" key; a DFlash2 drafter setup does not fetch itself is fetched with
+upstream's `strata drafting fetch`. Not with POLYSTRATA_MTP=off),
 POLYSTRATA_VISION=no, POLYSTRATA_PORT=8080, POLYSTRATA_READY_TIMEOUT=900 (seconds),
 POLYSTRATA_ALLOW_NO_KEY=false (true: accept a checkout without --api-key support).
 USAGE
@@ -152,6 +162,36 @@ validate_setup_options() {
     fi
     help_has --parallel || [[ $POLYSTRATA_PARALLEL == 1 ]] ||
         die 'This PolyStrata checkout has no --parallel option; choose POLYSTRATA_PARALLEL=1 or a newer POLYSTRATA_COMMIT.'
+    # auto passes neither: setup's own draft layer and drafter.
+    if [[ $(setup_mtp) != '' ]]; then
+        help_has --mtp ||
+            die "This PolyStrata checkout has no --mtp option, so POLYSTRATA_MTP=$POLYSTRATA_MTP cannot be selected. Set POLYSTRATA_MTP=auto, or pin POLYSTRATA_REF/POLYSTRATA_COMMIT to a release that has --mtp."
+        check_choice --mtp "$(setup_mtp)"
+    fi
+    if [[ $POLYSTRATA_DRAFTER != auto ]]; then
+        help_has --drafter ||
+            die "This PolyStrata checkout has no --drafter option, so POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER cannot be selected. Set POLYSTRATA_DRAFTER=auto, or pin POLYSTRATA_REF/POLYSTRATA_COMMIT to a release that has --drafter."
+        check_choice --drafter "$POLYSTRATA_DRAFTER"
+    fi
+}
+
+# recorded_setting KEY: KEY's value in the record of the last good install
+# (installed-env), or nothing. Parsed, never sourced.
+recorded_setting() {
+    [[ -r $POLYSTRATA_ETC_DIR/installed-env ]] || return 0
+    sed -n "s/^$1=//p" "$POLYSTRATA_ETC_DIR/installed-env" | tail -n1
+}
+
+# setup_mtp: the --mtp value setup gets, or nothing. upstream keeps an earlier
+# --mtp off in the run config ("mtp": false) until --mtp on, so auto after an
+# off for the same family (the last good install's record) passes on:
+# upstream's "back to the default". A new family starts with its own default.
+setup_mtp() {
+    case $POLYSTRATA_MTP in
+        on|off) printf '%s\n' "$POLYSTRATA_MTP" ;;
+        auto) if [[ $(recorded_setting POLYSTRATA_FAMILY) == "$POLYSTRATA_FAMILY" &&
+                   $(recorded_setting POLYSTRATA_MTP) == off ]]; then printf 'on\n'; fi ;;
+    esac
 }
 
 # setup_args: setup.sh arguments, one per line, for installing or refreshing
@@ -166,6 +206,10 @@ setup_args() {
     if help_has --context; then printf '%s\n' --context "$POLYSTRATA_CONTEXT"; fi
     if help_has --kv && [[ $POLYSTRATA_KV != auto ]]; then printf '%s\n' --kv "$POLYSTRATA_KV"; fi
     if help_has --parallel && (( POLYSTRATA_PARALLEL > 1 )); then printf '%s\n' --parallel "$POLYSTRATA_PARALLEL"; fi
+    local mtp
+    mtp=$(setup_mtp)
+    if [[ -n $mtp ]] && help_has --mtp; then printf '%s\n' --mtp "$mtp"; fi
+    if [[ $POLYSTRATA_DRAFTER != auto ]] && help_has --drafter; then printf '%s\n' --drafter "$POLYSTRATA_DRAFTER"; fi
     if help_has --vision; then printf '%s\n' --vision "$POLYSTRATA_VISION"; fi
     printf '%s\n' --host 0.0.0.0 --port "$POLYSTRATA_PORT"
     if help_has --data-dir; then
@@ -236,17 +280,20 @@ settings_fingerprint() {
     if [[ $POLYSTRATA_KV != auto ]]; then printf 'kv=%s\n' "$POLYSTRATA_KV"; fi
     if [[ $POLYSTRATA_PARALLEL != 1 ]]; then printf 'parallel=%s\n' "$POLYSTRATA_PARALLEL"; fi
     if [[ $POLYSTRATA_MESSAGE_CACHE == true ]]; then printf 'message_cache=true\n'; fi
+    if [[ $POLYSTRATA_MTP != auto ]]; then printf 'mtp=%s\n' "$POLYSTRATA_MTP"; fi
+    if [[ $POLYSTRATA_DRAFTER != auto ]]; then printf 'drafter=%s\n' "$POLYSTRATA_DRAFTER"; fi
 }
 
 # The settings that decide how setup runs. save_settings records them after
 # every successful install or upgrade, so a failed upgrade can roll back to
 # what last worked rather than re-running setup with the settings that failed.
 SETTING_KEYS=(POLYSTRATA_FAMILY POLYSTRATA_MODEL POLYSTRATA_CONTEXT POLYSTRATA_PARALLEL POLYSTRATA_KV POLYSTRATA_MESSAGE_CACHE POLYSTRATA_VISION POLYSTRATA_PORT
-              POLYSTRATA_ALLOW_NO_KEY)
+              POLYSTRATA_ALLOW_NO_KEY POLYSTRATA_MTP POLYSTRATA_DRAFTER)
 # Settings added after records existed, with the value those installs ran with.
-# A record without one of them is still complete. (None yet: every record this
-# target writes holds all of SETTING_KEYS. A setting added later goes here.)
-declare -gA SETTING_LEGACY_DEFAULTS=()
+# A record without one of them is still complete. POLYSTRATA_MTP and
+# POLYSTRATA_DRAFTER (2026-12-11): installs before them passed neither, which
+# is auto.
+declare -gA SETTING_LEGACY_DEFAULTS=([POLYSTRATA_MTP]=auto [POLYSTRATA_DRAFTER]=auto)
 
 # required_setting_keys: the settings every record must hold.
 required_setting_keys() {
@@ -263,8 +310,8 @@ validate_settings() {
     [[ $POLYSTRATA_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid POLYSTRATA_MODEL.'
     [[ $POLYSTRATA_CONTEXT =~ ^[1-9][0-9]{0,8}$ ]] || die 'Invalid POLYSTRATA_CONTEXT.'
     [[ $POLYSTRATA_PARALLEL =~ ^[1-8]$ ]] || die 'POLYSTRATA_PARALLEL must be 1 to 8.'
-    [[ $POLYSTRATA_KV =~ ^(auto|int8|k8v4|q4_0|fp16|q8_0|int8k)$ ]] ||
-        die 'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0 or int8k.'
+    [[ $POLYSTRATA_KV =~ ^(auto|int8|k8v4|q4_0|fp16|q8_0|fp8|int8k)$ ]] ||
+        die 'POLYSTRATA_KV must be auto, int8, k8v4, q4_0, fp16, q8_0, fp8 or int8k.'
     local kv_choices
     kv_choices=$(polystrata_kv_choices "$POLYSTRATA_FAMILY")
     [[ " $kv_choices " == *" $POLYSTRATA_KV "* ]] ||
@@ -272,6 +319,17 @@ validate_settings() {
     [[ $POLYSTRATA_MESSAGE_CACHE =~ ^(true|false)$ ]] || die 'POLYSTRATA_MESSAGE_CACHE must be true or false.'
     [[ $POLYSTRATA_MESSAGE_CACHE == false || $(polystrata_family_engine "$POLYSTRATA_FAMILY" 2>/dev/null) == strata ]] ||
         die "POLYSTRATA_MESSAGE_CACHE=true is a Strata-engine setting; the $POLYSTRATA_FAMILY family runs on another engine. Set it to false."
+    [[ $POLYSTRATA_MTP =~ ^(auto|on|off)$ ]] || die 'POLYSTRATA_MTP must be auto, on or off.'
+    local choices
+    choices=$(polystrata_mtp_choices "$POLYSTRATA_FAMILY")
+    [[ " $choices " == *" $POLYSTRATA_MTP "* ]] ||
+        die "POLYSTRATA_MTP=$POLYSTRATA_MTP does not fit the $POLYSTRATA_FAMILY family; choose one of: $choices."
+    [[ $POLYSTRATA_DRAFTER =~ ^(auto|mtp|dflash2)$ ]] || die 'POLYSTRATA_DRAFTER must be auto, mtp or dflash2.'
+    choices=$(polystrata_drafter_choices "$POLYSTRATA_FAMILY")
+    [[ " $choices " == *" $POLYSTRATA_DRAFTER "* ]] ||
+        die "POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER does not fit the $POLYSTRATA_FAMILY family; choose one of: $choices."
+    [[ $POLYSTRATA_MTP != off || $POLYSTRATA_DRAFTER == auto ]] ||
+        die "POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER needs the draft layer: POLYSTRATA_MTP=off starts without any drafter. Set one of them back to auto."
     [[ $POLYSTRATA_VISION =~ ^(yes|no|gpu|cpu)$ ]] || die 'Invalid POLYSTRATA_VISION.'
     [[ $POLYSTRATA_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( POLYSTRATA_PORT <= 65535 )) || die 'Invalid POLYSTRATA_PORT.'
     [[ $POLYSTRATA_ALLOW_NO_KEY =~ ^(true|false)$ ]] || die 'POLYSTRATA_ALLOW_NO_KEY must be true or false.'
@@ -331,6 +389,8 @@ fingerprint_env() {
         -e 's/^parallel=/POLYSTRATA_PARALLEL=/p' \
         -e 's/^kv=/POLYSTRATA_KV=/p' \
         -e 's/^message_cache=/POLYSTRATA_MESSAGE_CACHE=/p' \
+        -e 's/^mtp=/POLYSTRATA_MTP=/p' \
+        -e 's/^drafter=/POLYSTRATA_DRAFTER=/p' \
         -e 's/^vision=/POLYSTRATA_VISION=/p' \
         -e 's/^port=/POLYSTRATA_PORT=/p' \
         -e 's/^allow_no_key=/POLYSTRATA_ALLOW_NO_KEY=/p' "$1") || return 1
@@ -338,6 +398,8 @@ fingerprint_env() {
     grep -q '^POLYSTRATA_PARALLEL=' <<< "$out" || printf 'POLYSTRATA_PARALLEL=1\n'
     grep -q '^POLYSTRATA_KV=' <<< "$out" || printf 'POLYSTRATA_KV=auto\n'
     grep -q '^POLYSTRATA_MESSAGE_CACHE=' <<< "$out" || printf 'POLYSTRATA_MESSAGE_CACHE=false\n'
+    grep -q '^POLYSTRATA_MTP=' <<< "$out" || printf 'POLYSTRATA_MTP=auto\n'
+    grep -q '^POLYSTRATA_DRAFTER=' <<< "$out" || printf 'POLYSTRATA_DRAFTER=auto\n'
 }
 
 # saved_settings: an existing installation keeps its settings on every rerun,
@@ -386,9 +448,14 @@ saved_settings() {
     fi
     # A different family needs its own default model unless one is given (the
     # saved model may not exist for it, and setup would fail after the stop).
-    if [[ -v overrides[POLYSTRATA_FAMILY] && ! -v overrides[POLYSTRATA_MODEL] &&
+    if [[ -v overrides[POLYSTRATA_FAMILY] &&
           ${overrides[POLYSTRATA_FAMILY]} != "${POLYSTRATA_FAMILY:-}" ]]; then
-        unset POLYSTRATA_MODEL
+        [[ -v overrides[POLYSTRATA_MODEL] ]] || unset POLYSTRATA_MODEL
+        # Drafting choices belong to the old family. For example, qwen takes
+        # dflash2 but swift does not; an omitted choice means the new family's
+        # default, even when the previous install recorded another one.
+        [[ -v overrides[POLYSTRATA_MTP] ]] || POLYSTRATA_MTP=auto
+        [[ -v overrides[POLYSTRATA_DRAFTER] ]] || POLYSTRATA_DRAFTER=auto
     fi
     for key in "${!overrides[@]}"; do printf -v "$key" '%s' "${overrides[$key]}"; done
 }
@@ -558,6 +625,76 @@ NO_SUDO
     fi
     rm -f "$setup_log" "$marker" "$sudo_guard/sudo"
     rmdir "$sudo_guard"
+    apply_drafting
+}
+
+# launcher_word N: the Nth quoted word of the launcher's exec line (1: the
+# Python setup used, 2: serve/server.py, ...). upstream's write_run_script
+# writes exec "<python>" "<server.py>" "--engine" "strata" "--config" "<file>" ...
+launcher_word() {
+    sed -n 's/^exec //p' "$run_script" | head -n1 | awk -v n="$1" -F'"' '{ print $(2 * n) }'
+}
+# launcher_config: the run config the launcher starts (the word after --config).
+launcher_config() {
+    local i word
+    for (( i = 1; i < 20; i++ )); do
+        word=$(launcher_word "$i")
+        [[ -n $word ]] || return 1
+        if [[ $word == --config ]]; then launcher_word $(( i + 1 )); return 0; fi
+    done
+    return 1
+}
+
+# apply_drafting: POLYSTRATA_DRAFTER in the run config's "drafting" key, which
+# the server reads at every start (upstream's Models screen and
+# `strata launch --drafting` write the same key). Setup keeps a key it does not
+# write itself, so auto after mtp or dflash2 removes the value this target
+# wrote (a value setup wrote on its own stays). DFlash2 on the Strata engine
+# also needs its drafter, which setup does not download when it is named:
+# upstream's `strata drafting fetch` gets it (pinned, checked; about 1.2 GB,
+# packed to 0.5 GB) as the service account. Any failure fails the run, which
+# then rolls back.
+apply_drafting() {
+    local previous config python
+    previous=$(recorded_setting POLYSTRATA_DRAFTER)
+    [[ $(recorded_setting POLYSTRATA_FAMILY) == "$POLYSTRATA_FAMILY" ]] || previous=auto
+    [[ $POLYSTRATA_DRAFTER != auto || ( -n $previous && $previous != auto ) ]] || return 0
+    config=$(launcher_config) && [[ -f $config ]] || {
+        note "Cannot find the run config in $run_script, so POLYSTRATA_DRAFTER=$POLYSTRATA_DRAFTER cannot be written."
+        return 1
+    }
+    as_service python3 - "$config" "$POLYSTRATA_DRAFTER" "${previous:-auto}" <<'DRAFTING' || return 1
+import json, os, sys, tempfile
+path, want, previous = sys.argv[1:4]
+with open(path, encoding="utf-8-sig") as f:
+    cfg = json.load(f)
+if want != "auto":
+    if cfg.get("drafting") == want:
+        sys.exit(0)
+    cfg["drafting"] = want
+elif cfg.get("drafting") == previous:
+    del cfg["drafting"]
+else:
+    sys.exit(0)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".drafting.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=1)
+os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+os.replace(tmp, path)
+DRAFTING
+    printf 'Run config %s: drafting %s.\n' "$config" \
+        "$( [[ $POLYSTRATA_DRAFTER == auto ]] && printf 'back to Auto' || printf '%s' "$POLYSTRATA_DRAFTER" )"
+    [[ $POLYSTRATA_DRAFTER == dflash2 && $(polystrata_family_engine "$POLYSTRATA_FAMILY") == strata ]] || return 0
+    python=$(launcher_word 1)
+    [[ -x $python && -f $(setup_home)/strata.py ]] || {
+        note "Cannot run upstream's strata drafting fetch ($python, $(setup_home)/strata.py)."
+        return 1
+    }
+    printf '+ strata drafting fetch --config %s --mode dflash2 --if-needed\n' "$config"
+    (cd "$(setup_home)" && as_service "$python" strata.py drafting fetch --config "$config" --mode dflash2 --if-needed) || {
+        note 'The DFlash2 drafter could not be fetched; see the output above.'
+        return 1
+    }
 }
 
 # Serialize real runs before reading saved settings. Keep the descriptor open
@@ -747,8 +884,16 @@ do_install() {
         printf '+ bash setup.sh --help: keep only the options this checkout supports\n'
         printf '+ bash setup.sh --setup --no-start --yes [--no-browser] [--family %s] --model %s [--context %s]%s [--vision %s] --host 0.0.0.0 --port %s [--data-dir %s] --api-key [redacted]\n' \
             "$POLYSTRATA_FAMILY" "$POLYSTRATA_MODEL" "$POLYSTRATA_CONTEXT" \
-            "$( [[ $POLYSTRATA_KV == auto ]] || printf ' [--kv %s]' "$POLYSTRATA_KV" )" "$POLYSTRATA_VISION" "$POLYSTRATA_PORT" "$POLYSTRATA_DATA_DIR"
+            "$( [[ $POLYSTRATA_KV == auto ]] || printf ' [--kv %s]' "$POLYSTRATA_KV"
+                [[ -z $(setup_mtp) ]] || printf ' --mtp %s' "$(setup_mtp)"
+                [[ $POLYSTRATA_DRAFTER == auto ]] || printf ' --drafter %s' "$POLYSTRATA_DRAFTER" )" \
+            "$POLYSTRATA_VISION" "$POLYSTRATA_PORT" "$POLYSTRATA_DATA_DIR"
         printf '+ if setup needs a local engine build: install NVIDIA CUDA toolkit as root (13.0 on Ubuntu/Debian 12, 13.1 on Debian 13), then retry setup once\n'
+        if [[ $POLYSTRATA_DRAFTER != auto ]]; then
+            printf '+ write "drafting": "%s" in the run config%s\n' "$POLYSTRATA_DRAFTER" \
+                "$( [[ $POLYSTRATA_DRAFTER == dflash2 && $(polystrata_family_engine "$POLYSTRATA_FAMILY") == strata ]] &&
+                    printf '; strata drafting fetch --mode dflash2 --if-needed (as %s)' "$SERVICE_USER" )"
+        fi
         printf '+ verify setup generated run-<model>.sh; write %s/polystrata.env (%sPOLYSTRATA_RUN_SCRIPT) and %s/polystrata.service\n' \
             "$POLYSTRATA_ETC_DIR" "$( [[ $POLYSTRATA_MESSAGE_CACHE == true ]] && printf 'STRATA_CACHE_MESSAGE_BOUNDARY=1, ' )" "$UNIT_DIR"
         run systemctl enable polystrata.service
@@ -962,6 +1107,8 @@ POLYSTRATA_CONTEXT=${POLYSTRATA_CONTEXT:-65536}
 POLYSTRATA_PARALLEL=${POLYSTRATA_PARALLEL:-1}
 POLYSTRATA_KV=${POLYSTRATA_KV:-auto}
 POLYSTRATA_MESSAGE_CACHE=${POLYSTRATA_MESSAGE_CACHE:-false}
+POLYSTRATA_MTP=${POLYSTRATA_MTP:-auto}
+POLYSTRATA_DRAFTER=${POLYSTRATA_DRAFTER:-auto}
 POLYSTRATA_VISION=${POLYSTRATA_VISION:-no}
 POLYSTRATA_PORT=${POLYSTRATA_PORT:-8080}
 POLYSTRATA_READY_TIMEOUT=${POLYSTRATA_READY_TIMEOUT:-900}

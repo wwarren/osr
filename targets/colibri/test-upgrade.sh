@@ -816,4 +816,37 @@ contains 'nothing to do' "$tmp_root/out"
 grep -qE '^(npm|make) ' "$log" && fail 'an older record was rebuilt for the dashboard'
 pass 'an install from before the setting keeps running without the dashboard and is not rebuilt'
 
+# --- COLIBRI_MTP -----------------------------------------------------------------
+# on|off is the served catalog model's own engine switch in colibri.env; the
+# setting is saved and fingerprinted, a model swap rewrites the line for the
+# new model, and auto removes it again.
+reset_tree; : > "$dl_log"
+rt COLIBRI_MODEL_ID=glm-5.2 COLIBRI_MTP=off COLIBRI_COMMIT=$good -- > "$tmp_root/out" 2>&1 ||
+    { cat "$tmp_root/out"; fail 'an install with COLIBRI_MTP=off'; }
+contains 'DRAFT=0' "$etc/colibri.env"
+contains 'COLIBRI_MTP=off' "$etc/installed-env"
+contains 'mtp=off' "$etc/installed-settings"
+[[ $(stat -c %a "$etc/colibri.env") == 644 ]] || fail 'colibri.env is not 0644'
+: > "$log"
+rt "$(at_head)" -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'a rerun keeping COLIBRI_MTP=off'; }
+contains 'nothing to do' "$tmp_root/out"
+contains 'DRAFT=0' "$etc/colibri.env"
+pass 'COLIBRI_MTP=off sets the served model'"'"'s switch, is saved, and a rerun keeps it'
+: > "$dl_log"
+rt COLIBRI_MODEL_ID=qwen36-35b -- --model > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail '--model with COLIBRI_MTP=off'; }
+grep -q 'DRAFT=' "$etc/colibri.env" && fail 'the replaced model'"'"'s switch stayed in colibri.env'
+contains 'COLIBRI_MTP=off does not reach' "$tmp_root/out"
+contains "COLIBRI_RUN_SCRIPT=$launcher" "$etc/colibri.env"
+pass 'a model swap writes colibri.env again for the new model'
+: > "$dl_log"
+rt COLIBRI_MODEL_ID=glm-5.2 -- --model > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail '--model back to glm-5.2'; }
+contains 'DRAFT=0' "$etc/colibri.env"
+: > "$log"
+rt COLIBRI_MTP=auto "$(at_head)" -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'COLIBRI_MTP back to auto'; }
+grep -q 'systemctl restart colibri' "$log" || fail 'a drafting change did not restart the service'
+grep -q 'DRAFT=' "$etc/colibri.env" && fail 'auto kept the switch'
+grep -q '^mtp=' "$etc/installed-settings" && fail 'auto stayed in the fingerprint'
+contains 'COLIBRI_MTP=auto' "$etc/installed-env"
+pass 'COLIBRI_MTP=auto takes the switch out and restarts the service'
+
 printf '%s Colibri upgrade cases passed. No system files, packages or services were touched.\n' "$passed"

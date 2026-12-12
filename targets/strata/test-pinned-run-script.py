@@ -72,7 +72,7 @@ def catalog():
     """families.sh's rows: {family: (engine, default, {model: ram_gb}, [kv])}."""
     rows = {}
     for line in bash("source ./families.sh && strata_catalog").splitlines():
-        family, engine, default, _title, sizes, kv = line.split("|")
+        family, engine, default, _title, sizes, kv, _drafters = line.split("|")
         models = {}
         for size in sizes.split():
             name, ram = size.split(":")
@@ -108,6 +108,11 @@ out["qwen4_default"] = qwen4_family.DEFAULT_BUILD
 out["qwen4_kv"] = {k: list(v) for k, v in qwen4_family.KV_CHOICES.items()}
 out["ling32_build"] = ling32_family.BUILD
 out["hy4_kv"] = list(hy4_gguf.KV_CHOICES)
+import hy4_family, inkling_family
+from strata_control import drafting
+out["drafting"] = {"supported": list(drafting.SUPPORTED_FAMILIES), "named_only": list(drafting.NAMED_ONLY_FAMILIES),
+                   "modes": list(drafting.MODES), "hy4": list(hy4_family.DRAFTERS), "inkling": list(inkling_family.DRAFTERS),
+                   "ling32_mtp": list(ling32_family.MTP_MODES), "qwen4_mtp": list(qwen4_family.MTP_MODES)}
 print(json.dumps(out))
 """
 
@@ -236,6 +241,69 @@ def check_kv(source, tree, up, rows, help_kv):
     ok("each family's KV formats are the ones its install path passes to its engine")
 
 
+def drafter_rows():
+    """families.sh's drafter field: {family: [drafters]}."""
+    return {line.split("|")[0]: line.split("|")[6].split()
+            for line in bash("source ./families.sh && strata_catalog").splitlines()}
+
+
+def check_drafters(repo, source, tree, up, rows, text):
+    """STRATA_DRAFTER: each family's drafters are the ones its install path and
+    server honour, under the names setup's --mtp and --drafter take."""
+    drafters, d = drafter_rows(), up["drafting"]
+    mtp_flag, drafter_flag = help_choices(text, "--mtp"), help_choices(text, "--drafter")
+    assert mtp_flag and {"on", "off"} <= set(mtp_flag), f"setup's --mtp choices changed: {mtp_flag}"
+    assert drafter_flag and {"mtp", "dflash2", "dfly2", "off"} <= set(drafter_flag), \
+        f"setup's --drafter choices changed: {drafter_flag}"
+    all_drafters = bash("source ./families.sh && strata_all_drafters").split()
+    for family, (engine, _d, sizes, _kv) in rows.items():
+        mine = drafters[family]
+        assert mine[0] == "auto" and set(mine) <= set(all_drafters), f"{family}: {mine}"
+        mtp = bash(f"source ./families.sh && strata_mtp_choices {family}").split()
+        assert mtp == ["auto", "on", "off"], f"{family}: STRATA_MTP {mtp}"
+        if engine == "flash":
+            want = {"auto", "mtp"} | ({"dflash2"} if family in d["supported"] + d["named_only"] else set())
+            assert set(mine) == want, f"{family} {mine} != {sorted(want)} (drafting.py SUPPORTED/NAMED_ONLY_FAMILIES)"
+        elif engine == "hy4":
+            assert set(mine) == {"auto", "mtp"} | (set(d["hy4"]) - {"off"}), f"hy4 {mine} != auto, mtp + {d['hy4']}"
+            mtp_sizes = [s for s in sizes if "_MTP_" in s]
+            assert mtp_sizes and len(mtp_sizes) < len(sizes), f"hy4's MTP and SQ sizes changed: {sorted(sizes)}"
+        elif engine == "inkling":
+            assert set(mine) == {"auto"} | (set(d["inkling"]) - {"off"}), f"inkling {mine} != auto + {d['inkling']}"
+            assert "off" in d["inkling"], "Inkling can no longer turn its drafter off (STRATA_MTP=off)"
+        else:
+            assert mine == ["auto"], f"{family} has one drafter (STRATA_MTP switches it): {mine}"
+    assert {"on", "off"} <= set(d["ling32_mtp"]) and {"on", "off"} <= set(d["qwen4_mtp"]), \
+        f"ling32 {d['ling32_mtp']} / qwen4 {d['qwen4_mtp']} no longer take --mtp on and off"
+    assert {"auto", "mtp", "dflash2", "off"} <= set(d["modes"]), f"the run config's drafting modes changed: {d['modes']}"
+    # How each install path reads the flags (install-target.sh strata_drafter_args).
+    gguf = function_source(source, tree, "install_hy4_flash_gguf")
+    assert 'getattr(a, "mtp", None) == "off"' in gguf and 's.mtp, s.drafting = "on", "mtp"' in gguf, \
+        "install_hy4_flash_gguf no longer takes --mtp on/off"
+    sq = function_source(source, tree, "install_hy4_flash")
+    assert '"drafting": hy4_family.DEFAULT_DRAFTER' in sq, "the hy4 SQ path no longer writes its drafter into the run config"
+    ink = function_source(source, tree, "install_inkling2")
+    assert 'drafter_asked != "off"' in ink, "install_inkling2 no longer reads --drafter off"
+    assert 'a.mtp == "off"' in source and 'getattr(a, "drafter", None) == "dflash2"' in source, \
+        "the flash path no longer reads --mtp off / --drafter dflash2"
+    # Auto after a recorded --mtp off (strata_drafter_args): ling32's and
+    # qwen4's setups clear "mtp": false themselves; the flash and q36 paths
+    # carry it over (draft_layer.apply), so the target passes --mtp on there.
+    for cleaner in ("ling32_off_cleaner", "qwen4_off_cleaner"):
+        assert 'cfg.pop("mtp", None)' in function_source(source, tree, cleaner), f"{cleaner} no longer clears an old --mtp off"
+    assert "off = draft_layer.apply(cfg)" in source, "setup no longer carries an earlier --mtp off into the run config"
+    # The flash server reads the drafter from the run config, and setup keeps
+    # that key across reruns (write_setup_config carries keys it does not write).
+    assert "carry_over" in function_source(source, tree, "write_setup_config"), "setup no longer carries over run config keys"
+    server = (repo / "terminal" / "strata_control" / "drafting.py").read_text(encoding="utf-8")
+    assert 'normalize(cfg.get("drafting"))' in server, "the server no longer reads the run config's drafting"
+    fetch = (repo / "terminal" / "strata_cli" / "drafting_cmd.py").read_text(encoding="utf-8")
+    for needed in ('"fetch"', '"--config"', '"--mode"', '"--if-needed"'):
+        assert needed in fetch, f"`strata drafting fetch` lost {needed}"
+    assert (repo / "terminal" / "strata.py").is_file(), "terminal/strata.py (the strata command) moved"
+    ok("each family's drafters match its install path, the run config's drafting and `strata drafting fetch`")
+
+
 def check_dispatch(source, tree, up):
     for fn, offered in up["offered"].items():
         assert offered, f"setup.py's {fn} no longer offers its family"
@@ -273,6 +341,9 @@ def check_launcher(repo, source):
                 'exec "/opt/strata/terminal/.venv/bin/python" '
                 f'"{root / "serve" / "server.py"}" "--engine" "strata" "--config" "{cfg}" "--port" "{port}"'
             ), lines[2]
+            parts = bash(f"source <(sed -n '/^launcher_parts() {{/,/^}}/p' install-target.sh); launcher_parts {script}")
+            assert parts.split() == ["/opt/strata/terminal/.venv/bin/python", str(root), str(cfg)], \
+                f"install-target.sh's launcher_parts read {parts!r}"
             assert "--open" not in lines[2]
             assert re.fullmatch(r"run-[a-z0-9._-]+\.sh", script.name), \
                 f"{script.name} does not match select_run_script's pattern"
@@ -328,6 +399,7 @@ def main():
     up = upstream_tables(repo)
     check_catalog(up, rows)
     check_kv(source, tree, up, rows, help_choices(text, "--kv"))
+    check_drafters(repo, source, tree, up, rows, text)
     check_dispatch(source, tree, up)
     check_launcher(repo, source)
     check_health(repo)

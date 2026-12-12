@@ -27,6 +27,9 @@ check() {
         [[ $output == *'+ pct create 250 '* && $output == *'--unprivileged 1'* && $output == *'--features nesting=1'* && $output == *'--tags ai\;ai-model\;osr-target\;llamacpp'* && $output == *'+ pct push 250 '* ]] || { printf 'FAIL %s: incomplete command plan\n' "$label" >&2; exit 1; }
         [[ $output != *'huggingface.co/'*'/blob/'* ]] || { printf 'FAIL %s: Hugging Face browser URL was not normalized\n' "$label" >&2; exit 1; }
         [[ $output == *'install-nvidia-driver.sh /root/llama-target-deploy/install-nvidia-driver.sh --perms 0755'* ]] || { printf 'FAIL %s: NVIDIA helper was not copied into the deployment directory\n' "$label" >&2; exit 1; }
+        [[ $output == *'speculative.sh /root/llama-target-deploy/speculative.sh'* &&
+           $output == *'llama-server-launch.sh /root/llama-target-deploy/llama-server-launch.sh'* ]] ||
+            { printf 'FAIL %s: runtime drafting files were not copied into the deployment directory\n' "$label" >&2; exit 1; }
         [[ $output != *'CUDA_COMPILER=/usr/local/cuda-13.0/bin/nvcc'* ]] || { printf 'FAIL %s: command plan injected a CUDA compiler path that was not configured\n' "$label" >&2; exit 1; }
         if [[ $mode == install || $mode == install-env || $mode == install-url ]]; then
             [[ $output != *'Guest installation skipped'* && $output == *'bash /root/llama-target-deploy/install-target.sh'* ]] || { printf 'FAIL %s: guest installation missing from command plan\n' "$label" >&2; exit 1; }
@@ -88,6 +91,11 @@ check failure 'DHCP rejects a static gateway' create IP_CIDR=dhcp
 check failure 'CUDA requires explicit devices' create GPU_DEVICES=
 check failure 'duplicate devices rejected' create GPU_DEVICES='/dev/nvidia0 /dev/nvidia0'
 check success 'stale model settings do not block CT-only provisioning' default MODEL_ALIAS=llama MODEL_PATH=/models/../model.gguf LLAMA_CPP_REF=main
+check failure 'LLAMA_MTP must be auto, on or off' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_MTP=yes
+check failure 'LLAMA_DRAFTER must be auto, mtp or draft' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFTER=eagle
+check failure 'a drafter needs LLAMA_MTP on or auto' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_MTP=off LLAMA_DRAFTER=mtp
+check failure 'LLAMA_DRAFT_MODEL must be an absolute .gguf path' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFT_MODEL=../draft.gguf
+check failure 'LLAMA_DRAFT_MODEL_URL must be a Hugging Face GGUF URL' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFT_MODEL_URL=https://example.com/draft.gguf
 check success 'a bare alias gets :latest, as in install-target' install MODEL_ALIAS=llama MODEL_PATH=/var/lib/llama-target/models/model.gguf
 out=$(env -i "PATH=$PATH" "${common[@]}" MODEL_ALIAS=llama MODEL_PATH=/var/lib/llama-target/models/model.gguf "$bash_bin" "$provision" --dry-run --install-target 2>&1)
 [[ $out == *'MODEL_ALIAS=llama:latest'* ]] || { printf 'FAIL bare alias was not given :latest\n' >&2; exit 1; }
@@ -138,6 +146,17 @@ out=$(env -i "PATH=$PATH" CT_ID=250 CONTEXT_SIZE=32768 MODEL_CAPABILITIES=comple
    $out != *'+ pct create '* && $out != *'MODEL_ALIAS='* ]] ||
     { printf 'FAIL reconfigure did not retain omitted settings or avoid CT creation\n%s\n' "$out" >&2; exit 1; }
 vcheck 'reconfigure plans an existing CT update and forwards only supplied settings'
+out=$(env -i "PATH=$PATH" "${common[@]}" MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf \
+    LLAMA_DRAFTER=draft LLAMA_DRAFT_MODEL_URL=https://huggingface.co/org/repo/blob/main/draft.gguf \
+    "$bash_bin" "$provision" --install-target --dry-run 2>&1) || { printf 'FAIL speculative install plan\n%s\n' "$out" >&2; exit 1; }
+[[ $out == *'LLAMA_MTP=auto'* && $out == *'LLAMA_DRAFTER=draft'* &&
+   $out == *'LLAMA_DRAFT_MODEL_URL=https://huggingface.co/org/repo/resolve/main/draft.gguf'* ]] ||
+    { printf 'FAIL speculative settings not forwarded to the guest\n%s\n' "$out" >&2; exit 1; }
+out=$(env -i "PATH=$PATH" CT_ID=250 LLAMA_MTP=off LLAMA_DRAFT_MODEL=none \
+    "$bash_bin" "$provision" --reconfigure --dry-run 2>&1) || { printf 'FAIL speculative reconfigure plan\n%s\n' "$out" >&2; exit 1; }
+[[ $out == *'LLAMA_MTP=off'* && $out == *'LLAMA_DRAFT_MODEL=none'* && $out != *'LLAMA_DRAFTER='* ]] ||
+    { printf 'FAIL speculative reconfigure settings\n%s\n' "$out" >&2; exit 1; }
+vcheck 'speculative decoding settings reach the guest on install (draft URL normalized) and reconfigure'
 for bad in 'TEMPLATE=local:vztmpl/debian-12-standard_test_amd64.tar.zst' 'GPU_DEVICES=/dev/nvidia0'; do
     if out=$(env -i "PATH=$PATH" CT_ID=250 "$bad" "$bash_bin" "$provision" --reconfigure --dry-run 2>&1); then
         printf 'FAIL reconfigure accepted CT hardware setting %s\n' "$bad" >&2; exit 1
