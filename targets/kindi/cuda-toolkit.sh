@@ -47,13 +47,16 @@ CUDA_HOME_DIR=${CUDA_HOME_DIR:-/usr/local/cuda-10.2}
 # space (the runfile unpacks itself there: ~5 GB).
 CUDA_DOWNLOAD_DIR=${CUDA_DOWNLOAD_DIR:-/var/cache/kindi-target}
 LDCONF=${LDCONF:-/etc/ld.so.conf.d/cuda-10-2.conf}
+# The 10.2 runfile installs cuBLAS (10.2.2.89, shipped as its own component)
+# into the system library directory, not into the toolkit's lib64.
+CUBLAS_SYSTEM_DIR=${CUBLAS_SYSTEM_DIR:-/usr/lib/x86_64-linux-gnu}
 OS_RELEASE=${OS_RELEASE:-/etc/os-release}
 
 [[ $CUDA_RUNFILE =~ ^cuda_10\.2\.[0-9]+_[0-9.]+_linux\.run$ ]] || die "Invalid CUDA_RUNFILE: $CUDA_RUNFILE"
 [[ $CUDA_RUNFILE_URL =~ ^https://[A-Za-z0-9./_-]+$ ]] || die "Invalid CUDA_RUNFILE_URL: $CUDA_RUNFILE_URL"
 [[ $CUDA_RUNFILE_MD5 =~ ^[0-9a-f]{32}$ ]] || die 'CUDA_RUNFILE_MD5 must be 32 hex digits.'
 [[ -z $CUDA_RUNFILE_SHA256 || $CUDA_RUNFILE_SHA256 =~ ^[0-9a-f]{64}$ ]] || die 'CUDA_RUNFILE_SHA256 must be 64 hex digits.'
-for path_var in CUDA_HOME_DIR CUDA_DOWNLOAD_DIR LDCONF; do
+for path_var in CUDA_HOME_DIR CUDA_DOWNLOAD_DIR LDCONF CUBLAS_SYSTEM_DIR; do
     [[ ${!path_var} =~ ^/[A-Za-z0-9._/-]+$ && ${!path_var} != *..* ]] || die "Invalid $path_var."
 done
 
@@ -79,18 +82,31 @@ dist_supported() {
     esac
 }
 
-# toolkit_ready: nvcc reports 10.2 and the libraries CuPy 9.6 loads are there.
+# toolkit_ready: nvcc reports 10.2 and the libraries CuPy 9.6 loads are there
+# (cuBLAS in lib64, or where the runfile puts it: CUBLAS_SYSTEM_DIR).
 toolkit_ready() {
     local release lib
     [[ -x $CUDA_HOME_DIR/bin/nvcc ]] || return 1
     release=$("$CUDA_HOME_DIR/bin/nvcc" --version 2>/dev/null | sed -nE 's/.*release ([0-9]+\.[0-9]+).*/\1/p' | head -n1)
     [[ $release == "$CUDA_VERSION" ]] || return 1
-    for lib in libcudart.so.10.2 libnvrtc.so.10.2 libcublas.so.10; do
+    for lib in libcudart.so.10.2 libnvrtc.so.10.2; do
         [[ -e $CUDA_HOME_DIR/lib64/$lib ]] || return 1
+    done
+    [[ -e $CUDA_HOME_DIR/lib64/libcublas.so.10 || -e $CUBLAS_SYSTEM_DIR/libcublas.so.10 ]]
+}
+
+# adopt_cublas: link the runfile's cuBLAS into lib64, so everything Kindi
+# loads is in the one directory its unit and ld.so.conf name.
+adopt_cublas() {
+    local lib
+    for lib in libcublas.so.10 libcublasLt.so.10 libcublas.so libcublasLt.so; do
+        [[ -e $CUDA_HOME_DIR/lib64/$lib || ! -e $CUBLAS_SYSTEM_DIR/$lib ]] && continue
+        ln -sfn -- "$CUBLAS_SYSTEM_DIR/$lib" "$CUDA_HOME_DIR/lib64/$lib"
     done
 }
 
 link_runtime() {
+    adopt_cublas
     printf '%s\n' "$CUDA_HOME_DIR/lib64" > "$LDCONF.new"
     mv -f -- "$LDCONF.new" "$LDCONF"
     ldconfig

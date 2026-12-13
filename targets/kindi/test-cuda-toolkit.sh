@@ -74,7 +74,7 @@ md5=$(md5sum "$tmp/runfile" | cut -d' ' -f1)
 stub curl 'out=""; while (( $# )); do case $1 in -o) out=$2; shift 2;; *) shift;; esac; done; cp "${FAKE_RUNFILE:-'"$tmp/runfile"'}" "$out"'
 install_toolkit() {
     env -i "PATH=$bin:$PATH" CUDA_DIST=debian13 "CUDA_HOME_DIR=$tmp/cuda-10.2" "CUDA_DOWNLOAD_DIR=$tmp/cache" \
-        "LDCONF=$tmp/cuda-10-2.conf" "CUDA_RUNFILE_MD5=$md5" "$@" bash "$toolkit" 2>&1
+        "LDCONF=$tmp/cuda-10-2.conf" "CUBLAS_SYSTEM_DIR=$tmp/syslib" "CUDA_RUNFILE_MD5=$md5" "$@" bash "$toolkit" 2>&1
 }
 out=$(install_toolkit) || fail "install: $out"
 grep -q "runfile --silent --toolkit --toolkitpath=$tmp/cuda-10.2 --no-opengl-libs --no-man-page --override --tmpdir=$tmp/cache/unpack." "$log" ||
@@ -102,5 +102,22 @@ grep -q '^runfile' "$log" && fail 'the wrong runfile was run'
 if out=$(install_toolkit CUDA_RUNFILE_SHA256="$(printf 'a%.0s' {1..64})"); then fail 'a runfile with the wrong SHA-256 was run'; fi
 [[ $out == *'not aaaa'* ]] || fail "SHA-256 message: $out"
 pass 'a download that does not match the published MD5 (or a pinned SHA-256) is removed, never run'
+
+# The real 10.2 runfile puts cuBLAS in the system library directory, not lib64.
+rm -rf "$tmp/cuda-10.2" "$tmp/syslib"; mkdir -p "$tmp/syslib"; : > "$log"
+sed -i 's|: > "\$dest/lib64/libcublas.so.10"|: > "'"$tmp"'/syslib/libcublas.so.10"; : > "'"$tmp"'/syslib/libcublasLt.so.10"|' "$tmp/runfile"
+md5=$(md5sum "$tmp/runfile" | cut -d' ' -f1)
+rm -f "$tmp/cache/"*.run
+out=$(install_toolkit) || fail "cuBLAS in the system directory: $out"
+for lib in libcublas.so.10 libcublasLt.so.10; do
+    [[ $(readlink "$tmp/cuda-10.2/lib64/$lib") == "$tmp/syslib/$lib" ]] || fail "$lib was not linked into lib64"
+done
+[[ $out == *'CUDA toolkit ready: release 10.2'* ]] || fail "ready message: $out"
+# A toolkit left by an earlier run without those links is adopted, not reinstalled.
+rm -f "$tmp/cuda-10.2/lib64/libcublas"*; : > "$log"
+out=$(install_toolkit) || fail "adopting an installed toolkit: $out"
+grep -qE '^(curl|runfile)' "$log" && fail "the toolkit was installed again: $(cat "$log")"
+[[ -L $tmp/cuda-10.2/lib64/libcublas.so.10 ]] || fail 'an installed toolkit did not get the cuBLAS link'
+pass 'cuBLAS in the system library directory is accepted and linked into lib64'
 
 printf '%s CUDA toolkit cases passed. Nothing was installed.\n' "$passed"
