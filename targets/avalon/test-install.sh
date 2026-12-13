@@ -189,10 +189,10 @@ stub() { printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$log" "$
 stub getent 'exit 2'   # no avalon group yet, so it is created
 stub mv 'if [[ ${FAKE_METADATA_FAIL:-0} == 1 && ${*: -1} == */installed-settings ]]; then exit 1; fi; exec /usr/bin/mv "$@"'
 for command_name in apt-get groupadd useradd usermod chown chgrp sleep; do stub "$command_name" 'exit 0'; done
-stub stat 'if [[ $1 == -c && $2 == %G ]]; then echo "${FAKE_GROUP:-video}"; else exec /usr/bin/stat "$@"; fi'
+stub stat 'if [[ $1 == -c && $2 == %G ]]; then echo "${FAKE_GROUP:-video}"; elif [[ $1 == -c && $2 == %g ]]; then [[ ${FAKE_GROUP:-video} == root ]] && echo 0 || echo 44; else exec /usr/bin/stat "$@"; fi'
 stub systemctl 'case "$1" in is-failed) exit 1;; is-active) exit "${FAKE_INACTIVE:-0}";; esac; exit 0'
 stub tar 'if [[ ${FAKE_SNAPSHOT_FAIL:-0} == 1 && $* == *"-cpf "* ]]; then exit 1; fi; exec /usr/bin/tar "$@"'
-stub runuser 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"'
+stub runuser 'while [[ $1 != -- ]]; do shift; done; shift; [[ ${FAKE_NO_GPU_ACCESS:-0} == 1 && " $* " == *" test -"[rw]" "* ]] && exit 1; [[ ${FAKE_NO_GPU_ACCESS:-0} == smi && $* == *nvidia-smi* ]] && exit 1; exec "$@"'
 stub install 'a=(); while (( $# )); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
 stub df 'printf "Filesystem 1-blocks Used Available Capacity Mounted\nfake 1 1 %s 1%% /\n" "${FAKE_DF_AVAIL:-1099511627776}"'
 stub ldd 'if [[ -n ${FAKE_LDD_MISSING:-} ]]; then printf "\t%s => not found\n" "$FAKE_LDD_MISSING"; fi; exit 0'
@@ -648,9 +648,30 @@ grep -qE '^(apt-get|git) ' "$log" && fail 'something changed before the RAM chec
 pass 'a CT with less than 28 GiB of RAM is refused before anything changes'
 
 reset_tree
-out=$(FAKE_GROUP=root run_target 2>&1) && fail 'GPU nodes in group root were accepted'
-[[ $out == *'gid=44'* ]] || fail "root group message: $out"
-pass 'GPU nodes owned by group root are refused with the pct set fix'
+out=$(FAKE_GROUP=root FAKE_NO_GPU_ACCESS=1 run_target 2>&1) && fail 'inaccessible GPU nodes in group root were accepted'
+[[ $out == *'gid=44,mode=0660'* ]] || fail "root group message: $out"
+pass 'GPU nodes in group root that the service account cannot open are refused with the pct set fix'
+
+reset_tree
+FAKE_GROUP=root run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'accessible GPU nodes in group root were refused'; }
+contains 'is group root, but avalon can read and write it' "$tmp_root/out"
+grep -q 'usermod -aG root' "$log" && fail 'the service account joined group root'
+pass 'GPU nodes in group root that the service account can open are accepted with a warning'
+
+reset_tree
+out=$(FAKE_NO_GPU_ACCESS=1 run_target 2>&1) && fail 'video-group GPU nodes the account cannot open were accepted'
+[[ $out == *'cannot read and write'* ]] || fail "video group access message: $out"
+pass 'GPU nodes the service account still cannot open after joining their group are refused'
+
+FAKE_NVIDIA=1 reset_tree
+FAKE_NVIDIA=1 FAKE_GROUP=root run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'accessible root-group NVIDIA nodes were refused'; }
+contains "$dev/nvidia0 is group root, but avalon can read and write it" "$tmp_root/out"
+pass 'NVIDIA nodes shown as group root are accepted when the service account can open them'
+
+FAKE_NVIDIA=1 reset_tree
+out=$(FAKE_NVIDIA=1 FAKE_NO_GPU_ACCESS=smi run_target 2>&1) && fail 'a service account that cannot run nvidia-smi was accepted'
+[[ $out == *'cannot use the NVIDIA GPU'* ]] || fail "nvidia-smi probe message: $out"
+pass 'the service account must be able to run nvidia-smi on CUDA'
 
 reset_tree
 out=$(FAKE_LDD_MISSING=libhipblas.so.3 run_target 2>&1) && fail 'a binary with a missing library was accepted'

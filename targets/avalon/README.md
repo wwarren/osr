@@ -89,6 +89,28 @@ failed new CT is kept; an interrupted download resumes on rerun.
 Host-side settings (`CORES=8`, `MEMORY_MB=65536`, `ROOTFS_GB=160`,
 `GPU_DEVICES`, `GPU_GID=44`, ...) are listed by `--help`.
 
+### GPU node appears as group root
+
+The installer checks that the `avalon` account can read and write each GPU
+node (and, on CUDA, run `nvidia-smi`). A node shown as `root:root` inside the
+CT is accepted with a warning when that access works; the account is never
+added to group `root`. If the check fails, inspect the host mapping and the
+node permissions:
+
+```bash
+pct config <id> | grep -E '^(dev[0-9]+|lxc\.mount\.entry):'
+pct exec <id> -- stat -c '%n gid=%g mode=%a' /dev/nvidia0 /dev/nvidiactl /dev/nvidia-uvm
+pct exec <id> -- runuser -u avalon -- nvidia-smi -L
+```
+
+If a `devN` mapping is missing or wrong, set it to
+`path=/dev/nvidiaN,gid=44,mode=0660` and reboot the CT. If `pct config`
+already shows that mapping but the CT reports `gid=0`, repeating `pct set`
+will not help; look for a competing `lxc.mount.entry`. To resume a failed
+first install, push the current `install-target.sh` into
+`/root/avalon-target-deploy/` and rerun it; `pending-env` keeps the original
+settings, so do not rerun `provision-lxc.sh` against that CT.
+
 ## Connect the router
 
 ```bash
