@@ -30,6 +30,7 @@ manage-model-servers remove-model xlarge qwen3:235b --apply
 manage-model-servers set-keepalive 2h --apply
 manage-model-servers set-api-key [key|--generate|--off]
 manage-model-servers set-<kind>-token [token|--off]          # lmstudio, strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata
+manage-model-servers key-status                              # which kinds have a key stored (never the key)
 manage-model-servers set-cloud-key <openai|anthropic|gemini> [key|--off]
 manage-model-servers set-cloud-models <openai|anthropic|gemini> <id[,id...]|--off>
 manage-model-servers set-freellmapi <url|--off> [key]      # FreeLLMAPI: freellmapi/<id>, explicit only
@@ -42,6 +43,7 @@ manage-model-servers clear-lock [--force]
 The same commands are available from a browser through the optional
 [manager UI](tools/manager-ui/README.md) (Node.js 26, HTTP port 80 in the router CT:
 `pct exec <CT_ID> -- bash /app/config-repo/tools/manager-ui/install.sh`).
+Its **API keys** page sets or clears the key of every server kind in one table.
 
 Servers are keyed by URL, so removing one never re-points a tier. Models are
 set per (tier, server) and checked on the server first; pass full Ollama names

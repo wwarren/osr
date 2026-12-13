@@ -55,6 +55,7 @@ function field(label, control) {
 
 function select(name) {
   current = commands.find((c) => c.name === name);
+  showForm();
   for (const b of document.querySelectorAll('#menu button')) b.classList.toggle('active', b.dataset.name === name);
   $('#form-title').textContent = current.label;
   const fields = $('#fields');
@@ -148,7 +149,7 @@ function status(text, cls) {
 function setRunning(on) {
   running = on;
   $('#run').disabled = on || !current;
-  for (const b of document.querySelectorAll('[data-quick]')) b.disabled = on;
+  for (const b of document.querySelectorAll('[data-quick], .key-action')) b.disabled = on;
 }
 
 function run(body, title) {
@@ -247,6 +248,65 @@ async function refreshJobs() {
 function followJob(j) {
   return stream(`Interrupted: ${j.command}`, () => fetch(`/api/jobs/${encodeURIComponent(j.id)}`, { cache: 'no-store' }));
 }
+
+// --- API keys panel: one row per server kind -----------------------------------------
+function showForm() {
+  $('#keys').hidden = true;
+  $('#form').hidden = false;
+  $('#show-keys').classList.remove('active');
+}
+async function showKeys() {
+  current = null;
+  for (const b of document.querySelectorAll('#menu button')) b.classList.remove('active');
+  $('#form').hidden = true;
+  $('#keys').hidden = false;
+  $('#show-keys').classList.add('active');
+  await loadKeys();
+}
+async function loadKeys() {
+  const body = $('#keys-body');
+  const res = await fetch('/api/keys', { cache: 'no-store' });
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok) {
+    body.replaceChildren(el('tr', {}, el('td', { colSpan: 5, className: 'need', textContent: data.error })));
+    return;
+  }
+  body.replaceChildren(...data.keys.map(keyRow));
+  $('#keys-note').textContent = data.keys.some((k) => k.servers > 0 && !k.set)
+    ? 'A kind with servers but no key works only if those servers run without one.' : '';
+}
+function keyRow(k) {
+  const secret = el('input', { type: 'password', placeholder: k.set ? 'replace the key' : 'paste the key',
+    autocomplete: 'off', spellcheck: false });
+  secret.setAttribute('aria-label', `New ${k.label} key`);
+  const set = el('button', { type: 'button', className: 'primary key-action', textContent: k.set ? 'Replace' : 'Set',
+    disabled: running });
+  const clear = el('button', { type: 'button', className: 'key-action', textContent: 'Clear', disabled: running || !k.set });
+  const apply = () => ({ apply: $('#keys-apply').checked });
+  set.addEventListener('click', async () => {
+    const value = secret.value.trim();
+    if (!value) { secret.focus(); return; }
+    secret.value = '';
+    await run({ command: 'set-kind-token', args: [k.kind], secret: value, options: apply() }, `Set the ${k.label} key`);
+    loadKeys().catch(() => {});
+  });
+  secret.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); set.click(); } });
+  clear.addEventListener('click', async () => {
+    const n = k.servers ? ` ${k.servers} ${k.label} server${k.servers === 1 ? '' : 's'} will be called without a key.` : '';
+    if (!confirm(`Clear the ${k.label} key?${n}`)) return;
+    await run({ command: 'set-kind-token', args: [k.kind], off: true, options: apply() }, `Clear the ${k.label} key`);
+    loadKeys().catch(() => {});
+  });
+  const state = k.set ? el('span', { className: 'badge ok', textContent: 'set' })
+    : el('span', { className: `badge ${k.servers ? 'bad' : ''}`, textContent: 'not set' });
+  return el('tr', {},
+    el('td', {}, el('strong', { textContent: k.label }), el('div', { className: 'muted', textContent: k.env })),
+    el('td', { textContent: String(k.servers) }),
+    el('td', {}, state),
+    el('td', {}, secret),
+    el('td', { className: 'actions' }, set, clear));
+}
+$('#show-keys').addEventListener('click', () => showKeys().catch((e) => write(`${e.message}\n`, 'err')));
 
 $('#form').addEventListener('submit', (ev) => {
   ev.preventDefault();

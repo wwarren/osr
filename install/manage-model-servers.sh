@@ -145,6 +145,9 @@ Commands:
                              Configure Mattermost alerting. An empty url
                              disables posting; an empty --channel posts to
                              whichever channel the webhook is bound to
+  key-status                 Which server kinds have an API key stored (never
+                             the key itself), with how many configured servers
+                             are of each kind: one tab-separated line per kind
   set-lmstudio-token [token|--off]
                              Bearer token for LM Studio servers that require
                              authentication (stored in secrets.env)
@@ -3088,6 +3091,26 @@ cmd_set_kind_token() {
   CHANGED=true
 }
 
+# key-status: for every kind that takes an API key, one tab-separated line:
+# kind, label, its secrets.env variable, set|unset, and how many configured
+# servers are of that kind. Never prints a key. The manager UI's API keys
+# panel reads this.
+cmd_key_status() {
+  local url kind state
+  local -A servers=()
+  while IFS= read -r url || [[ -n "$url" ]]; do
+    [[ -n "$url" ]] || continue
+    kind="$(server_kind "$url")"
+    [[ "$kind" == ollama ]] || servers[$kind]=$(( ${servers[$kind]:-0} + 1 ))
+  done < <(get_servers)
+  for kind in $(server_kinds); do
+    state='unset'
+    [[ -n "$(env_get "$(kind_field "$kind" key)")" ]] && state='set'
+    printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$(kind_field "$kind" label)" "$(kind_field "$kind" key)" \
+      "$state" "${servers[$kind]:-0}"
+  done
+}
+
 cmd_set_cloud_key() {
   local provider="$1" key="${2:-}" confirm_key="" key_env
   key_env="$(cloud_key_name "$provider")" || exit 1
@@ -3531,6 +3554,7 @@ case "$COMMAND" in
   set-freellmapi) cmd_set_freellmapi "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-comfyui) cmd_set_comfyui "${ARGS[0]:-}" ;;
   add-comfyui) cmd_add_comfyui "${ARGS[0]:-}" ;;
+  key-status) cmd_key_status ;;
   set-*-token)
     token_kind="$(token_command_kind "$COMMAND")"
     [[ -n "$token_kind" ]] || die "unknown command '${COMMAND}' (try --help)"

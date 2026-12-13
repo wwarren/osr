@@ -18,14 +18,14 @@
 //   KEEP_INTERRUPTED=20                      interrupted jobs kept for review
 
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync,
   readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildArgv, catalog, BadRequest } from './commands.mjs';
+import { buildArgv, catalog, parseKeyStatus, BadRequest } from './commands.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(HERE, 'public');
@@ -328,6 +328,22 @@ function follow(req, res, job) {
   res.on('close', done);
 }
 
+// --- API keys panel ------------------------------------------------------------------
+// Which kinds have a key stored (manage-model-servers key-status). Read-only and
+// quick, so it runs directly rather than as a streamed job; the keys themselves
+// never leave the script.
+function keyStatus(res) {
+  execFile(MMS_BIN, ['key-status'], { timeout: 30_000, maxBuffer: 64 * 1024,
+    env: { ...process.env, CONFIG_LOCK_WAIT: process.env.CONFIG_LOCK_WAIT || '5', TERM: 'dumb', NO_COLOR: '1' } },
+  (error, stdout, stderr) => {
+    if (error) {
+      const why = String(stderr || error.message).trim().split('\n').slice(-3).join('\n');
+      return send(res, 502, { error: `key-status failed: ${why}` });
+    }
+    send(res, 200, { keys: parseKeyStatus(stdout), busy: writeJob });
+  });
+}
+
 function csrfOk(req) {
   // CSRF: browsers send Basic credentials to any site's form post. A JSON
   // body with a custom header needs a CORS preflight, which is never
@@ -359,6 +375,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/commands') {
       return send(res, 200, { commands: catalog(), busy: writeJob });
     }
+    if (req.method === 'GET' && url.pathname === '/api/keys') return keyStatus(res);
     if (req.method === 'GET' && url.pathname === '/api/jobs') {
       return send(res, 200, { jobs: [...interrupted.values()].map(jobSummary), busy: writeJob });
     }

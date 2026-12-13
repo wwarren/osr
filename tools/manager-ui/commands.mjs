@@ -20,6 +20,7 @@ export const COMMANDS = {
   discover: { group: 'Inspect', label: 'Discover inventory', args: [], readOnly: true },
   models:   { group: 'Inspect', label: 'Models per host', args: [], readOnly: true },
   'clear-lock': { group: 'Inspect', label: 'Show config lock', args: [], readOnly: true },
+  'key-status': { group: 'Inspect', label: 'API key status', args: [], readOnly: true },
 
   add: { group: 'Servers', label: 'Add server(s)',
     args: [{ name: 'address', kind: 'list', required: true, placeholder: '10.0.0.55 lmstudio://10.0.0.9:1234' }],
@@ -198,6 +199,20 @@ export function buildArgv(request) {
   if (!spec.secret && !spec.readOnly) argv.push('--yes');
 
   return { argv: [program, ...argv], stdin, readOnly: !!spec.readOnly };
+}
+
+// key-status output: kind, label, secrets.env variable, set|unset, server
+// count, tab-separated, one line per keyed kind. Only kinds on TOKEN_KINDS
+// are passed on, and never anything but those five fields.
+export function parseKeyStatus(text) {
+  const keys = [];
+  for (const line of String(text).split('\n')) {
+    const f = line.split('\t');
+    if (f.length !== 5 || !TOKEN_KINDS.includes(f[0])) continue;
+    if (!/^[A-Z][A-Z0-9_]*$/.test(f[2]) || !['set', 'unset'].includes(f[3]) || !/^\d+$/.test(f[4])) continue;
+    keys.push({ kind: f[0], label: f[1].slice(0, 64), env: f[2], set: f[3] === 'set', servers: Number(f[4]) });
+  }
+  return keys;
 }
 
 // What the browser needs to draw its forms.

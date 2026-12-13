@@ -2207,6 +2207,21 @@ done
 assert_fail "an unknown kind is refused" cmd_set_kind_token bogus abc
 reset_repo
 
+describe cmd_key_status
+reset_repo
+env_set MODEL_SERVERS "http://10.0.0.1:11434,kindi+http://10.0.0.2:8093,kindi+http://10.0.0.3:8093,maya+http://10.0.0.4:8080"
+cmd_set_kind_token kindi kindi-secret.123 >/dev/null 2>&1
+status_out="$(cmd_key_status)"
+assert_eq "one line per keyed kind" "$(server_kinds | wc -l)" "$(printf '%s\n' "$status_out" | wc -l)"
+assert_eq "a stored key and its servers" "$(printf 'kindi\tKindi\tKINDI_API_KEY\tset\t2')" \
+  "$(grep '^kindi' <<< "$status_out")"
+assert_eq "a kind with a server but no key" "$(printf 'maya\tMaya\tMAYA_API_KEY\tunset\t1')" \
+  "$(grep '^maya' <<< "$status_out")"
+assert_eq "a kind with neither" "$(printf 'strata\tStrata\tSTRATA_API_KEY\tunset\t0')" \
+  "$(grep '^strata' <<< "$status_out")"
+assert_fail "never prints a key" grep -q kindi-secret <<< "$status_out"
+reset_repo
+
 describe cmd_set_cloud_key
 reset_repo
 env_set CLOUD_GEMINI_MODELS gemini-test

@@ -25,6 +25,14 @@ ComfyUI, secrets, alerts, `apply` and `commit`. Output streams into the page
 as the script runs, so a long `apply` shows its health checks as they happen.
 The page shows the command line it is about to run before you run it.
 
+**API keys** (top bar) lists every server kind that takes an API key (LM
+Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata): its
+`secrets.env` variable, how many configured servers are of that kind and
+whether a key is stored. Each row sets, replaces or clears that kind's key
+(`set-<kind>-token`, applied afterwards unless you untick it). The page reads
+`manage-model-servers key-status` through `GET /api/keys`, which reports only
+set or not set: a stored key is never sent back to the browser.
+
 ## Security
 
 * **Root.** `manage-model-servers` is root-only, so the service runs as root.
