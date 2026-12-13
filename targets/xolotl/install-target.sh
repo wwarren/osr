@@ -426,7 +426,7 @@ checkout_local() {
     printf 'Xolotl source commit: %s\n' "$(git_root rev-parse HEAD)"
 }
 
-# build_engine: Xolotl's pinned Python packages (cmake and ninja among them),
+# build_engine: Xolotl's pinned runtime and build Python packages,
 # llama.cpp at Xolotl's pinned commit with its ggml patch, then ds41_generate.
 # Everything runs as the service account inside the checkout.
 build_engine() {
@@ -439,6 +439,13 @@ build_engine() {
         (cd "$XOLOTL_DIR" && as_service python3 -m venv .venv) || return 1
     fi
     (cd "$XOLOTL_DIR" && as_service .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt) || return 1
+    # Newer checkouts moved CMake and Ninja out of the runtime requirements.
+    # Older pinned revisions still include them in requirements.txt.
+    if [[ -f $XOLOTL_DIR/requirements-build.txt ]]; then
+        (cd "$XOLOTL_DIR" && as_service .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements-build.txt) || return 1
+    fi
+    [[ -x $XOLOTL_DIR/.venv/bin/cmake && -x $XOLOTL_DIR/.venv/bin/ninja ]] ||
+        { note "Xolotl's build dependencies did not provide CMake and Ninja in $XOLOTL_DIR/.venv/bin."; return 1; }
     # fetch-llama.sh keeps a tree that already carries its patch, even when
     # this commit pins another llama.cpp commit: start that tree again.
     local pin head
@@ -873,7 +880,7 @@ do_install() {
         printf '+ create the %s service account; add it to the groups of %s\n' "$SERVICE_USER" "$GPU_NODES"
         printf '+ git fetch --depth 1 %s %s into %s (as %s)\n' "$XOLOTL_URL" "$(fetch_spec)" "$XOLOTL_DIR" "$SERVICE_USER"
         printf '+ check the checkout: required files, CMake options and engine flags\n'
-        printf '+ .venv: pip install -r requirements.txt; bash tools/xolotl/fetch-llama.sh\n'
+        printf '+ .venv: pip install -r requirements.txt and, if present, requirements-build.txt; bash tools/xolotl/fetch-llama.sh\n'
         printf '+ cmake %s\n' "$(cmake_args | tr '\n' ' ' | sed 's/ARCHITECTURES=auto /ARCHITECTURES=<GPU 0 compute capability> /')"
         printf '+ cmake --build build-xolotl --target ds41_generate\n'
         printf '+ download and verify xolotl-weights.txt into %s/models (about 372 GB; joined parts are appended one at a time)\n' "$XOLOTL_DATA_DIR"

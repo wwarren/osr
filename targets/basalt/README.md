@@ -123,9 +123,21 @@ To increase the context while keeping 32,768 KV cells on the GPU and streaming
 the rest from pinned CT RAM, set `BASALT_KV=int8` and
 `BASALT_KV_RESIDENT=32768`. The resident count must be at least 20,480 and no
 greater than `BASALT_CONTEXT`. The defaults are `fp16` and `0` (all KV in
-VRAM). Basalt also supports `q4_0` and `k8v4`, but `k8v4` cannot use
-`BASALT_KV_RESIDENT`. These settings are saved across reruns, and an existing
-install with the defaults is not restarted by an installer that adds them.
+VRAM). For Qwen3.8-Flash-Next and Qwen4-35B-A3B, Basalt takes:
+
+| `BASALT_KV` | Bytes per cell | Streams (`BASALT_KV_RESIDENT`) | Notes |
+| --- | --- | --- | --- |
+| `fp16` | 2,048 | yes | the default; passes no `--kv` |
+| `int8` | 1,056 | yes | half of `fp16`; upstream's recommendation for Qwen4-35B-A3B |
+| `k8v5` | 928 | yes | Q8_0 keys and Q5_1 values, both rotated; experimental upstream; keeps every cell on one card |
+| `k8v4` | 816 | no | int8 keys and 4-bit values |
+| `nvfp4` | 576 | yes | 4-bit after rotation (E2M1 codes, an E4M3 scale per 16 values) |
+
+Basalt added `nvfp4` and `k8v5` on 2026-11-29 and 2026-11-30 and removed its
+`q4_0` cache on 2026-12-12; `nvfp4` takes the memory `q4_0` did. The installers refuse `BASALT_KV=q4_0`, and a saved
+`q4_0` moves to `nvfp4` on the next rerun (a changed setting, so that run
+re-applies). These settings are saved across reruns, and an existing install
+with the defaults is not restarted by an installer that adds them.
 
 `BASALT_PARALLEL` caps concurrent requests. Current Basalt (from 2026-12-01)
 takes them from its KV pool by itself, so the default `1` passes nothing and
@@ -133,8 +145,9 @@ leaves the number to Basalt: several at once (up to 64 for Qwen4-35B-A3B),
 or one when `BASALT_KV_RESIDENT` is set. A larger number is passed as
 `--max-running N`; the installer reads the checkout and passes `--parallel N`
 to Basalt from before 2026-12-01 instead. Each request keeps the whole
-`BASALT_CONTEXT`, and every KV format serves several slots (`q4_0` and `k8v4`
-take turns rather than running side by side). With KV streaming each slot
+`BASALT_CONTEXT`, and every KV format serves several slots (`int8`, `k8v5`
+and `nvfp4` slots, and `fp16` slots without streaming, share batch windows;
+the others take turns). With KV streaming each slot
 pins its own copy of the whole context in RAM, so the RAM estimate and
 warning above scale with the count. Basalt from before 2026-12-01 split the
 context among slots and needed `int8` KV; it refuses a combination it does
@@ -153,8 +166,9 @@ than 1 GiB free after the model loads. The installer saves this setting and
 restores the previous value if the new configuration fails its health check.
 
 The pinned RAM copy holds the whole context, not only the cells beyond the
-resident count: about 26 KiB per token for `fp16`, 13.4 KiB for `int8` and
-7.3 KiB for `q4_0` (3.3, 1.7 and 0.9 GiB at 131,072 tokens). It comes out of
+resident count: about 26 KiB per token for `fp16`, 13.4 KiB for `int8`, 11.8
+KiB for `k8v5` and 7.3 KiB for `nvfp4` (3.3, 1.7, 1.5 and 0.9 GiB at 131,072
+tokens). It comes out of
 the same CT RAM as the experts. The provisioner sets it aside before
 suggesting a pack, and both the provisioner and `install-target.sh` warn when
 the cache, the pack's routed experts and 16 GiB for the server exceed the CT's

@@ -56,8 +56,9 @@ Optional: CT_HOSTNAME=basalt-target, BRIDGE=vmbr0, CORES=8,
           BASALT_BUILD_MODELS=qwen4exp (engine architectures: qwen4exp,
                     deepseek41, hy4flash, gemma4, glm5next, or all),
           BASALT_CONTEXT=65536, BASALT_PARALLEL=1 (1 to 64),
-          BASALT_KV=fp16 (fp16 passes no --kv; fp8 for DeepSeek, Hy4-flash
-                    and Gemma 4), BASALT_KV_RESIDENT=0,
+          BASALT_KV=fp16 (fp16 passes no --kv; int8, nvfp4, k8v4 or k8v5
+                    for Qwen3.8-Flash-Next and Qwen4; fp8 for DeepSeek,
+                    Hy4-flash and Gemma 4), BASALT_KV_RESIDENT=0,
           BASALT_VRAM_RESERVE_MIB=700,
           BASALT_MTP=auto (drafting with the pack's drafter; off passes
                     --spec 0, frees its VRAM, at the price of speed),
@@ -193,7 +194,9 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 positive_int BASALT_CONTEXT "$BASALT_CONTEXT"
 [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'BASALT_CONTEXT must be at most 999999 tokens (six digits).'
 [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
-[[ $BASALT_KV =~ ^(fp16|fp8|int8|q4_0|k8v4)$ ]] || die 'BASALT_KV must be fp16, fp8, int8, q4_0 or k8v4.'
+[[ $BASALT_KV != q4_0 ]] ||
+    die 'Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory.'
+[[ $BASALT_KV =~ ^(fp16|fp8|int8|nvfp4|k8v4|k8v5)$ ]] || die 'BASALT_KV must be fp16, fp8, int8, nvfp4, k8v4 or k8v5.'
 [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'BASALT_KV_RESIDENT must be zero or a positive number of cells.'
 if (( BASALT_KV_RESIDENT > 0 )); then
     (( BASALT_KV_RESIDENT >= 20480 && BASALT_KV_RESIDENT <= BASALT_CONTEXT )) ||

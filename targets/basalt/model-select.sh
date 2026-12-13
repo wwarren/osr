@@ -113,13 +113,13 @@ basalt_pack_arch() {
     esac
 }
 
-# basalt_arch_limits ARCH: what Basalt's model table (2026-12-10) gives ARCH,
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12) gives ARCH,
 # as KV formats|KV streaming|several requests|most context tokens (empty: the
 # installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
 # keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
 basalt_arch_limits() {
     case $1 in
-        qwen4exp) echo 'fp16 int8 q4_0 k8v4|yes|yes|' ;;
+        qwen4exp) echo 'fp16 int8 nvfp4 k8v4 k8v5|yes|yes|' ;;
         deepseek41) echo 'fp16 fp8|no|yes|' ;;
         hy4flash) echo 'fp16 fp8|no|yes|' ;;
         gemma4) echo 'fp16 fp8|no|yes|262144' ;;
@@ -138,7 +138,10 @@ basalt_settings_problem() {
         return 0
     fi
     IFS='|' read -r kv stream slots most <<< "$(basalt_arch_limits "$arch")"
-    if [[ " $kv " != *" $BASALT_KV "* ]]; then
+    if [[ $BASALT_KV == q4_0 && $arch == qwen4exp ]]; then
+        # Basalt removed its q4_0 KV cache on 2026-12-12 (nvfp4 replaced it).
+        echo "Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory, or one of ${kv// /, }."
+    elif [[ " $kv " != *" $BASALT_KV "* ]]; then
         echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
     elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
         echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
@@ -188,12 +191,15 @@ basalt_pack_file_gib() {
 # BEGIN shared KV RAM estimate
 # basalt_kv_cell_bytes KV: bytes per context cell in the pinned RAM copy of a
 # streamed cache: 12 QSA layers and the MTP drafter's, each 2 KV heads of 256
-# dims (upstream qsa_real_shapes and kv_block_bytes). k8v4 does not stream.
+# dims (upstream qsa_real_shapes and kv_block_bytes): fp16 2048, int8 1056,
+# k8v5 928 (Q8_0 keys and Q5_1 values) and nvfp4 576 (E2M1 codes with an E4M3
+# scale per 16 values, stored as the former q4_0 blocks). k8v4 does not stream.
 basalt_kv_cell_bytes() {
     case $1 in
         fp16) echo $((13 * 2048)) ;;
         int8) echo $((13 * 1056)) ;;
-        q4_0) echo $((13 * 576)) ;;
+        k8v5) echo $((13 * 928)) ;;
+        nvfp4) echo $((13 * 576)) ;;
         *) echo 0 ;;
     esac
 }
@@ -226,7 +232,7 @@ basalt_kv_ram_warning() {
     else
         with="16 GiB for the server (and the routed experts of this pack, whose size is not known)"
     fi
-    printf 'Warning: the streamed KV cache pins about %s GiB of RAM; with %s that is about %s GiB, more than %s (%s GiB). Basalt may fail to pin the cache or start with fewer experts in RAM. Add RAM, lower BASALT_CONTEXT, choose a smaller BASALT_KV (int8 is half of fp16, q4_0 half of int8), or set BASALT_KV_RESIDENT=0 to keep the cache in VRAM.\n' \
+    printf 'Warning: the streamed KV cache pins about %s GiB of RAM; with %s that is about %s GiB, more than %s (%s GiB). Basalt may fail to pin the cache or start with fewer experts in RAM. Add RAM, lower BASALT_CONTEXT, choose a smaller BASALT_KV (int8 is half of fp16, nvfp4 about half of int8), or set BASALT_KV_RESIDENT=0 to keep the cache in VRAM.\n' \
         "$(basalt_gib "$kv")" "$with" "$(basalt_gib "$need")" "$what" "$(basalt_gib "$limit")"
 }
 # END shared KV RAM estimate

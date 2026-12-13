@@ -31,6 +31,7 @@ make_fixture() {
     printf 'project(strata)\noption(STRATA_ENABLE_CUDA "" OFF)\noption(STRATA_GGML_CUDA "" OFF)\noption(STRATA_MMQ_KQUANTS "" ON)\nset(STRATA_GGML_DIR "")\n' > "$dir/CMakeLists.txt"
     printf 'option(STRATA_DSV41_FQ_OP "" OFF)\noption(STRATA_DSV41_HC_MIX "" OFF)\n' > "$dir/tools/v41/engine/v41_engine.cmake"
     : > "$dir/requirements.txt"
+    printf 'cmake==4.4.3\nninja==1.13.2\n' > "$dir/requirements-build.txt"
     printf '#!/usr/bin/env bash\nPIN=3cf03257f219afbe7334045ff7c6a06ac68c627d\n' > "$dir/tools/xolotl/fetch-llama.sh"
     printf 'cfg.get("parallel")\n' > "$dir/tools/v41/serve/serve_ds41.py"
     printf '0 1 2\n' > "$dir/tools/v41/serve/dspark_expert_counts.txt"
@@ -320,7 +321,8 @@ if [[ \$1 == --build ]]; then
 fi
 exit 0
 CMAKE
-    chmod +x "\$3/bin/python" "\$3/bin/cmake"
+    printf '#!/bin/sh\nexit 0\n' > "\$3/bin/ninja"
+    chmod +x "\$3/bin/python" "\$3/bin/cmake" "\$3/bin/ninja"
     exit 0
 fi
 exec "$real_python" "\$@"
@@ -411,6 +413,7 @@ contains 'GPU 0 has compute capability 89.' "$tmp_root/out"
 contains "-DCMAKE_CUDA_ARCHITECTURES=89" "$log"
 contains "-DCMAKE_CUDA_COMPILER=$nvcc" "$log"
 contains 'cmake --build build-xolotl --target ds41_generate' "$log"
+contains 'venv-python -m pip install --disable-pip-version-check -q -r requirements-build.txt' "$log"
 contains 'fetch-llama.sh' "$log"
 contains 'usermod -aG video xolotl' "$log"
 contains 'systemctl enable xolotl.service' "$log"
@@ -442,6 +445,7 @@ contains 'Upgrading Xolotl' "$tmp_root/out"
 contains 'systemctl stop xolotl.service' "$log"
 contains "update-ref refs/xolotl/previous $(< "$script_dir/upstream-commit.txt")" "$log"
 contains 'cmake --build build-xolotl --target ds41_generate' "$log"
+contains 'venv-python -m pip install --disable-pip-version-check -q -r requirements-build.txt' "$log"
 [[ $(< "$tree/etc/xolotl-target/api-key") == "$key" ]] || fail 'rerun replaced the key'
 pass 'a new upstream commit rebuilds on a rerun, keeping the key and a rollback ref'
 

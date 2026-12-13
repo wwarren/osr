@@ -37,14 +37,28 @@ stub od 'if [[ ${FAKE_KEY_FAIL:-0} == 1 ]]; then printf "partial"; exit 1; fi; e
 for command_name in apt-get groupadd useradd usermod chown sleep nvidia-smi g++ make openssl; do stub "$command_name" 'exit 0'; done
 stub dpkg-query 'printf "install ok installed"'
 stub stat 'case $2 in %g) [[ ${FAKE_GROUP:-video} == root ]] && echo 0 || echo 44;; %G) echo "${FAKE_GROUP:-video}";; *) exec /usr/bin/stat "$@";; esac'
-stub systemctl 'case "$1" in is-failed) exit 1;; is-active) exit "${FAKE_INACTIVE:-0}";; esac; exit 0'
+# systemctl: FAKE_FAIL_START_COMMIT's engine never starts: is-failed, and each
+# start of it brings the unit to systemd's start limit, which refuses every
+# later start until reset-failed (as Restart=on-failure does after 5 tries).
+stub systemctl 'head=$(cat "'"$tmp_root"'/tree/opt/basalt/.git/HEAD" 2>/dev/null)
+limit="'"$tmp_root"'/start-limit-hit"
+case "$1" in
+    is-failed) [[ -n $head && $head == "${FAKE_FAIL_START_COMMIT:-none}" ]] && exit 0; exit 1 ;;
+    is-active) exit "${FAKE_INACTIVE:-0}" ;;
+    reset-failed) rm -f "$limit" ;;
+    restart|start)
+        [[ -e $limit ]] && { echo "Job for basalt.service failed: start-limit-hit" >&2; exit 1; }
+        [[ -n $head && $head == "${FAKE_FAIL_START_COMMIT:-none}" ]] && : > "$limit" ;;
+esac
+exit 0'
 stub runuser 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"'
 stub install 'a=(); while (( $# )); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
 stub nvcc 'echo "Cuda compilation tools, release 13.1, V13.1.88"'
 # /health: loaded=true unless FAKE_READY=0.
 stub curl 'url=${@: -1}
 case $url in
-    */health) if [[ ${FAKE_READY:-1} == 1 ]]; then echo "{\"status\":\"ok\",\"loaded\":true,\"service\":\"basalt\"}"; else echo "{\"status\":\"ok\",\"loaded\":false}"; fi ;;
+    */health) head=$(cat "'"$tmp_root"'/tree/opt/basalt/.git/HEAD" 2>/dev/null)
+              if [[ ${FAKE_READY:-1} == 1 && ( -z $head || $head != "${FAKE_FAIL_START_COMMIT:-none}" ) ]]; then echo "{\"status\":\"ok\",\"loaded\":true,\"service\":\"basalt\"}"; else echo "{\"status\":\"ok\",\"loaded\":false}"; fi ;;
     *) echo "unexpected download: $url" >&2; exit 22 ;;
 esac'
 # python3 -m venv: a fake venv whose python/pip only log (and whose cmake, for
@@ -325,6 +339,27 @@ saved_upgrade BASALT_MTP=auto > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; f
 grep -Eq -- '--spec |--drafter' "$launcher" && fail "auto drafting left a flag: $(cat "$launcher")"
 cmp -s "$record" "$tmp_root/expected-settings" || fail 'drafting back to auto did not restore the record'
 pass 'drafting settings are saved, fingerprinted and reach the launcher'
+# Basalt removed its q4_0 KV cache on 2026-12-12: a record that holds it moves
+# to nvfp4 (the same memory), which re-applies with --kv nvfp4; asking for
+# q4_0 is refused before anything stops.
+sed -i 's/^BASALT_KV=.*/BASALT_KV=q4_0/' "$record"
+sed -i 's/^kv=.*/kv=q4_0/' "$tree/etc/basalt-target/installed-settings"
+: > "$log"
+saved_upgrade > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'upgrade of a q4_0 record'; }
+contains 'The saved BASALT_KV=q4_0 is no longer in Basalt (removed 2026-12-12); using nvfp4' "$tmp_root/out"
+contains 'Re-applying Basalt' "$tmp_root/out"
+contains 'BASALT_KV=nvfp4' "$record"
+contains 'kv=nvfp4' "$tree/etc/basalt-target/installed-settings"
+contains '--kv nvfp4 --kv-resident 32768' "$launcher"
+: > "$log"
+saved_upgrade BASALT_KV=q4_0 > "$tmp_root/out" 2>&1 && fail 'BASALT_KV=q4_0 was accepted'
+contains 'Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4' "$tmp_root/out"
+grep -q 'systemctl stop' "$log" && fail 'a refused q4_0 stopped the service'
+saved_upgrade BASALT_KV=k8v5 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'k8v5 with streaming'; }
+contains '--kv k8v5 --kv-resident 32768' "$launcher"
+saved_upgrade BASALT_KV=int8 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'back to int8'; }
+cmp -s "$record" "$tmp_root/expected-settings" || fail 'back to int8 did not restore the record'
+pass 'a saved q4_0 moves to nvfp4 and re-applies; q4_0 is refused; k8v5 streams'
 cp "$record" "$tmp_root/valid-settings"
 sed -i 's/^BASALT_PORT=.*/BASALT_PORT=99999/' "$record"
 : > "$log"
@@ -520,6 +555,24 @@ pass 'a bare rerun recovers settings after interruption between metadata renames
 bash "$script_dir/../../tests/lib/check-target-records.sh" "$script_dir/install-target.sh" "$tmp_root/record-failures" ||
     fail 'atomic settings record failure tests'
 pass 'failed and interrupted metadata writes preserve complete settings records'
+
+# A new engine that builds but never starts leaves the unit at systemd's start
+# limit; the rollback clears it (reset-failed) and the old runtime starts.
+reset_tree
+BASALT_COMMIT=$good run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'install before a failing start'; }
+: > "$log"
+FAKE_FAIL_START_COMMIT=$bad BASALT_COMMIT=$bad run_target --upgrade > "$tmp_root/out" 2>&1 &&
+    fail 'an upgrade whose engine never starts reported success'
+contains "Basalt is running $good again" "$tmp_root/out"
+[[ ! -e $tree/var/lib/basalt-target/rollback-failed ]] || fail 'the start limit made the rollback fail'
+[[ ! -e $tmp_root/start-limit-hit ]] || fail 'the start limit was left in place'
+pass 'a rollback after a new engine that never starts clears the start limit first'
+: > "$log"
+FAKE_READY=0 FAKE_FAIL_START_COMMIT=$bad BASALT_COMMIT=$bad BASALT_READY_TIMEOUT=1 run_target --upgrade > "$tmp_root/out" 2>&1 &&
+    fail 'an upgrade from an unhealthy service reported success'
+contains 'Note: Basalt is not healthy before this change' "$tmp_root/out"
+rm -f "$tree/var/lib/basalt-target/rollback-failed" "$tmp_root/start-limit-hit"
+pass 'an upgrade of a service that is already down says the rollback may not start either'
 
 # Basalt since 2026-12-11: pyproject.toml and uv.lock replace requirements.txt,
 # and the build's python_env target makes .venv with uv. A fresh install and

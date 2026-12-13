@@ -102,6 +102,11 @@ grep -q -- '--api-key secret-for-test' "$run_script"
 BASALT_KV=fp8
 generate_run_script
 grep -q -- '--kv fp8' "$run_script" || { echo 'FAIL BASALT_KV=fp8 did not reach the launcher' >&2; exit 1; }
+for kv in nvfp4 k8v5; do
+    BASALT_KV=$kv
+    generate_run_script
+    grep -q -- "--kv $kv" "$run_script" || { echo "FAIL BASALT_KV=$kv did not reach the launcher" >&2; exit 1; }
+done
 BASALT_KV=int8 BASALT_KV_RESIDENT=32768 BASALT_VRAM_RESERVE_MIB=2048
 generate_run_script
 grep -q -- '--kv int8 --kv-resident 32768' "$run_script"
@@ -119,6 +124,15 @@ generate_run_script
 grep -q -- '--max-running 4 --gpu 0 --kv int8 --kv-resident 32768' "$run_script" ||
     { printf 'FAIL a current checkout did not get --max-running\n%s\n' "$(cat "$run_script")" >&2; exit 1; }
 ! grep -q -- '--parallel' "$run_script" || { echo 'FAIL a current checkout still got --parallel' >&2; exit 1; }
+# Basalt since 2026-12-12: data/flags.toml declares the flags, and no .cpp in
+# src/ spells "--max-running" any more.
+printf 'else if (a == "--parallel") o.batch = 1;\n' > "$BASALT_DIR/src/program/cli/arguments.cpp"
+mkdir -p "$BASALT_DIR/data"
+printf 'max-running.flag = {value = "N", type = "int", min = 0, default = 0}\n' > "$BASALT_DIR/data/flags.toml"
+generate_run_script
+grep -q -- '--max-running 4 --gpu 0' "$run_script" ||
+    { printf 'FAIL a flags.toml checkout did not get --max-running\n%s\n' "$(cat "$run_script")" >&2; exit 1; }
+rm -rf "$BASALT_DIR/data"
 BASALT_PARALLEL=1
 generate_run_script
 ! grep -Eq -- '--max-running|--parallel' "$run_script" || { echo 'FAIL BASALT_PARALLEL=1 passed a slot flag' >&2; exit 1; }

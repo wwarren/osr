@@ -101,8 +101,9 @@ Environment:
                                      nothing, at the price of speed)
   BASALT_DRAFTER=auto               (which drafter a Qwen4 pack uses: auto, mtp, dflash2 or dmtp, if
                                      the pack holds it (--drafter); other packs take auto only)
-  BASALT_KV=fp16                    (fp16, fp8, int8, q4_0 or k8v4, as the model takes;
-                                     fp16 passes no --kv: the model's own default)
+  BASALT_KV=fp16                    (fp16, fp8, int8, nvfp4, k8v4 or k8v5, as the model takes;
+                                     fp16 passes no --kv: the model's own default. q4_0 is
+                                     gone from Basalt; a saved q4_0 becomes nvfp4)
   BASALT_KV_RESIDENT=0              (KV cells kept in VRAM; 0 disables RAM streaming)
   BASALT_VRAM_RESERVE_MIB=700        (VRAM left for graphs and other allocations)
   BASALT_PORT=8080
@@ -118,9 +119,13 @@ USAGE
 # Basalt. From 2026-12-01 the engine takes --max-running, and a model whose
 # slots come from its KV pool (Flash-Next, Qwen4) refuses --parallel, which
 # 2026-12-03 removed; an older checkout only knows --parallel. Read from the
-# checkout itself, so a pinned or older commit still gets the flag it takes.
+# checkout itself, so a pinned or older commit still gets the flag it takes:
+# since 2026-12-12 one table, data/flags.toml, declares every flag (a
+# `max-running.flag = ...` row) and the engine's C++ no longer spells them;
+# before that the parser named "--max-running" in src/.
 basalt_slot_flag() {
-    if grep -rqs --include='*.cpp' -- '"--max-running"' "$BASALT_DIR/src"; then
+    if grep -qs '^max-running\.flag[[:space:]]*=' "$BASALT_DIR/data/flags.toml" ||
+            grep -rqs --include='*.cpp' -- '"--max-running"' "$BASALT_DIR/src"; then
         printf '%s\n' --max-running
     else
         printf '%s\n' --parallel
@@ -209,13 +214,13 @@ basalt_pack_arch() {
     esac
 }
 
-# basalt_arch_limits ARCH: what Basalt's model table (2026-12-10) gives ARCH,
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12) gives ARCH,
 # as KV formats|KV streaming|several requests|most context tokens (empty: the
 # installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
 # keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
 basalt_arch_limits() {
     case $1 in
-        qwen4exp) echo 'fp16 int8 q4_0 k8v4|yes|yes|' ;;
+        qwen4exp) echo 'fp16 int8 nvfp4 k8v4 k8v5|yes|yes|' ;;
         deepseek41) echo 'fp16 fp8|no|yes|' ;;
         hy4flash) echo 'fp16 fp8|no|yes|' ;;
         gemma4) echo 'fp16 fp8|no|yes|262144' ;;
@@ -234,7 +239,10 @@ basalt_settings_problem() {
         return 0
     fi
     IFS='|' read -r kv stream slots most <<< "$(basalt_arch_limits "$arch")"
-    if [[ " $kv " != *" $BASALT_KV "* ]]; then
+    if [[ $BASALT_KV == q4_0 && $arch == qwen4exp ]]; then
+        # Basalt removed its q4_0 KV cache on 2026-12-12 (nvfp4 replaced it).
+        echo "Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory, or one of ${kv// /, }."
+    elif [[ " $kv " != *" $BASALT_KV "* ]]; then
         echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
     elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
         echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
@@ -259,7 +267,9 @@ validate_settings() {
     [[ $BASALT_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'Invalid BASALT_GPUS (e.g. 0 or 0,1).'
     [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'Invalid BASALT_CONTEXT (1 to 999999 tokens).'
     [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
-    [[ $BASALT_KV =~ ^(fp16|fp8|int8|q4_0|k8v4)$ ]] || die 'Invalid BASALT_KV (fp16, fp8, int8, q4_0 or k8v4).'
+    [[ $BASALT_KV != q4_0 ]] ||
+        die 'Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory.'
+    [[ $BASALT_KV =~ ^(fp16|fp8|int8|nvfp4|k8v4|k8v5)$ ]] || die 'Invalid BASALT_KV (fp16, fp8, int8, nvfp4, k8v4 or k8v5).'
     [[ $BASALT_KV_RESIDENT =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'Invalid BASALT_KV_RESIDENT.'
     [[ $BASALT_MTP =~ ^(auto|off)$ ]] || die 'BASALT_MTP must be auto or off.'
     [[ $BASALT_DRAFTER =~ ^(auto|mtp|dflash2|dmtp)$ ]] || die 'BASALT_DRAFTER must be auto, mtp, dflash2 or dmtp.'
@@ -292,7 +302,7 @@ settings_env() {
 # every key is present and valid. Returns 1 otherwise, for example for an
 # install made by an earlier version of this script (fingerprint only).
 load_settings() {
-    local file=$1 line key
+    local file=$1 line key kv_migrated=0
     local -A found=()
     [[ -r $file ]] || return 1
     while IFS= read -r line; do
@@ -309,6 +319,14 @@ load_settings() {
     [[ -v found[BASALT_BUILD_MODELS] ]] || found[BASALT_BUILD_MODELS]=qwen4exp
     [[ -v found[BASALT_MTP] ]] || found[BASALT_MTP]=auto
     [[ -v found[BASALT_DRAFTER] ]] || found[BASALT_DRAFTER]=auto
+    # Basalt removed its q4_0 KV cache on 2026-12-12; nvfp4, the 4-bit cache
+    # that replaced it, takes the same memory. A record holding q4_0 moves to
+    # it (a changed setting, so the next run re-applies with --kv nvfp4). A
+    # rollback still starts the old launcher from its snapshot.
+    if [[ ${found[BASALT_KV]} == q4_0 ]]; then
+        found[BASALT_KV]=nvfp4
+        kv_migrated=1
+    fi
     for key in "${SETTING_KEYS[@]}"; do [[ -v found[$key] ]] || return 1; done
     # Validate in a subshell first: validate_settings dies on a bad value.
     (
@@ -316,6 +334,9 @@ load_settings() {
         validate_settings
     ) >/dev/null 2>&1 || return 1
     for key in "${SETTING_KEYS[@]}"; do printf -v "$key" '%s' "${found[$key]}"; done
+    if (( kv_migrated )); then
+        note "The saved BASALT_KV=q4_0 is no longer in Basalt (removed 2026-12-12); using nvfp4, which takes the same memory."
+    fi
     # Paths derived from the settings follow them.
     model_path="$BASALT_DATA_DIR/models/$BASALT_MODEL"
 }
@@ -397,12 +418,15 @@ saved_settings() {
 # BEGIN shared KV RAM estimate
 # basalt_kv_cell_bytes KV: bytes per context cell in the pinned RAM copy of a
 # streamed cache: 12 QSA layers and the MTP drafter's, each 2 KV heads of 256
-# dims (upstream qsa_real_shapes and kv_block_bytes). k8v4 does not stream.
+# dims (upstream qsa_real_shapes and kv_block_bytes): fp16 2048, int8 1056,
+# k8v5 928 (Q8_0 keys and Q5_1 values) and nvfp4 576 (E2M1 codes with an E4M3
+# scale per 16 values, stored as the former q4_0 blocks). k8v4 does not stream.
 basalt_kv_cell_bytes() {
     case $1 in
         fp16) echo $((13 * 2048)) ;;
         int8) echo $((13 * 1056)) ;;
-        q4_0) echo $((13 * 576)) ;;
+        k8v5) echo $((13 * 928)) ;;
+        nvfp4) echo $((13 * 576)) ;;
         *) echo 0 ;;
     esac
 }
@@ -435,7 +459,7 @@ basalt_kv_ram_warning() {
     else
         with="16 GiB for the server (and the routed experts of this pack, whose size is not known)"
     fi
-    printf 'Warning: the streamed KV cache pins about %s GiB of RAM; with %s that is about %s GiB, more than %s (%s GiB). Basalt may fail to pin the cache or start with fewer experts in RAM. Add RAM, lower BASALT_CONTEXT, choose a smaller BASALT_KV (int8 is half of fp16, q4_0 half of int8), or set BASALT_KV_RESIDENT=0 to keep the cache in VRAM.\n' \
+    printf 'Warning: the streamed KV cache pins about %s GiB of RAM; with %s that is about %s GiB, more than %s (%s GiB). Basalt may fail to pin the cache or start with fewer experts in RAM. Add RAM, lower BASALT_CONTEXT, choose a smaller BASALT_KV (int8 is half of fp16, nvfp4 about half of int8), or set BASALT_KV_RESIDENT=0 to keep the cache in VRAM.\n' \
         "$(basalt_gib "$kv")" "$with" "$(basalt_gib "$need")" "$what" "$(basalt_gib "$limit")"
 }
 # END shared KV RAM estimate
@@ -714,6 +738,16 @@ probe_health() {
             >/dev/null 2>&1
 }
 
+# restart_service: (re)start basalt.service. A start that failed several times
+# in a row (an upgrade's new engine, retried by Restart=on-failure) leaves the
+# unit at its start limit, where systemd refuses every further start for
+# StartLimitIntervalSec; clear that first, so a rollback can start the old
+# runtime at once.
+restart_service() {
+    systemctl reset-failed basalt.service 2>/dev/null || true
+    systemctl restart basalt.service
+}
+
 wait_ready() {
     local deadline=$(( SECONDS + BASALT_READY_TIMEOUT ))
     while (( SECONDS < deadline )); do
@@ -803,7 +837,7 @@ do_install() {
     generate_run_script
     write_unit
     systemctl enable basalt.service
-    systemctl restart basalt.service
+    restart_service
     wait_ready || die 'Basalt did not become ready.'
     save_settings
 }
@@ -817,7 +851,7 @@ apply_checkout() {
     download_model
     generate_run_script
     write_unit
-    systemctl restart basalt.service
+    restart_service
     wait_ready
 }
 
@@ -864,7 +898,7 @@ restore_runtime() {
     install -m 0644 "$BASALT_STATE_DIR/rollback.service" "$UNIT_DIR/basalt.service"
     cp -p -- "$BASALT_STATE_DIR/rollback.env" "$BASALT_ETC_DIR/basalt.env"
     systemctl daemon-reload
-    systemctl restart basalt.service
+    restart_service
     wait_ready
 }
 
@@ -908,12 +942,18 @@ do_upgrade() {
     else
         printf 'Upgrading Basalt from %s to %s.\n' "$previous" "$target"
     fi
+    # The snapshot below is what a failed upgrade returns to. When the service
+    # is not healthy now, say so: that rollback would restore a runtime that
+    # is not running either.
+    if ! probe_health; then
+        note "Note: Basalt is not healthy before this change (no loaded=true on port $BASALT_PORT; see journalctl -u basalt). If the new version fails too, the rollback returns to this runtime, which may not start either."
+    fi
     upgrade_guard on
     systemctl stop basalt.service
     if ! snapshot_runtime; then
         note 'Could not snapshot the previous runtime; no upgrade was applied.'
         (load_settings "$BASALT_ETC_DIR/installed-env" || restore_probe_settings
-         systemctl restart basalt.service; wait_ready) ||
+         restart_service; wait_ready) ||
             die 'Snapshot failed and the previous service did not become ready.'
         die 'Runtime snapshot failed; the previous service is running again.'
     fi

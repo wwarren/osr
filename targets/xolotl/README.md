@@ -13,9 +13,10 @@ and the rest on NVMe. This target runs the **DeepSeek-V4.1-Flash** engine
 `install-target.sh`, which:
 
 - installs a driverless CUDA toolkit (13.0 by default, `cuda-toolkit.sh`);
-- builds `ds41_generate` as Xolotl's README does: its pinned Python packages in
-  a venv, `tools/xolotl/fetch-llama.sh` (llama.cpp at Xolotl's pin plus its
-  ggml patch) and CMake with `-DSTRATA_DSV41_FQ_OP=ON -DSTRATA_DSV41_HC_MIX=ON`
+- builds `ds41_generate` as Xolotl's README does: its pinned runtime and build
+  Python packages in a venv, `tools/xolotl/fetch-llama.sh` (llama.cpp at
+  Xolotl's pin plus its ggml patch) and CMake with
+  `-DSTRATA_DSV41_FQ_OP=ON -DSTRATA_DSV41_HC_MIX=ON`
   for the GPU's architecture;
 - downloads the pinned
   [DeepSeek-V4.1-Flash-1017 V4 quant](https://huggingface.co/IndrasMirror/DeepSeek-V4.1-Flash-1017-XQ-Uncensored)
@@ -176,6 +177,7 @@ git init /tmp/xolotl-src && git -C /tmp/xolotl-src fetch --depth 1 \
     https://github.com/Indras-Mirror/Xolotl.git "$(cat targets/xolotl/upstream-commit.txt)"
 git -C /tmp/xolotl-src checkout -q FETCH_HEAD
 python3 -m venv /tmp/xolotl-venv && /tmp/xolotl-venv/bin/pip install -r /tmp/xolotl-src/requirements.txt
+if [ -f /tmp/xolotl-src/requirements-build.txt ]; then /tmp/xolotl-venv/bin/pip install -r /tmp/xolotl-src/requirements-build.txt; fi
 /tmp/xolotl-venv/bin/python targets/xolotl/test-pinned-upstream.py /tmp/xolotl-src
 ```
 

@@ -80,6 +80,12 @@ reject 'BASALT_VRAM_RESERVE_MIB' BASALT_VRAM_RESERVE_MIB=127
 plan BASALT_VRAM_RESERVE_MIB=2048
 has 'BASALT_VRAM_RESERVE_MIB=2048'
 reject 'cannot be combined' BASALT_KV=k8v4 BASALT_KV_RESIDENT=32768
+# Basalt's Qwen KV formats since 2026-12-12: nvfp4 and k8v5 stream; q4_0 is gone.
+plan BASALT_MODEL=UD-IQ3_XXS BASALT_KV=nvfp4 BASALT_KV_RESIDENT=32768 BASALT_CONTEXT=262144
+has 'BASALT_KV=nvfp4'
+plan BASALT_MODEL=UD-IQ3_XXS BASALT_KV=k8v5 BASALT_KV_RESIDENT=32768 BASALT_CONTEXT=262144
+has 'BASALT_KV=k8v5'
+reject 'Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4' BASALT_KV=q4_0
 
 # The engine build list: qwen4exp by default; DeepSeek-V4.1-Flash needs
 # deepseek41, its own fp8 cache (BASALT_KV=fp16) and no streaming.
@@ -103,6 +109,7 @@ reject 'does not stream its KV cache' "${deepseek[@]}" BASALT_BUILD_MODELS=deeps
 reject 'BASALT_BUILD_MODELS must be' BASALT_BUILD_MODELS='Qwen4exp'
 reject 'BASALT_BUILD_MODELS must be' BASALT_BUILD_MODELS='qwen4exp;;deepseek41'
 # Hy4-flash: fp16 or fp8, several requests, no streaming.
+# shellcheck disable=SC2054  # BASALT_BUILD_MODELS's value is a comma list, one element
 hy4=(BASALT_HF_REPO=https://huggingface.co/jesdga/Hy4-flash-Basalt BASALT_MODEL=Hy4-flash-NVFP4.basalt
      BASALT_ALIAS=hy4-flash BASALT_BUILD_MODELS=qwen4exp,hy4flash)
 plan "${hy4[@]}" BASALT_KV=fp8 BASALT_PARALLEL=4
@@ -120,7 +127,7 @@ plan "${gemma[@]}" BASALT_KV=fp8 BASALT_CONTEXT=262144
 has 'BASALT_CONTEXT=262144'
 has 'BASALT_BUILD_MODELS=gemma4'
 reject 'takes at most 262144 context tokens' "${gemma[@]}" BASALT_CONTEXT=262145
-reject 'takes no BASALT_KV=q4_0' "${gemma[@]}" BASALT_KV=q4_0
+reject 'takes no BASALT_KV=k8v5' "${gemma[@]}" BASALT_KV=k8v5
 # Drafting: auto by default; off for any pack; a named drafter for Qwen4 packs only.
 plan
 has 'draft layer auto, drafter auto'
@@ -144,7 +151,7 @@ has 'glm5next'
 reject 'runs one request at a time: set BASALT_PARALLEL=1' "${glm[@]}" BASALT_PARALLEL=2
 reject 'takes no BASALT_KV=fp8: use fp16' "${glm[@]}" BASALT_KV=fp8
 # fp8 is for the models that take it; an unrecognised pack is not checked.
-reject 'takes no BASALT_KV=fp8: use fp16 or int8 or q4_0 or k8v4' BASALT_MODEL=UD-IQ3_XXS BASALT_KV=fp8
+reject 'takes no BASALT_KV=fp8: use fp16 or int8 or nvfp4 or k8v4 or k8v5' BASALT_MODEL=UD-IQ3_XXS BASALT_KV=fp8
 plan BASALT_MODEL=custom.basalt BASALT_HF_REPO=https://huggingface.co/example/custom BASALT_KV=fp8 BASALT_PARALLEL=2
 has 'BASALT_KV=fp8'
 reject 'BASALT_KV must be' BASALT_KV=fp4
@@ -226,6 +233,7 @@ done
     { echo 'FAIL pack file sizes' >&2; exit 1; }
 [[ -n $(shared_block "$here/model-select.sh") && $(shared_block "$here/model-select.sh") == "$(shared_block "$guest")" ]] ||
     { echo 'FAIL the KV RAM estimate in install-target.sh differs from model-select.sh' >&2; exit 1; }
+# shellcheck disable=SC1090  # one function of install-target.sh
 source <(sed -n '/^basalt_pack_experts_mib() {/,/^}/p' "$guest")
 while IFS='|' read -r suffix _ _; do
     [[ $(basalt_pack_experts_mib "$(basalt_model_file "$suffix")") == "$(basalt_model_experts_mib "$suffix")" ]] ||
@@ -235,7 +243,9 @@ done < <(basalt_model_rows)
 # Bytes per cell from upstream's geometry (Basalt's docs: int8 1,056 per layer).
 [[ $(basalt_kv_host_mib 131072 int8 32768) == 1716 ]] || { echo 'FAIL int8 KV RAM' >&2; exit 1; }
 [[ $(basalt_kv_host_mib 131072 fp16 32768) == 3328 ]] || { echo 'FAIL fp16 KV RAM' >&2; exit 1; }
-[[ $(basalt_kv_host_mib 131072 q4_0 32768) == 936 ]] || { echo 'FAIL q4_0 KV RAM' >&2; exit 1; }
+[[ $(basalt_kv_host_mib 131072 nvfp4 32768) == 936 ]] || { echo 'FAIL nvfp4 KV RAM' >&2; exit 1; }
+[[ $(basalt_kv_host_mib 131072 k8v5 32768) == 1508 ]] || { echo 'FAIL k8v5 KV RAM' >&2; exit 1; }
+[[ $(basalt_kv_host_mib 131072 q4_0 32768) == 0 ]] || { echo 'FAIL q4_0 still has a KV size' >&2; exit 1; }
 [[ $(basalt_kv_host_mib 131072 int8 0) == 0 && $(basalt_kv_host_mib 131072 int8 131072) == 0 ]] ||
     { echo 'FAIL KV RAM without streaming' >&2; exit 1; }
 [[ -z $(basalt_kv_ram_warning 1716 47923 131072 x) && -n $(basalt_kv_ram_warning 1716 47923 65536 x) ]] ||
@@ -313,7 +323,8 @@ has 'runs one request at a time'
 output=$(env -i "PATH=$PATH" BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt BASALT_BUILD_MODELS=qwen4exp,deepseek41 bash "$guest" --dry-run 2>&1)
 has 'cmake build of qwen4exp;deepseek41 for sm_120'
 for bad in 'BASALT_BUILD_MODELS=qwen4exp|needs the deepseek41 architecture' \
-           'BASALT_BUILD_MODELS=deepseek41 BASALT_KV=q4_0|takes no BASALT_KV=q4_0'; do
+           'BASALT_BUILD_MODELS=deepseek41 BASALT_KV=int8|takes no BASALT_KV=int8' \
+           'BASALT_BUILD_MODELS=qwen4exp,deepseek41 BASALT_KV=q4_0|no longer has a q4_0 KV cache'; do
     # shellcheck disable=SC2086  # the case's settings, split on purpose
     if output=$(env -i "PATH=$PATH" BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt ${bad%%|*} bash "$guest" --dry-run 2>&1); then
         printf 'FAIL the guest accepted %s\n%s\n' "${bad%%|*}" "$output" >&2; exit 1
