@@ -121,7 +121,7 @@ kepler_by_name 'Quadro M4000' && fail 'a Maxwell Quadro was taken for Kepler'
    $(auto_model maxwell 2048) == bonsai-4b && $(auto_model cpu 0) == bonsai-2b ]] || fail 'auto models'
 [[ $(auto_context kepler 980 bonsai-2b) == 24576 && $(auto_context kepler 1998 bonsai-4b) == 23808 &&
    $(auto_context kepler 1998 bonsai-2b) == 65536 && $(auto_context tc 10240 bonsai-27b) == 131072 &&
-   $(auto_context pascal8 8192 bonsai-27b) == 65536 && $(auto_context nanbeige 24576 nanbeige-33b) == 16384 &&
+   $(auto_context pascal8 8192 bonsai-27b) == 65536 && $(auto_context nanbeige 24576 nanbeige-33b) == 16384 && $(auto_context nanbeige 16311 nanbeige-33b) == 8192 &&
    $(auto_context cpu 0 bonsai-2b) == 24576 && $(auto_context maxwell 4096 bonsai-9b) == 24576 ]] || fail 'auto contexts'
 [[ $(model_field bonsai-27b name) == bonsai2-27b && $(model_field nanbeige-33b name) == nanbeige-33b-iq3 &&
    $(model_field bonsai-27b vram) == 7600 ]] || fail 'model fields'
@@ -734,7 +734,12 @@ FAKE_VRAM_MIB=24576 FAKE_CAP=8.6 KINDI_MODEL=nanbeige-33b run_target > "$tmp_roo
 contains 'model_name = nanbeige-33b-iq3' "$conf"
 contains 'ctx = 16384' "$conf"
 contains 'KINDI_MAX_TOKENS=16384' "$envfile"
-pass 'a model the card cannot hold is refused before any download; Nanbeige needs sm_80 and gets its own profile'
+# A 16 GB card (RTX PRO 2000 Blackwell): 16384 leaves no room for the output head.
+reset_tree
+FAKE_VRAM_MIB=16311 FAKE_CAP=12.0 KINDI_MODEL=nanbeige-33b run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'Nanbeige on 16 GB'; }
+contains 'ctx = 8192' "$conf"
+contains 'KINDI_MAX_TOKENS=8192' "$envfile"
+pass 'a model the card cannot hold is refused before any download; Nanbeige needs sm_80, gets its own profile and 8192 tokens under 20 GB'
 
 FAKE_NVIDIA=0 reset_tree
 FAKE_NVIDIA=0 run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'CPU install'; }

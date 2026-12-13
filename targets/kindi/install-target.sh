@@ -99,7 +99,7 @@ KINDI_MODEL=auto (the largest Ternary-Bonsai-2 model the card holds: bonsai-2b,
 bonsai-4b, bonsai-9b or bonsai-27b; the CPU gets bonsai-2b; nanbeige-33b only
 when asked for), KINDI_PROFILE=auto (Kindi's engine settings for the card: tc,
 pascal8, p100, kepler, maxwell, nanbeige or cpu), KINDI_PORT=8093,
-KINDI_CONTEXT=auto (the profile's: 24576 to 131072 tokens; the engine fits it
+KINDI_CONTEXT=auto (the profile's: 8192 to 131072 tokens; the engine fits it
 to the free card memory), KINDI_HEAD=exact (fast: the shortlist output head,
 about 15% faster, not token-exact), KINDI_SPEC=auto (the 27B on an RTX 30 or
 newer drafts with the 2B; off), KINDI_THREADS=auto (CPU engine: the CT's
@@ -231,10 +231,16 @@ auto_model() {
 
 # auto_context PROFILE VRAM_MIB MODEL: the context Kindi's installer asks for
 # with that profile (its profile_of); the engine fits it to the free memory.
+# One exception: Nanbeige on a card under 20 GB asks for 8192, not 16384. At
+# 16384 a 16 GB card (RTX PRO 2000 Blackwell, 16311 MiB) has room for exactly
+# its 52 layers, and loading the 822 MB output head then runs out of memory
+# (Kindi 917ae68: an explicit ctx is neither lowered nor spilled to the host
+# when the plan fits with no slack). At 8448 the same card leaves 6 layers
+# (about 1.5 GB) free and kindi verify passes.
 auto_context() {
     local profile=$1 vram=${2:-0} model=$3
     case $profile in
-        nanbeige) echo 16384 ;;
+        nanbeige) if (( vram < 20480 )); then echo 8192; else echo 16384; fi ;;
         tc) echo 131072 ;;
         pascal8|p100) echo 65536 ;;
         kepler)
@@ -444,7 +450,11 @@ engine_env() {
             if [[ $KINDI_MODEL == bonsai-27b ]]; then
                 printf '%s\n' KINDI_CARDS=1 KINDI_REPEAT_STOP=1 KINDI_MAX_TOKENS=65536
             fi ;;
-        nanbeige) printf '%s\n' KINDI_REPEAT_STOP=1 KINDI_MAX_TOKENS=16384 ;;
+        nanbeige)
+            # Kindi's 16384, but never more than the context asked for.
+            local max_tokens=16384
+            [[ $KINDI_CONTEXT =~ ^[0-9]+$ ]] && (( KINDI_CONTEXT < max_tokens )) && max_tokens=$KINDI_CONTEXT
+            printf '%s\n' KINDI_REPEAT_STOP=1 "KINDI_MAX_TOKENS=$max_tokens" ;;
     esac
     # Blocking sync frees a CPU core but costs 2-3% of the decode: Kindi keeps
     # it for its tensor-core profile only.

@@ -58,7 +58,7 @@ model and its memory requirements.
 
 `KINDI_MODEL=auto` and `KINDI_PROFILE=auto` read GPU 0 with `nvidia-smi` and
 pick what Kindi's own `install.sh` would for one server on that card (CI checks
-they match):
+they match), except Nanbeige on a card under 20 GB:
 
 | Profile | Card | Model (auto) | Context (auto) | Engine settings |
 |---|---|---|---|---|
@@ -67,8 +67,13 @@ they match):
 | `p100` | CC 6.0, 12 GB+ | 27B | 65536 | As `pascal8` |
 | `kepler` | CC < 5.0 (Quadro/Tesla K, GTX 600/700) | 27B ≥11 GB, 9B ≥3.8 GB, 4B ≥1.9 GB, else 2B | 24576; 65536 from 1.5 GB (23808 for the 4B on 2 GB) | Blocking sync off |
 | `maxwell` | Other (Maxwell, small Pascal/Turing) | 9B ≥3.8 GB, 4B ≥1.9 GB, else 2B | 24576 | Blocking sync off |
-| `nanbeige` | CC 8.0+ or P100, 16.2 GB+ | `nanbeige-33b` only when asked | 16384 | `KINDI_MAX_TOKENS=16384` |
+| `nanbeige` | CC 8.0+ or P100, 16.2 GB+ | `nanbeige-33b` only when asked | 16384; 8192 under 20 GB | `KINDI_MAX_TOKENS` 16384 (at most the context) |
 | `cpu` | No GPU | 2B (4B, 9B when asked) | 24576 | `KINDI_DEVICE=cpu`, the CT's cores |
+
+Kindi's `install.sh` asks for 16384 tokens for Nanbeige on any card. On a
+16 GB card that plan has no room left for the 822 MB output head, and the
+service runs out of memory at its first start (Kindi does not lower an
+explicit context), so this target asks for 8192 below 20 GB of VRAM.
 
 The engine fits the context to free memory and reports it (`/health`,
 `/v1/models`); the installer prints it when it differs. The 470 driver does
