@@ -5,10 +5,19 @@ served by Node.js 26 from the router CT on HTTP port 80. It has no npm
 dependencies: `server.mjs` (HTTP, auth, streaming), `commands.mjs` (the
 allowed commands and how their arguments are built) and `public/` (the page).
 
+The router CT's config repository (`/app/config-repo`) does not carry this
+folder, so copy it in from a clone of this repository on the CT's Proxmox host
+and run its installer there:
+
 ```bash
-pct exec <CT_ID> -- bash /app/config-repo/tools/manager-ui/install.sh
+tar -C tools -czf - manager-ui | pct exec <CT_ID> -- tar -xzf - -C /root
+pct exec <CT_ID> -- bash /root/manager-ui/install.sh
 # → Manager UI: http://<ct-ip>/  (user: admin)   Password: … (shown once)
 ```
+
+The page drives `manage-model-servers` in the CT, so update that first when a
+page needs a newer command (the API keys page needs `key-status`):
+`CT_ID=<CT_ID> bash tools/update-router-services.sh --host`.
 
 The installer downloads the newest Node.js 26 from nodejs.org into
 `/opt/node` (checked against the release's `SHASUMS256.txt`), copies the UI to

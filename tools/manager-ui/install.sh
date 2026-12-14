@@ -3,10 +3,10 @@ set -euo pipefail
 # ==============================================================================
 # tools/manager-ui/install.sh — install the OSR manager UI in the router CT.
 #
-# Run as root INSIDE the router CT (from the config repo clone):
-#   bash /app/config-repo/tools/manager-ui/install.sh
-# or from the Proxmox host:
-#   pct exec <CT_ID> -- bash /app/config-repo/tools/manager-ui/install.sh
+# Run as root INSIDE the router CT, from a copy of this folder (the CT's config
+# repo does not carry it). From a clone of the repo on the Proxmox host:
+#   tar -C tools -czf - manager-ui | pct exec <CT_ID> -- tar -xzf - -C /root
+#   pct exec <CT_ID> -- bash /root/manager-ui/install.sh
 #
 # It installs Node.js 26 from nodejs.org into /opt/node (SHA-256 checked
 # against the release's SHASUMS256.txt), copies the UI to /opt/osr-manager-ui,

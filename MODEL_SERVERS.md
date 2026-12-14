@@ -42,7 +42,9 @@ manage-model-servers clear-lock [--force]
 
 The same commands are available from a browser through the optional
 [manager UI](tools/manager-ui/README.md) (Node.js 26, HTTP port 80 in the router CT:
-`pct exec <CT_ID> -- bash /app/config-repo/tools/manager-ui/install.sh`).
+copied into the CT and installed from a clone on its Proxmox host:
+`tar -C tools -czf - manager-ui | pct exec <CT_ID> -- tar -xzf - -C /root`, then
+`pct exec <CT_ID> -- bash /root/manager-ui/install.sh`).
 Its **API keys** page sets or clears the key of every server kind in one table.
 
 Servers are keyed by URL, so removing one never re-points a tier. Models are
