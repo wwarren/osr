@@ -6,7 +6,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 provision=$here/provision-lxc.sh
 guest=$here/install-target.sh
 source "$here/model-select.sh"
-common=(CT_ID=250 TEMPLATE=local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
+common=(CT_ID=250 TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst CUDA_VERSION=13.1
         STORAGE=local-lvm IP_CIDR=192.0.2.80/24 GATEWAY=192.0.2.1)
 
 has() { [[ $output == *"$1"* ]] || { printf 'FAIL missing %s\n%s\n' "$1" "$output" >&2; exit 1; }; }
@@ -40,6 +40,11 @@ has 'BASALT_KV=fp16'
 has 'BASALT_KV_RESIDENT=0'
 has 'BASALT_VRAM_RESERVE_MIB=700'
 has 'Router registration: set the Basalt key, then add basalt://<CT-address>'
+plan BASALT_API_KEY=0123456789abcdef0123456789abcdef
+has 'write the given BASALT_API_KEY to /etc/basalt-target/api-key in CT 250'
+lacks '0123456789abcdef0123456789abcdef'
+reject 'BASALT_API_KEY must be 16 to 256 characters' BASALT_API_KEY=short
+reject 'BASALT_API_KEY and BASALT_ALLOW_NO_KEY=true contradict' BASALT_API_KEY=0123456789abcdef BASALT_ALLOW_NO_KEY=true
 plan NVIDIA_DRIVER_VERSION=590.48.01
 has 'DRIVER_VERSION=590.48.01'
 reject 'CUDA 13 needs NVIDIA driver 580 or newer' NVIDIA_DRIVER_VERSION=575.64.05
@@ -182,12 +187,15 @@ has 'BASALT_MODEL=Qwen3.8-FN-UD-IQ2_XS.basalt'
 plan BASALT_MODEL=custom.basalt
 has 'BASALT_MODEL=custom.basalt'
 reject 'CUDA_VERSION' CUDA_VERSION=12.9
-reject 'cannot be installed in a debian13 CT' TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst
+reject 'cannot be installed in a debian13 CT' TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst CUDA_VERSION=13.0
 plan TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst CUDA_VERSION=13.1
 has 'CUDA 13.1 is available for debian13'
 has 'CUDA_VERSION=13.1'
-plan TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
-has 'CUDA 13.0 is available for debian12'
+has '--ostype debian'
+# Only Debian 13 and Ubuntu 26.04: GCC 13+ and long-term support.
+for old in debian-12-standard_12.7-1 ubuntu-22.04-standard_22.04-1 ubuntu-24.04-standard_24.04-2; do
+    reject 'Debian 13 or Ubuntu 26.04' TEMPLATE=local:vztmpl/${old}_amd64.tar.zst CUDA_VERSION=13.0
+done
 reject 'cannot be installed in a ubuntu2604 CT' TEMPLATE=local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst
 plan TEMPLATE=local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst CUDA_VERSION=13.3
 has 'CUDA 13.3 is available for ubuntu2604'

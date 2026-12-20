@@ -48,6 +48,7 @@ pct exec <CT> -- osr-monitoring-login
 | Host temperatures | The OSR temperature exporter on this host (`tools/setup-temperature-exporter.sh`), when it runs | CPU and GPU temperatures |
 | Hosts you add (Proxmox nodes, GPU boxes, a NAS, any Linux machine) | node_exporter 1.13.1 on the host, installed by `add-host.sh` ([below](#watching-hosts)) | CPU, memory, load, every filesystem, disk and network I/O, hardware sensors, uptime; GPU temperature, load, memory and power |
 | Itself | Prometheus, Grafana, ntfy and the blackbox exporter | Their own health, and how many notifications were sent |
+| Circuit Breaker target (when installed) | Blackbox TCP probe of its HTTPS listener on port 443 | Up or down and connection latency; Circuit Breaker's own monitors and topology remain in its UI |
 
 The endpoint table is `CATALOG` in [discover.py](discover.py). Each endpoint
 is one of two kinds:

@@ -155,9 +155,9 @@ USAGE
 # Upgrade order of the tagged targets: services the others use first, Honcho
 # before the agents that use it, the broker before hcom, monitoring after the
 # other targets (its reconfigure rediscovers them all).
-TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt maya xolotl avalon kindi colibri polystrata
-              freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt monitoring)
-MODEL_TARGETS=" llamacpp airllm ollama strata basalt maya xolotl avalon kindi colibri polystrata "
+TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata
+              freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
+MODEL_TARGETS=" llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata "
 
 # Services and sockets that must be active afterwards if they were active before.
 # NAME=OLD: the unit was called OLD before it was renamed; either one being
@@ -169,6 +169,8 @@ declare -A UNITS=(
     [airllm]='airllm-ollama-api'
     [ollama]='ollama'
     [strata]='strata' [basalt]='basalt' [maya]='maya' [xolotl]='xolotl' [avalon]='avalon' [kindi]='kindi'
+    # Basalt-Ada keeps Basalt's unit name in its CT.
+    [basalt-ada]='basalt'
     # A Colibri without a model is parked (its unit inactive by design), so its
     # unit counts only when it was active before, like every unit here.
     [colibri]='colibri'
@@ -191,13 +193,17 @@ declare -A UNITS=(
     [mqtt]='mosquitto'
     # The Proxmox VE exporter is optional (PVE_EXPORTER=false leaves it off).
     [monitoring]='monitoring-prometheus monitoring-blackbox monitoring-ntfy monitoring-pve-exporter grafana-server'
+    # Circuit Breaker runs its own PostgreSQL, PgBouncer, Redis and NATS units;
+    # its installer stops and disables the distribution's postgresql and redis-server.
+    [circuitbreaker]='nginx circuitbreaker-postgres circuitbreaker-pgbouncer circuitbreaker-redis circuitbreaker-nats circuitbreaker-backend'
     [hcom]='osr-hcom-relay osr-hcom-bus.socket osr-hcom-mattermost'
 )
 
 # Targets upgraded inside their CT: the deployment directory and the files
 # their provisioner copies there (tests/test-upgrade-all.sh keeps them equal).
 declare -A GUEST_DIR=(
-    [strata]=strata-target-deploy [basalt]=basalt-target-deploy [maya]=maya-target-deploy
+    [strata]=strata-target-deploy [basalt]=basalt-target-deploy [basalt-ada]=basalt-ada-target-deploy
+    [maya]=maya-target-deploy
     [xolotl]=xolotl-target-deploy [avalon]=avalon-target-deploy [kindi]=kindi-target-deploy
     [colibri]=colibri-target-deploy [polystrata]=polystrata-target-deploy
     [airllm]=airllm-target-deploy [llamacpp]=llama-target-deploy [ollama]=ollama-target-deploy
@@ -206,6 +212,7 @@ declare -A GUEST_DIR=(
 declare -A GUEST_FILES=(
     [strata]='install-target.sh strata.service families.sh'
     [basalt]='install-target.sh cuda-toolkit.sh basalt.service'
+    [basalt-ada]='install-target.sh cuda-toolkit.sh basalt.service'
     [maya]='install-target.sh maya.service cuda-toolkit.sh'
     [xolotl]='install-target.sh cuda-toolkit.sh engram-index.py xolotl.service xolotl-weights.txt upstream-commit.txt'
     [avalon]='install-target.sh rocm-toolkit.sh cuda-toolkit.sh avalon.service avalon-weights.txt upstream-commit.txt'
@@ -229,7 +236,7 @@ method_of() {
         router) echo router ;;
         open-webui) echo webui ;;
         hcom) echo hcom ;;
-        gitea|mattermost|honcho|hermes|openclaw|deepseek-harness|opencode|mqtt|monitoring|freellmapi) echo reconfigure ;;
+        gitea|mattermost|honcho|hermes|openclaw|deepseek-harness|opencode|mqtt|circuitbreaker|monitoring|freellmapi) echo reconfigure ;;
         *) if [[ -n ${GUEST_DIR[$1]:-} ]]; then echo guest; else echo unknown; fi ;;
     esac
 }
@@ -819,6 +826,12 @@ collect_state() {
     if [[ $t == freellmapi ]] && pct exec "$id" -- node -e "$FREELLMAPI_HTTP_PROBE" 2>/dev/null; then
         echo http:freellmapi-ping
     fi
+    # The backend's readiness through nginx. /readyz alone is the web app's
+    # catch-all route, which answers 200 with index.html even with the backend down.
+    if [[ $t == circuitbreaker ]] && pct exec "$id" -- curl -kfsS --max-time 10 \
+        -o /dev/null https://127.0.0.1/api/v1/readyz 2>/dev/null; then
+        echo http:circuitbreaker-ready
+    fi
     # Hermes's own HTTP checks: an active unit with a listening port can still
     # answer errors (for example after hcom restarts the gateway).
     if [[ $t == hermes || ( $t == hcom && ${agent:-} == hermes ) ]]; then
@@ -839,6 +852,7 @@ describe_missing() {
             http:router-models) echo "  - the router's /v1/models does not answer 200" ;;
             http:openwebui-health) echo "  - Open WebUI's /health does not answer 200" ;;
             http:freellmapi-ping) echo "  - FreeLLMAPI no longer answers /api/ping in its CT" ;;
+            http:circuitbreaker-ready) echo "  - Circuit Breaker no longer answers /api/v1/readyz over HTTPS (its backend is not ready)" ;;
             http:hermes-gateway) echo "  - Hermes's API server /health (on its API port) no longer answers \"status\": \"ok\"" ;;
             http:hermes-direct) echo "  - Hermes's direct dispatcher (127.0.0.1:8765/healthz) no longer answers" ;;
             http:hermes-dashboard) echo "  - the Hermes dashboard (port 9119, /api/status) no longer answers 200" ;;
@@ -1317,6 +1331,7 @@ declare -A UPSTREAM=(
 # Components without a pin here: their existing upgrade step can be run or skipped.
 declare -A UPSTREAM_UNPINNED=(
     [basalt]='follows the tip of main (github.com/jesdga95/basalt)'
+    [basalt-ada]='follows the tip of main (github.com/KurrynDev13/Basalt-Ada)'
     [maya]='follows its newest vX.Y.Z tag (github.com/mw00/project-maya)'
     [openclaw]='follows npm latest (openclaw)'
     [gitea]="the community script's newest at install; kept on upgrade"
@@ -1330,6 +1345,7 @@ declare -A UPSTREAM_SHOWN=(
     [airllm]='pypi airllm'
     [hcom]='gh-release aannoo/hcom'
     [monitoring]='gh-release prometheus/prometheus'
+    [circuitbreaker]='gh-release BlkLeg/CircuitBreaker'
 )
 GITHUB_API=https://api.github.com
 UPSTREAM_OFFLINE=false
@@ -1355,6 +1371,7 @@ pinned_release() {
         airllm) sed -n 's/^airllm==//p' "$REPO_ROOT/targets/airllm/requirements.txt" ;;
         hcom) sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$REPO_ROOT/targets/hcom/install-target.sh" ;;
         monitoring) sed -n 's/^readonly PROMETHEUS_DEFAULT_VERSION=//p' "$f" ;;
+        circuitbreaker) sed -n 's/^CB_DEFAULT_VERSION=//p' "$f" ;;
     esac 2>/dev/null | head -n 1 | tr -d '\r'
 }
 
@@ -1399,6 +1416,8 @@ case $1 in
             head -n 1 ;;
     open-terminal) kv /etc/open-terminal/release OPEN_TERMINAL_VERSION ;;
     strata|basalt|xolotl|avalon|kindi|colibri|polystrata) rev "/opt/$1" ;;
+    # Basalt-Ada keeps Basalt's checkout path in its CT.
+    basalt-ada) rev /opt/basalt ;;
     maya|honcho) tag "/opt/$1" ;;
     hermes) rev /home/hermes/.hermes/hermes-agent ;;
     deepseek-harness) json_version /opt/deepseek-harness/current/node_modules/@deepseek-ai/dsh/package.json ;;
@@ -1416,6 +1435,7 @@ case $1 in
     mqtt) mosquitto -h 2>&1 | sed -n 's/^mosquitto version \([^ ]*\).*/\1/p' | head -n 1 ;;
     hcom) /usr/local/bin/hcom --version 2>/dev/null | awk '{ print $2; exit }' ;;
     monitoring) kv /etc/monitoring-target/release PROMETHEUS_VERSION ;;
+    circuitbreaker) cb version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 ;;
 esac
 exit 0
 PROBE

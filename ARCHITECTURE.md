@@ -899,6 +899,7 @@ creates an unprivileged CT and passes GPU devices through, and a guest-side
 | [Strata](targets/strata/README.md) | `strata`, :8080 | Qwen3.8-Flash-Next |
 | [PolyStrata](targets/polystrata/README.md) | `polystrata`, :8080 | Strata's descendant: Qwen3.8-Flash-Next on the Strata engine or 14 experimental families (GLM, DeepSeek, Gemma 4, Qwen3.6, ...) on its own; family and size from `families.sh`, checked against the pinned `setup.py` |
 | [Basalt](targets/basalt/README.md) | `basalt`, :8080 | Blackwell/CUDA 13, `.basalt` pack |
+| [Basalt-Ada](targets/basalt-ada/README.md) | `basalt`, :8080 | Basalt's Ada Lovelace fork (sm_89), Basalt's layout in its CT; Qwen4-35B-A3B packs sized for 8 to 24 GB cards |
 | [Maya](targets/maya/README.md) | `maya`, :8080 | GLM-5.3-Flash; CUDA chosen for CT and card |
 | [Xolotl](targets/xolotl/README.md) | `xolotl`, :8080 | DeepSeek-V4.1-Flash; pinned weights |
 | [Avalon](targets/avalon/README.md) | `avalon`, :8080 | Qwen3.8-Flash-Next llama.cpp fork; ROCm (RDNA 3) or CUDA; pinned weights |
@@ -947,7 +948,7 @@ hangup the output goes to `/var/log/osr-install-interrupted.log`
 recorded setting, and additionally compares services, listening ports and the
 router's view of the target before and after each one.
 
-Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi and Colibri save the last good settings and
+Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi and Colibri save the last good settings and
 reuse them unless non-empty overrides are given; an interrupted first install
 resumes its pending settings, and an existing install without a readable
 record requires explicit values. Their upgrades take an exclusive lock,

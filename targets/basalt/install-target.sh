@@ -583,6 +583,12 @@ ensure_build_deps() {
             python3 python3-venv python3-pip cmake g++ make
     fi
     command -v python3 >/dev/null 2>&1 || die 'python3 is required to build and run Basalt.'
+    # Basalt's configure stops on GCC older than 13 (cmake/requirements.cmake):
+    # Ubuntu 22.04 ships 11 and Debian 12 ships 12. Say so before anything stops.
+    local gcc_major
+    gcc_major=$(g++ -dumpversion 2>/dev/null | cut -d. -f1)
+    [[ $gcc_major =~ ^[0-9]+$ ]] && (( gcc_major >= 13 )) ||
+        die "Basalt needs GCC 13 or newer; this CT's g++ is ${gcc_major:-missing}. New CTs use Debian 13 or Ubuntu 26.04."
 }
 
 # install_cuda_toolkit: a CUDA 13.0+ toolkit (nvcc + runtime), user-space only.

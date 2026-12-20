@@ -34,9 +34,15 @@ the build. See [Other models](#other-models) for adding one.
 
 ## Requirements
 
-Run as root on the Proxmox VE 9 GPU host with a downloaded
-Ubuntu 22.04/24.04/26.04 or Debian 12/13 amd64 template, `rootdir` storage,
-network access and `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-uvm`.
+Run as root on the Proxmox VE 9 GPU host with a downloaded **Debian 13 or
+Ubuntu 26.04** amd64 template, `rootdir` storage, network access and
+`/dev/nvidia0`, `/dev/nvidiactl`, `/dev/nvidia-uvm`. Only these two are
+accepted: they are the current releases with long-term support, and Basalt's
+configure needs GCC 13 or newer, which Ubuntu 22.04 (GCC 11) and Debian 12
+(GCC 12) lack. The guest installer checks the compiler before it stops
+anything, so a CT created earlier on an older release fails a rerun with that
+message rather than mid-build; Ubuntu 24.04 (GCC 13) still builds, but new CTs
+are not created on it.
 Missing address, gateway, template and storage are prompted for on a
 terminal (no address is chosen automatically); the CT ID defaults to the
 cluster's next free ID (Enter, or an unattended run, takes it; preset `CT_ID`
@@ -88,17 +94,16 @@ place; the new pack has a different filename. An interrupted download of the
 new pack resumes on the next run.
 
 **CUDA.** The toolkit comes from NVIDIA's apt repository for the CT's
-distribution. Ubuntu 22.04/24.04 and Debian 12 carry the default 13.0;
-**Debian 13 starts at 13.1** and **Ubuntu 26.04 at 13.3**, so set
-`CUDA_VERSION` accordingly (the router installer does this for those
-templates unless you set it). Both scripts refuse a combination the repository
+distribution. **Debian 13 starts at 13.1** and **Ubuntu 26.04 at 13.3**, so
+set `CUDA_VERSION` accordingly (the router installer does this unless you set
+it; the default 13.0 is refused for both). Both scripts refuse a combination the repository
 cannot provide before changing anything, unless a toolkit meeting
 `CUDA_VERSION` is already installed in the CT.
 
 ## Create and launch
 
 ```bash
-CT_ID=250 TEMPLATE=local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst \
+CT_ID=250 TEMPLATE=local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst CUDA_VERSION=13.1 \
 STORAGE=local-lvm IP_CIDR=192.0.2.50/24 GATEWAY=192.0.2.1 \
 bash targets/basalt/provision-lxc.sh --dry-run     # then without --dry-run
 
@@ -116,7 +121,8 @@ Settings: `BASALT_PORT`, `BASALT_MODEL`, `BASALT_HF_REPO`, `BASALT_ALIAS`,
 `BASALT_CONTEXT` (at most 999999), `BASALT_PARALLEL` (1 to 64),
 `BASALT_KV`, `BASALT_KV_RESIDENT`,
 `BASALT_VRAM_RESERVE_MIB`,
-`CUDA_VERSION`, and `BASALT_ALLOW_NO_KEY=true` for an unauthenticated API. `BASALT_URL` and `BASALT_REF` (default `main`) select the
+`CUDA_VERSION`, `BASALT_API_KEY` for an existing router's shared Basalt key,
+and `BASALT_ALLOW_NO_KEY=true` for an unauthenticated API. `BASALT_URL` and `BASALT_REF` (default `main`) select the
 source; pin a tested commit with `BASALT_COMMIT` for production.
 
 To increase the context while keeping 32,768 KV cells on the GPU and streaming
@@ -321,6 +327,11 @@ and LiteLLM. Basalt's public `/health` also allows auto-detection of a bare
 address; use `basalt://host:port` for a custom port. With a custom
 `BASALT_ALIAS`, use it in `set-server-model` and add `<alias> = 125B` to
 `[model_sizes]` in `router.ini` so discovery sizes it.
+
+The router uses one `BASALT_API_KEY` for Basalt and Basalt-Ada CTs. When adding
+a Basalt CT to a router that already serves either variant, set
+`BASALT_API_KEY` to that key. The router installer supplies it automatically
+and refuses a different preset key before creating the CT.
 
 ## Upgrade
 

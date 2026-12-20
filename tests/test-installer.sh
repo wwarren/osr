@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -188,7 +188,14 @@ _parallel="${OLLAMA_NUM_PARALLEL:-}|${PARALLEL_SLOTS:-}|${STRATA_PARALLEL:-}|${B
 [[ -z ${BASALT_KV:-} ]] || printf 'basalt-kv %s\n' "$BASALT_KV" >> "$MOCK_LOG"
 [[ -z ${BASALT_KV_RESIDENT:-} ]] || printf 'basalt-kv-resident %s\n' "$BASALT_KV_RESIDENT" >> "$MOCK_LOG"
 [[ -z ${BASALT_BUILD_MODELS:-} ]] || printf 'basalt-build-models %s\n' "$BASALT_BUILD_MODELS" >> "$MOCK_LOG"
-for _draft in STRATA_MTP STRATA_DRAFTER POLYSTRATA_MTP POLYSTRATA_DRAFTER BASALT_MTP BASALT_DRAFTER LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL COLIBRI_MTP AVALON_MTP MAYA_DRAFT KINDI_SPEC XOLOTL_DSPARK; do
+[[ $(basename "$(dirname "$0")") != basalt || -z ${BASALT_API_KEY:-} ]] ||
+  printf 'basalt-env BASALT_API_KEY=%s\n' "$BASALT_API_KEY" >> "$MOCK_LOG"
+for _ada in BASALT_ADA_MODEL BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_KV BASALT_ADA_KV_RESIDENT BASALT_ADA_BUILD_MODELS BASALT_ADA_API_KEY BASALT_ADA_GPUS BASALT_ADA_CONTEXT BASALT_ADA_PARALLEL; do
+  [[ -z ${!_ada:-} ]] || printf 'basalt-ada-env %s=%s\n' "$_ada" "${!_ada}" >> "$MOCK_LOG"
+done
+[[ $(basename "$(dirname "$0")") != basalt-ada || -z ${CUDA_VERSION:-} ]] ||
+  printf 'basalt-ada-env CUDA_VERSION=%s\n' "$CUDA_VERSION" >> "$MOCK_LOG"
+for _draft in STRATA_MTP STRATA_DRAFTER POLYSTRATA_MTP POLYSTRATA_DRAFTER BASALT_MTP BASALT_DRAFTER BASALT_ADA_MTP BASALT_ADA_DRAFTER LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL COLIBRI_MTP AVALON_MTP MAYA_DRAFT KINDI_SPEC XOLOTL_DSPARK; do
   [[ -z ${!_draft:-} ]] || printf 'drafting-env %s=%s\n' "$_draft" "${!_draft}" >> "$MOCK_LOG"
 done
 [[ -z ${MEMORY_MB:-} ]] || printf 'memory-env %s\n' "$MEMORY_MB" >> "$MOCK_LOG"
@@ -218,8 +225,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-one targets in menu order" \
-  "gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
+assert_eq "lists the twenty-two targets in menu order" \
+  "gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -243,6 +250,12 @@ assert_eq "and runs without a GPU" "" "$(target_field openclaw gpu)"
 assert_eq "service phase" service "$(target_field gitea phase)"
 assert_eq "router entry template" "strata+http://@IP@:@PORT@" "$(target_field strata entry)"
 assert_eq "key kind" basalt "$(target_field basalt key)"
+assert_eq "Basalt-Ada registers as a Basalt server, with Basalt's key" basalt "$(target_field basalt-ada key)"
+assert_eq "Basalt-Ada router entry template" "basalt+http://@IP@:@PORT@" "$(target_field basalt-ada entry)"
+assert_eq "Basalt-Ada needs an RTX 40 (Ada Lovelace)" required:nvidia:rtx40 "$(target_field basalt-ada gpu)"
+assert_eq "Basalt-Ada is a model server" model "$(target_field basalt-ada phase)"
+assert_eq "Basalt-Ada: RTX 40 only" "required|nvidia|rtx40" "$(target_gpu_spec basalt-ada)"
+assert_eq "its presets are BASALT_ADA_*" BASALT_ADA "$(target_var_prefix basalt-ada)"
 assert_eq "Xolotl has its own key kind" xolotl "$(target_field xolotl key)"
 assert_eq "Xolotl router entry template" "xolotl+http://@IP@:@PORT@" "$(target_field xolotl entry)"
 assert_eq "Avalon has its own key kind" avalon "$(target_field avalon key)"
@@ -330,8 +343,8 @@ _cards=$'0000:01:00.0|nvidia|rtx40|nouveau|NVIDIA AD102 [GeForce RTX 4090]
 _card_list="$(sed 's/^/GPU_CARD=/' <<< "$_cards")"
 _gpu_reset() {
   unset OLLAMA_GPU_CARD LLAMACPP_GPU_CARD COMFYUI_GPU_CARD GPU_RESULT_OLLAMA GPU_RESULT_LLAMACPP GPU_RESULT_COMFYUI \
-    GPU_RESULT_STRATA GPU_RESULT_BASALT GPU_RESULT_XOLOTL FAKE_GPU_OUT FAKE_GPU_RC FAKE_GPU_LIST BACKEND GPU GPU_DEVICES \
-    KINDI_GPU_CARD GPU_RESULT_KINDI KINDI_BACKEND
+    GPU_RESULT_STRATA GPU_RESULT_BASALT GPU_RESULT_BASALT_ADA GPU_RESULT_XOLOTL FAKE_GPU_OUT FAKE_GPU_RC FAKE_GPU_LIST BACKEND GPU GPU_DEVICES \
+    KINDI_GPU_CARD GPU_RESULT_KINDI KINDI_BACKEND BASALT_ADA_GPU_CARD BASALT_ADA_GPUS
   HOST_GPU_CARDS="" HOST_GPU_CUDA_ARCH=""
   mock_reset_log
 }
@@ -379,6 +392,7 @@ assert_fail "not Ollama on NVIDIA only" env GPU=nvidia bash -c "$(declare -f tar
 assert_fail "not without a GPU" env GPU=none bash -c "$(declare -f target_gpu_prompted target_gpu_spec target_field target_table); target_gpu_prompted comfyui"
 assert_fail "not the NVIDIA-only targets" target_gpu_prompted strata
 assert_ok "but Kindi, meant for a spare old NVIDIA card" target_gpu_prompted kindi
+assert_ok "and Basalt-Ada, which must find the Ada card wherever it sits" target_gpu_prompted basalt-ada
 assert_ok "and Colibri, which can run on any vendor's card or none" target_gpu_prompted colibri
 assert_fail "not Colibri on the CPU" env COLIBRI_BACKEND=cpu bash -c "$(declare -f target_gpu_prompted target_gpu_spec target_field target_table); target_gpu_prompted colibri"
 assert_fail "not Kindi on the CPU" env KINDI_BACKEND=cpu bash -c "$(declare -f target_gpu_prompted target_gpu_spec target_field target_table); target_gpu_prompted kindi"
@@ -395,6 +409,12 @@ assert_eq "a generation limit applies (Basalt: rtx50)" "" "$(target_gpu_choices 
 assert_eq "no GPU, no choice" "" "$(GPU=none target_gpu_choices ollama)"
 assert_eq "Kindi: the NVIDIA cards, of any generation" "0000:01:00.0 0000:41:00.0" \
   "$(HOST_GPU_CARDS="$_cards"$'\n0000:41:00.0|nvidia||nvidia|NVIDIA GK107GL [Quadro K420]' target_gpu_choices kindi | cut -d'|' -f1 | paste -sd' ')"
+_ada_cards=$'0000:01:00.0|nvidia|rtx50|nvidia|NVIDIA GB202 [GeForce RTX 5090]
+0000:05:00.0|nvidia|rtx40|nvidia|NVIDIA AD104 [GeForce RTX 4070]
+0000:06:00.0|nvidia|rtx40|vfio-pci|NVIDIA AD102 [GeForce RTX 4090]
+0000:07:00.0|nvidia|rtx40|nvidia|NVIDIA AD102GL [RTX 6000 Ada Generation]'
+assert_eq "Basalt-Ada: the Ada cards only, not one bound to vfio-pci" "0000:05:00.0 0000:07:00.0" \
+  "$(HOST_GPU_CARDS="$_ada_cards" target_gpu_choices basalt-ada | cut -d'|' -f1 | paste -sd' ')"
 
 describe valid_gpu_choice
 GPU_CHOICE_ADDRESSES="0000:03:00.0 0000:04:00.0" GPU_CHOICE_NONE=false
@@ -451,6 +471,26 @@ assert_contains "and said" "llamacpp uses the only GPU it can: 0000:03:00.0" "$(
 TARGETS=comfyui
 prompt_target_gpus > "$_out" 2>&1 <<< $'\n'
 assert_eq "a target that can do without is still asked (card or CPU)" 0000:03:00.0 "$COMFYUI_GPU_CARD"
+_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards" | sed '/0000:07:00.0/d')"
+TARGETS=basalt-ada
+prompt_target_gpus > "$_out" 2>&1 </dev/null
+assert_eq "Basalt-Ada takes the host's one Ada card, not GPU 0" 0000:05:00.0 "$BASALT_ADA_GPU_CARD"
+assert_contains "and says which" "basalt-ada uses the only GPU it can: 0000:05:00.0" "$(cat "$_out")"
+_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+TARGETS=basalt-ada
+prompt_target_gpus > "$_out" 2>&1 <<< $'2\n'
+assert_eq "with two Ada cards it asks" 0000:07:00.0 "$BASALT_ADA_GPU_CARD"
+assert_not_contains "its menu has no CPU" "none: run on the CPU" "$(cat "$_out")"
+assert_not_contains "nor the Blackwell card" "0000:01:00.0  NVIDIA" "$(sed -n '/basalt-ada use/,$p' "$_out")"
+_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+TARGETS=basalt-ada
+NONINTERACTIVE=true prompt_target_gpus > "$_out" 2>&1 </dev/null
+assert_eq "unattended, the first Ada card" 0000:05:00.0 "$BASALT_ADA_GPU_CARD"
+_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+BASALT_ADA_GPU_CARD=none TARGETS=basalt-ada
+assert_contains "none is refused" "BASALT_ADA_GPU_CARD=none: basalt-ada needs a GPU" "$(prompt_target_gpus 2>&1 <<< '')"
+BASALT_ADA_GPU_CARD=0000:01:00.0
+assert_contains "so is a card that is not Ada" "BASALT_ADA_GPU_CARD=0000:01:00.0 is not a GPU basalt-ada can use" "$(prompt_target_gpus 2>&1 <<< '')"
 _gpu_reset
 TARGETS="ollama"
 prompt_target_gpus > "$_out" 2>&1 </dev/null
@@ -626,6 +666,11 @@ prepare_host_gpu >/dev/null 2>&1
 assert_eq "and the target knows" declined "$(target_gpu_result ollama state)"
 OLLAMA_GPU_CARD=0000:09:00.0
 assert_fail "a card that is not on the host" prepare_host_gpu
+_gpu_reset; HOST_GPU_CARDS="$_ada_cards"
+TARGETS=basalt-ada; BASALT_ADA_GPU_CARD=none
+assert_fail "none for a target that needs a GPU" prepare_host_gpu
+assert_contains "is refused, not run on GPU 0" "BASALT_ADA_GPU_CARD=none: basalt-ada needs a GPU" "$(prepare_host_gpu 2>&1)"
+assert_eq "and nothing is set up" 0 "$(mock_call_count gpu-tool)"
 _gpu_reset; HOST_GPU_CARDS="$_cards"
 TARGETS="ollama llamacpp comfyui"; OLLAMA_GPU_CARD=0000:03:00.0 LLAMACPP_GPU_CARD=0000:03:00.0 COMFYUI_GPU_CARD=0000:03:00.0
 prepare_host_gpu >/dev/null 2>&1
@@ -671,6 +716,15 @@ assert_eq "NVIDIA: ComfyUI" GPU=nvidia "$(target_gpu_env comfyui)"
 GPU_RESULT_LLAMACPP="ready|nvidia||1|0000:02:00.0"
 assert_eq "NVIDIA card: its /dev/nvidia<minor> with the control and UVM devices" \
   $'BACKEND=cuda\nGPU_DEVICES=/dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools' "$(target_gpu_env llamacpp)"
+GPU_RESULT_BASALT_ADA="ready|nvidia||1|0000:05:00.0"
+assert_eq "Basalt-Ada gets the chosen Ada card's PCI address" GPU_CARD=0000:05:00.0 "$(target_gpu_env basalt-ada)"
+assert_eq "even with GPU_DEVICES preset (the provisioner checks they agree)" GPU_CARD=0000:05:00.0 \
+  "$(GPU_DEVICES='/dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm' target_gpu_env basalt-ada)"
+assert_eq "cards chosen by hand (BASALT_ADA_GPUS) are kept" "" "$(BASALT_ADA_GPUS=0,1 target_gpu_env basalt-ada)"
+assert_eq "an address without a minor still goes: the provisioner fails rather than take GPU 0" GPU_CARD=0000:05:00.0 \
+  "$(GPU_RESULT_BASALT_ADA='ready|nvidia|||0000:05:00.0' target_gpu_env basalt-ada)"
+assert_eq "no card: nothing (the provisioner finds the Ada card itself)" "" \
+  "$(GPU_RESULT_BASALT_ADA='ready|nvidia||||' target_gpu_env basalt-ada)"
 GPU_RESULT_OLLAMA="declined||||" GPU_RESULT_LLAMACPP="absent||||"
 assert_eq "no GPU: Ollama runs on the CPU" GPU=none "$(target_gpu_env ollama)"
 assert_eq "no GPU: llama.cpp keeps its own default" "" "$(target_gpu_env llamacpp)"
@@ -745,6 +799,19 @@ assert_ok "Avalon takes a template" target_needs_template avalon
 assert_ok "Kindi takes a template" target_needs_template kindi
 assert_ok "Colibri takes a template" target_needs_template colibri
 assert_ok "PolyStrata takes a template" target_needs_template polystrata
+assert_ok "Basalt-Ada takes a template" target_needs_template basalt-ada
+describe valid_basalt_template
+assert_ok "Basalt takes Debian 13" valid_basalt_template local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst
+assert_ok "and Ubuntu 26.04" valid_basalt_template local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst
+assert_fail "not Ubuntu 24.04" valid_basalt_template local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
+assert_fail "not Ubuntu 22.04" valid_basalt_template local:vztmpl/ubuntu-22.04-standard_22.04-1_amd64.tar.zst
+assert_fail "not Debian 12" valid_basalt_template local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+describe valid_basalt_ada_template
+assert_ok "Debian 13" valid_basalt_ada_template local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst
+assert_ok "Ubuntu 24.04" valid_basalt_ada_template local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
+assert_ok "Ubuntu 26.04" valid_basalt_ada_template local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst
+assert_fail "not Ubuntu 22.04 (GCC 11)" valid_basalt_ada_template local:vztmpl/ubuntu-22.04-standard_22.04-1_amd64.tar.zst
+assert_fail "not Debian 12 (GCC 12)" valid_basalt_ada_template local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
 assert_fail "llama.cpp prompts for its own" target_needs_template llamacpp
 assert_fail "Hermes uses the router's" target_needs_template hermes
 assert_fail "OpenClaw uses the router's" target_needs_template openclaw
@@ -753,10 +820,10 @@ assert_fail "OpenCode uses the router's" target_needs_template opencode
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "polystrata" "openclaw" "opencode"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 22 bogus "ollama,bogus"; do
+for _sel in 0 23 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
@@ -783,21 +850,22 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'22\n7,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'23\n7,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
-assert_contains "the menu lists the model servers" "12) xolotl" "$(cat "$_out")"
-assert_contains "Avalon among them" "13) avalon" "$(cat "$_out")"
+assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
+assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
 assert_contains "PolyStrata follows Strata among the GPU servers" "9) polystrata" "$(sed -n '/GPU required/,$p' "$_out")"
+assert_contains "Basalt-Ada follows Basalt" "11) basalt-ada" "$(sed -n '/GPU required/,$p' "$_out")"
 assert_contains "Kindi with the CPU or optional-GPU servers" "5) kindi" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
 assert_contains "and Colibri" "6) colibri" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
-assert_contains "the menu lists the companions" "15) hermes" "$(cat "$_out")"
-assert_contains "ComfyUI among them" "20) comfyui" "$(cat "$_out")"
-assert_contains "OpenClaw is grouped with agents" "16) openclaw" "$(cat "$_out")"
-assert_contains "DeepSeek Harness has its own menu choice" "17) deepseek-harness" "$(cat "$_out")"
-assert_contains "OpenCode follows the other agents" "18) opencode" "$(cat "$_out")"
-assert_contains "FreeLLMAPI is last, so earlier numbers stay" "21) freellmapi" "$(cat "$_out")"
+assert_contains "the menu lists the companions" "16) hermes" "$(cat "$_out")"
+assert_contains "ComfyUI among them" "21) comfyui" "$(cat "$_out")"
+assert_contains "OpenClaw is grouped with agents" "17) openclaw" "$(cat "$_out")"
+assert_contains "DeepSeek Harness has its own menu choice" "18) deepseek-harness" "$(cat "$_out")"
+assert_contains "OpenCode follows the other agents" "19) opencode" "$(cat "$_out")"
+assert_contains "FreeLLMAPI is last, so earlier numbers stay" "22) freellmapi" "$(cat "$_out")"
 assert_contains "under its own heading" "Cloud gateway (CPU): prompts leave your network; never chosen by auto." "$(cat "$_out")"
-assert_contains "and Open Terminal after them" "19) open-terminal" "$(cat "$_out")"
+assert_contains "and Open Terminal after them" "20) open-terminal" "$(cat "$_out")"
 assert_contains "memory comes before agents" "Memory infrastructure (CPU)" "$(cat "$_out")"
 assert_contains "the GPU model group is explicit" "Model servers (GPU required by default)" "$(cat "$_out")"
 assert_contains "the CPU model group is explicit" "Model servers (CPU or optional GPU)" "$(cat "$_out")"
@@ -972,9 +1040,12 @@ assert_eq "Avalon: the Ubuntu releases ROCm supports" "ubuntu-24.04 ubuntu-22.04
 assert_eq "Kindi: Strata's releases, Debian 13 first" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order kindi)"
 assert_eq "Colibri: the same" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order colibri)"
 assert_eq "PolyStrata: Strata's" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order polystrata)"
+assert_eq "Basalt-Ada: the releases with GCC 13" "debian-13 ubuntu-26.04 ubuntu-24.04" "$(gpu_target_template_order basalt-ada)"
+assert_eq "Basalt: Debian 13 and Ubuntu 26.04 only" "debian-13 ubuntu-26.04" "$(gpu_target_template_order basalt)"
 
 describe target_cuda_env
 assert_eq "Basalt on Ubuntu 26.04 uses CUDA 13.3" CUDA_VERSION=13.3 "$(target_cuda_env basalt local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst)"
+assert_eq "Basalt-Ada on Debian 13 uses CUDA 13.1" CUDA_VERSION=13.1 "$(target_cuda_env basalt-ada local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst)"
 assert_eq "Maya on Debian 13 uses CUDA 13.1" MAYA_CUDA_VERSION=13.1 "$(target_cuda_env maya local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst)"
 assert_eq "Xolotl on Ubuntu 26.04 uses CUDA 13.3" XOLOTL_CUDA_VERSION=13.3 "$(target_cuda_env xolotl local:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst)"
 assert_eq "Ubuntu 24.04 keeps its CUDA default" "" "$(target_cuda_env basalt local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst)"
@@ -1418,6 +1489,11 @@ assert_fail "an agent has none" target_context_var hermes
 
 describe target_parallel_var
 assert_eq "Basalt has its own parallel setting" BASALT_PARALLEL "$(target_parallel_var basalt)"
+assert_eq "so has Basalt-Ada" BASALT_ADA_PARALLEL "$(target_parallel_var basalt-ada)"
+assert_eq "and a context window" BASALT_ADA_CONTEXT "$(target_context_var basalt-ada)"
+assert_eq "both reach its provisioner" "BASALT_ADA_PARALLEL=2 BASALT_ADA_CONTEXT=131072" \
+  "$(BASALT_ADA_PARALLEL=2 target_parallel_env basalt-ada) $(BASALT_ADA_CONTEXT=131072 target_context_env basalt-ada)"
+assert_eq "it is sized like Basalt for its card" "65536" "$(context_recommendation basalt-ada 12282 | cut -d'|' -f1)"
 assert_eq "Xolotl has its own parallel setting" XOLOTL_PARALLEL "$(target_parallel_var xolotl)"
 assert_eq "Ollama uses its documented server setting" OLLAMA_NUM_PARALLEL "$(target_parallel_var ollama)"
 assert_eq "llama.cpp keeps its existing slot setting" PARALLEL_SLOTS "$(target_parallel_var llamacpp)"
@@ -2088,9 +2164,72 @@ mock_reset_log
 run_target_provisioner basalt
 assert_not_contains "unset KV settings are not invented" "basalt-kv" "$(mock_calls)"
 assert_not_contains "nor drafting settings" "drafting-env" "$(mock_calls)"
+describe run_target_provisioner_basalt_ada
+BASALT_ADA_CT_ID=925; BASALT_ADA_IP_CIDR=192.0.2.105/24; BASALT_ADA_STORAGE=gpu-store
+BASALT_ADA_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+GPU_RESULT_BASALT_ADA='ready|nvidia||1|0000:05:00.0'
+# The router's secrets.env, as router_basalt_key reads it through run_ct.
+_saved_run_ct="$(declare -f run_ct)"
+_router_secrets=''
+run_ct() { [[ $* == *secrets.env* ]] && printf '%s' "$_router_secrets" | awk -F= '$1 == "BASALT_API_KEY" { sub(/^[^=]*=/, ""); print; exit }'; return 0; }
+mock_reset_log
+NONINTERACTIVE=false run_target_provisioner basalt-ada
+assert_contains "interactive Basalt-Ada keeps its model prompt" "prompt-env false|false|" "$(cat "$MOCK_LOG.prompt")"
+assert_contains "Debian 13 brings CUDA 13.1" "basalt-ada-env CUDA_VERSION=13.1" "$(mock_calls)"
+assert_contains "the selected Ada card reaches its provisioner by address" "gpu-env |||0000:05:00.0" "$(mock_calls)"
+assert_not_contains "which resolves the node and index itself" "basalt-ada-env BASALT_ADA_GPUS" "$(mock_calls)"
+assert_not_contains "without a router key none is invented" "BASALT_ADA_API_KEY" "$(mock_calls)"
+mock_reset_log
+NONINTERACTIVE=true run_target_provisioner basalt-ada
+assert_contains "unattended Basalt-Ada takes its suggestion" "prompt-env true|false|" "$(cat "$MOCK_LOG.prompt")"
+mock_reset_log
+declare +x BASALT_ADA_MODEL=STQ-12GB BASALT_ADA_KV=k8v4 BASALT_ADA_KV_RESIDENT=32768 BASALT_ADA_BUILD_MODELS='qwen4exp;qwen35moe'
+declare +x BASALT_ADA_HF_REPO=https://huggingface.co/example/r BASALT_ADA_ALIAS=qwen4 BASALT_ADA_MTP=off
+run_target_provisioner basalt-ada
+assert_contains "an explicit Basalt-Ada model skips the prompt" "prompt-env true|false|" "$(cat "$MOCK_LOG.prompt")"
+for _ada in "BASALT_ADA_MODEL=STQ-12GB" "BASALT_ADA_KV=k8v4" "BASALT_ADA_KV_RESIDENT=32768" "BASALT_ADA_BUILD_MODELS=qwen4exp;qwen35moe" \
+            "BASALT_ADA_HF_REPO=https://huggingface.co/example/r" "BASALT_ADA_ALIAS=qwen4"; do
+  assert_contains "${_ada%%=*} reaches the Basalt-Ada provisioner" "basalt-ada-env $_ada" "$(mock_calls)"
+done
+assert_contains "and its drafting setting" "drafting-env BASALT_ADA_MTP=off" "$(mock_calls)"
+assert_not_contains "Basalt's own settings stay out of it" "basalt-model " "$(mock_calls)"
+unset BASALT_ADA_MODEL BASALT_ADA_KV BASALT_ADA_KV_RESIDENT BASALT_ADA_BUILD_MODELS BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_MTP _ada
+# The router has one Basalt key: a Basalt-Ada CT takes the one it holds.
+_router_secrets=$'OTHER=1\nBASALT_API_KEY=router-basalt-key-0123456789\n'
+mock_reset_log
+run_target_provisioner basalt-ada
+assert_contains "the router's Basalt key reaches the Basalt-Ada provisioner" "basalt-ada-env BASALT_ADA_API_KEY=router-basalt-key-0123456789" "$(mock_calls)"
+mock_reset_log
+declare +x BASALT_ADA_API_KEY=router-basalt-key-0123456789
+run_target_provisioner basalt-ada
+assert_contains "a matching preset uses the shared key" "basalt-ada-env BASALT_ADA_API_KEY=router-basalt-key-0123456789" "$(mock_calls)"
+declare +x BASALT_ADA_API_KEY=preset-basalt-ada-key-0123
+mock_reset_log
+assert_fail "a different Ada key is refused before provisioning" run_target_provisioner basalt-ada
+assert_eq "the mismatched key creates no CT" "" "$(mock_calls)"
+unset BASALT_ADA_API_KEY
+mock_reset_log
+run_target_provisioner basalt
+assert_contains "Basalt also takes the shared router key" "basalt-env BASALT_API_KEY=router-basalt-key-0123456789" "$(mock_calls)"
+assert_not_contains "Basalt does not take the Ada variable" "BASALT_ADA_API_KEY" "$(mock_calls)"
+declare +x BASALT_API_KEY=other-basalt-key-0123456789
+mock_reset_log
+assert_fail "a different Basalt key is refused before provisioning" run_target_provisioner basalt
+assert_eq "the mismatched Basalt key creates no CT" "" "$(mock_calls)"
+unset BASALT_API_KEY
+mock_reset_log
+declare +x BASALT_ADA_MEMORY_MB=65536 BASALT_ADA_ROOTFS_GB=120
+run_target_provisioner basalt-ada
+assert_contains "its planned CT RAM reaches it as MEMORY_MB" "memory-env 65536" "$(mock_calls)"
+unset BASALT_ADA_MEMORY_MB BASALT_ADA_ROOTFS_GB
+eval "$_saved_run_ct"
+unset _saved_run_ct _router_secrets BASALT_ADA_CT_ID BASALT_ADA_IP_CIDR BASALT_ADA_STORAGE BASALT_ADA_TEMPLATE GPU_RESULT_BASALT_ADA
+describe router_basalt_key
+assert_eq "no router CT, no key" "" "$(CT_ID='' router_basalt_key)"
 describe target_drafting_settings
 assert_eq "Strata's drafting settings" "STRATA_MTP STRATA_DRAFTER" "$(target_drafting_settings strata)"
 assert_eq "PolyStrata's drafting settings" "POLYSTRATA_MTP POLYSTRATA_DRAFTER" "$(target_drafting_settings polystrata)"
+assert_eq "Basalt-Ada's drafting settings" "BASALT_ADA_MTP BASALT_ADA_DRAFTER" "$(target_drafting_settings basalt-ada)"
 assert_eq "llama.cpp's include the draft model" "LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL" "$(target_drafting_settings llamacpp)"
 assert_eq "Avalon's MTP setting" "AVALON_MTP" "$(target_drafting_settings avalon)"
 assert_eq "Maya's drafter setting" "MAYA_DRAFT" "$(target_drafting_settings maya)"
@@ -2480,6 +2619,8 @@ pct() {
   echo "pct $*" >> "$MOCK_LOG"
   if [[ $1 == exec && $2 == 912 && $4 == cat ]]; then
     [[ -n ${FAKE_NO_KEY:-} ]] || echo sk-strata-generated
+  elif [[ $1 == exec && $2 == 925 && $4 == cat ]]; then
+    printf '%s\n' "${FAKE_BASALT_KEY:-router-basalt-key-0123456789}"
   elif [[ $1 == exec && $2 == 910 ]]; then
     cat > "$_stdin"
   fi
@@ -2502,6 +2643,19 @@ assert_contains "read from the Xolotl CT's record" "cat /etc/xolotl-target/api-k
 assert_contains "with set-xolotl-token, not the Strata command" "manage-model-servers set-xolotl-token" "$(mock_calls)"
 assert_not_contains "never as an argument" "sk-strata-generated" "$(mock_calls)"
 XOLOTL_CT_ID="$_saved_xolotl_id"; unset _saved_xolotl_id
+_saved_router_basalt_key="$(declare -f router_basalt_key)"
+router_basalt_key() { echo router-basalt-key-0123456789; }
+BASALT_ADA_CT_ID=925
+mock_reset_log
+assert_ok "a matching Ada key is registered" register_target_key basalt-ada
+assert_eq "the shared key is sent twice on stdin" $'router-basalt-key-0123456789\nrouter-basalt-key-0123456789' "$(cat "$_stdin")"
+FAKE_BASALT_KEY=different-basalt-key-0123456789
+mock_reset_log
+assert_fail "a different Ada key cannot replace the router key" register_target_key basalt-ada
+assert_not_contains "no key update is issued" "manage-model-servers set-basalt-token" "$(mock_calls)"
+unset FAKE_BASALT_KEY BASALT_ADA_CT_ID
+eval "$_saved_router_basalt_key"
+unset _saved_router_basalt_key
 
 describe wait_for_openwebui
 pct() { echo "pct $*" >> "$MOCK_LOG"; [[ -z ${FAKE_WEBUI_DOWN:-} ]]; }

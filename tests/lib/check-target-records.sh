@@ -5,7 +5,9 @@ target=$1
 scratch=$2
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 name=$(basename -- "$(dirname -- "$target")")
+# The settings prefix, as the router installer names it (basalt-ada: BASALT_ADA).
 prefix=${name^^}
+prefix=${prefix//-/_}
 fail() { printf 'FAIL %s records: %s\n' "$name" "$*" >&2; exit 1; }
 mkdir -p "$scratch"
 python3 "$here/extract-functions.py" "$target" --only acquire_install_lock,as_service,publish_record,stage_record,write_pending,save_settings,ensure_api_key > "$scratch/functions.sh"

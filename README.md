@@ -15,7 +15,7 @@ Open Smart Router provides one OpenAI-compatible endpoint for a pool of self-hos
 | Prometheus | 127.0.0.1:9090 | Router metrics |
 | Grafana | 3000 | Authenticated metrics dashboard |
 
-Normal request path: **client or Open WebUI → Smart Router → model host**. The router supports Ollama, LM Studio, llama.cpp, AirLLM, Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, and Colibri. See [Deployment](DEPLOYMENT.md) for container defaults and service details, and [ARCHITECTURE.md](ARCHITECTURE.md) for the design, request flow, security model, and service layout.
+Normal request path: **client or Open WebUI → Smart Router → model host**. The router supports Ollama, LM Studio, llama.cpp, AirLLM, Strata, PolyStrata, Basalt (and its Ada Lovelace fork, Basalt-Ada), Maya, Xolotl, Avalon, Kindi, and Colibri. See [Deployment](DEPLOYMENT.md) for container defaults and service details, and [ARCHITECTURE.md](ARCHITECTURE.md) for the design, request flow, security model, and service layout.
 
 ## Install
 
@@ -36,6 +36,7 @@ New users should follow the [first-time installation guide](INSTALLATION-GUIDE.m
 | [Inference targets](INFERENCE_TARGETS.md) | Model server options, Proxmox tags, and provisioner questions; links to each target's own guide |
 | [Agent coordination](AGENT_COORDINATION.md) | MQTT broker, hcom relay, and optional Mattermost observer |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana and ntfy in their own CT: every service and target probed, router and Proxmox metrics, phone alerts |
+| [Circuit Breaker](targets/circuitbreaker/README.md) | Optional infrastructure map and native service checks in its own CT; monitored by the OSR monitoring target |
 | [Image generation](IMAGE_GENERATION.md) | Image API routing, ComfyUI, and Open WebUI setup |
 | [Cloud models](CLOUD_MODELS.md) | Cloud API models, FreeLLMAPI, and signed-in subscription clients |
 | [Routing](ROUTING.md) | Model selection, request IDs, metrics, and Grafana |

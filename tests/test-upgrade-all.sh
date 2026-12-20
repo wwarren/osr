@@ -39,7 +39,7 @@ for n, line in enumerate(lines):
 print(" ".join(sorted(names)))
 PY
 }
-for target in strata basalt maya xolotl avalon kindi colibri polystrata airllm llamacpp ollama comfyui open-terminal; do
+for target in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata airllm llamacpp ollama comfyui open-terminal; do
     listed=$(tables eval "printf '%s\n' \${GUEST_FILES[$target]} | sort | tr '\n' ' '")
     expected=$(pushed_files "$target" | tr ' ' '\n' | sort | tr '\n' ' ')
     assert_eq "$target deploys the provisioner's files" "$expected" "$listed"
@@ -57,6 +57,14 @@ for target in $(tables eval 'printf "%s\n" "${TARGET_ORDER[@]}"') router open-we
         continue
     fi
     assert_ne "$target has services to check" '' "$(tables eval "printf '%s' \"\${UNITS[$target]:-}\"")"
+done
+# Circuit Breaker's installer runs its own units and disables the distribution's.
+cb_units=" $(tables eval 'printf "%s" "${UNITS[circuitbreaker]}"') "
+for unit in nginx circuitbreaker-postgres circuitbreaker-pgbouncer circuitbreaker-redis circuitbreaker-nats circuitbreaker-backend; do
+    assert_contains "circuitbreaker checks $unit" " $unit " "$cb_units"
+done
+for unit in postgresql redis-server; do
+    assert_not_contains "circuitbreaker does not check the disabled $unit" " $unit " "$cb_units"
 done
 for unit_file in "$ROOT"/targets/*/*.service "$ROOT"/services/*/*.service; do
     target=$(basename "$(dirname "$unit_file")")
@@ -229,6 +237,10 @@ case $cmd in
             df) printf 'Filesystem 1B-blocks Used Available Use%% Mounted\nfake 0 0 900000000000 0%% /\n' ;;
             # FreeLLMAPI's /api/ping probe (node in its image): <id>.ping answers.
             node) [[ $3 == *'/api/ping'* && -e $MOCK/$id.ping ]]; exit ;;
+            # Circuit Breaker's readiness through nginx: <id>.cb-ready answers
+            # /api/v1/readyz. Any other path is the web app's catch-all (index.html,
+            # 200) in the real CT, so a probe of one must not count here either.
+            curl) [[ $* == *' https://127.0.0.1/api/v1/readyz'* && -e $MOCK/$id.cb-ready ]]; exit ;;
             grep) [[ -e $MOCK/$id.webui-api ]] || exit 1 ;;
             /usr/local/bin/manage-model-servers) printf 'MANAGE %s %s\n' "$id" "$*" >> "$MOCK/installs.log" ;;
             install) : ;;
@@ -1120,6 +1132,17 @@ assert_contains 'its /api/ping is part of what works' 'http:freellmapi-ping' "$(
 rm "$tmp/mock/287.ping"
 assert_not_contains 'and missing when it does not answer' 'http:freellmapi-ping' "$(in_tool freellmapi_state_case)"
 assert_contains 'which is described' 'FreeLLMAPI no longer answers /api/ping' "$(in_tool describe_missing <<< http:freellmapi-ping)"
+circuitbreaker_state_case() {
+    add_item circuitbreaker 295
+    collect_state 0
+}
+conf 295 'ai;ai-tools;osr-target;circuitbreaker'; state 295
+touch "$tmp/mock/295.cb-ready"
+assert_contains "Circuit Breaker's backend readiness is part of what works" 'http:circuitbreaker-ready' "$(in_tool circuitbreaker_state_case)"
+rm "$tmp/mock/295.cb-ready"
+assert_not_contains 'and missing when /api/v1/readyz does not answer' 'http:circuitbreaker-ready' "$(in_tool circuitbreaker_state_case)"
+assert_contains 'which is described' 'Circuit Breaker no longer answers /api/v1/readyz' "$(in_tool describe_missing <<< http:circuitbreaker-ready)"
+assert_not_contains "the probe is not the web app's catch-all /readyz" 'https://127.0.0.1/readyz' "$(cat "$ROOT/tools/upgrade-all.sh")"
 freellmapi_pin_case() {
     add_item freellmapi 287
     decide_pin 0 FREELLMAPI_VERSION "$1" v0.16.31

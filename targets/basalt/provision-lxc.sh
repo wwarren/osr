@@ -26,11 +26,13 @@ https://github.com/jesdga95/basalt.git inside the CT, installs host-matched
 NVIDIA user-space plus a CUDA 13.0+ toolkit and build toolchain, builds Basalt
 for compute capability 12.0, downloads the .basalt model from Hugging Face,
 and starts its API as a systemd service. A random API key is generated inside
-the CT. The model download is tens to hundreds of GiB and the build is slow,
+the CT unless BASALT_API_KEY supplies the router's existing shared key. The
+model download is tens to hundreds of GiB and the build is slow,
 so provisioning can take a long time. --dry-run validates settings and prints
 the PVE command plan.
 
-Required: TEMPLATE (downloaded Ubuntu 22.04/24.04 or Debian 12/13 amd64),
+Required: TEMPLATE (downloaded Debian 13 or Ubuntu 26.04 amd64: current releases
+          with GCC 13+, which Basalt's build needs, and long-term support),
           STORAGE (rootdir storage), IP_CIDR (a.b.c.d/nn or dhcp).
           GATEWAY is required for a static address.
           The CT installs user-space matching the loaded host NVIDIA driver.
@@ -65,7 +67,7 @@ Optional: CT_HOSTNAME=basalt-target, BRIDGE=vmbr0, CORES=8,
           BASALT_DRAFTER=auto (Qwen4 packs: mtp, dflash2 or dmtp, if the pack
                     holds it; other packs take auto only),
           BASALT_PORT=8080, BASALT_READY_TIMEOUT=3600,
-          BASALT_ALLOW_NO_KEY=false.
+           BASALT_ALLOW_NO_KEY=false, BASALT_API_KEY=<optional shared key>.
 
 With no BASALT_COMMIT, installation fetches the latest commit on BASALT_REF
 (main by default).
@@ -151,6 +153,7 @@ BASALT_DRAFTER=${BASALT_DRAFTER:-auto}
 BASALT_PORT=${BASALT_PORT:-8080}
 BASALT_READY_TIMEOUT=${BASALT_READY_TIMEOUT:-3600}
 BASALT_ALLOW_NO_KEY=${BASALT_ALLOW_NO_KEY:-false}
+BASALT_API_KEY=${BASALT_API_KEY:-}
 
 # --- Questions: the container, one section ----------------------------------
 valid_template_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/[A-Za-z0-9._-]+$ ]]; }
@@ -158,14 +161,14 @@ valid_storage_id() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 pve_ask_new_ct Basalt
 [[ $CT_ID =~ ^[1-9][0-9]{2,8}$ ]] || die 'CT_ID must be an unused numeric ID of 100 or more.'
 if pve_interactive && (( ! dry_run )); then _pve_heading; fi
-pve_select_template TEMPLATE '^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-(22\.04|24\.04|26\.04)|debian-(12|13))-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$'
+pve_select_template TEMPLATE '^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-26\.04|debian-13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$'
 positive_int ROOTFS_GB "$ROOTFS_GB"
 pve_select_storage STORAGE rootdir "$ROOTFS_GB"
 pve_suggest TEMPLATE 'Template (storage:vztmpl/...)' '' valid_template_volume 'Use a downloaded LXC template volume (storage:vztmpl/...).'
 pve_suggest STORAGE 'Root disk storage' '' valid_storage_id
 pve_ask_network Basalt dhcp
-[[ $TEMPLATE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-(22\.04|24\.04|26\.04)|debian-(12|13))-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]] || \
-    die 'TEMPLATE must be a downloaded Ubuntu 22.04/24.04/26.04 or Debian 12/13 amd64 LXC template.'
+[[ $TEMPLATE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-26\.04|debian-13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]] || \
+    die 'TEMPLATE must be a downloaded Debian 13 or Ubuntu 26.04 amd64 LXC template (Basalt needs GCC 13; older releases are not supported).'
 [[ $STORAGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'STORAGE must be a Proxmox rootdir storage ID.'
 valid_ip_cidr "$IP_CIDR" || die 'IP_CIDR must be dhcp or a valid IPv4 address/CIDR.'
 if [[ $IP_CIDR != dhcp ]]; then ipv4 "$GATEWAY" || die 'GATEWAY must be a valid IPv4 address for a static IP.'; fi
@@ -216,6 +219,10 @@ fi
 kv_host_mib=$(( $(basalt_kv_host_mib "$BASALT_CONTEXT" "$BASALT_KV" "$BASALT_KV_RESIDENT") * BASALT_PARALLEL ))
 [[ $BASALT_READY_TIMEOUT =~ ^[1-9][0-9]{0,6}$ ]] || die 'BASALT_READY_TIMEOUT must be a positive number of seconds.'
 [[ $BASALT_ALLOW_NO_KEY =~ ^(true|false)$ ]] || die 'BASALT_ALLOW_NO_KEY must be true or false.'
+[[ -z $BASALT_API_KEY || ( ${#BASALT_API_KEY} -ge 16 && ${#BASALT_API_KEY} -le 256 && $BASALT_API_KEY =~ ^[A-Za-z0-9._~+/=-]+$ ) ]] ||
+    die 'BASALT_API_KEY must be 16 to 256 characters of letters, digits and ._~+/=-.'
+[[ -z $BASALT_API_KEY || $BASALT_ALLOW_NO_KEY == false ]] ||
+    die 'BASALT_API_KEY and BASALT_ALLOW_NO_KEY=true contradict each other.'
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # Where to send a host without an NVIDIA driver (the router installer runs it too).
@@ -394,6 +401,16 @@ run pct push "$CT_ID" "$NVIDIA_GUEST_INSTALLER" /root/basalt-target-deploy/nvidi
 # Host-matched NVIDIA user-space first; the installer is invoked in LXC mode
 # (no driver, no kernel module -- just the user-space matched to the host driver).
 nvidia_lxc_install_guest "$CT_ID" "$NVIDIA_DRIVER_VERSION" /root/basalt-target-deploy/nvidia-guest-install.sh
+# A second Basalt CT must use the router's existing Basalt key. Place it via
+# stdin before the guest installer, which keeps a key it finds.
+if [[ -n $BASALT_API_KEY ]]; then
+    if (( dry_run )); then
+        printf '+ write the given BASALT_API_KEY to /etc/basalt-target/api-key in CT %s (on stdin, mode 0600)\n' "$CT_ID"
+    else
+        printf '%s' "$BASALT_API_KEY" |
+            pct exec "$CT_ID" -- sh -c 'umask 077; mkdir -p /etc/basalt-target && chmod 0700 /etc/basalt-target && cat > /etc/basalt-target/api-key'
+    fi
+fi
 # Then the CUDA toolkit, build toolchain and engine build, the model download,
 # and the service start all happen inside install-target.sh (so a failed build
 # does not leave a half-configured service).
@@ -409,7 +426,7 @@ run pct exec "$CT_ID" -- env \
     "CUDA_VERSION=$CUDA_VERSION" \
     bash /root/basalt-target-deploy/install-target.sh
 
-printf '\nBasalt target CT %s: API port %s. Read its generated key with:\n' "$CT_ID" "$BASALT_PORT"
+printf '\nBasalt target CT %s: API port %s. Read its key with:\n' "$CT_ID" "$BASALT_PORT"
 printf '  pct exec %s -- cat /etc/basalt-target/api-key\n' "$CT_ID"
 printf 'Router registration: set the Basalt key, then add basalt://<CT-address> (see targets/basalt/README.md).\n'
 printf 'Service logs: pct exec %s -- journalctl -u basalt -f\n' "$CT_ID"

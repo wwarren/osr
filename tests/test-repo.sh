@@ -159,7 +159,7 @@ describe upgrade_contract
 # rollback restores configuration as well as code, is health-checked, and
 # says when it failed too. The behaviour itself is exercised by each target's
 # own tests; this keeps a new or edited target from silently dropping a part.
-for name in strata basalt maya xolotl avalon kindi colibri polystrata; do
+for name in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata; do
   t="${ROOT}/targets/${name}/install-target.sh"
   assert_ok "${name}: stages the settings of a good install" grep -q 'stage_record "\$[A-Z_]*ETC_DIR/installed-env" settings_env' "$t"
   assert_ok "${name}: publishes installed settings durably" grep -q 'publish_record "\$env_temporary" "\$[A-Z_]*ETC_DIR/installed-env"' "$t"
@@ -207,8 +207,11 @@ for dir in "${ROOT}"/targets/*/; do
   # Hermes and OpenClaw (agent clients), Honcho (memory infrastructure), and the Gitea and Mattermost services
   # are upgraded by their own updaters (hermes update, openclaw update, the
   # community script, apt); the inference-target rollback contract does not
-  # apply to them.
-  case $name in hermes|openclaw|honcho|gitea|mattermost) continue ;; esac
+  # apply to them. Circuit Breaker is upgraded by its upstream installer, which
+  # backs up its database first and puts the previous runtime back when the new
+  # one fails its self-test; a failed migration is restored from that backup
+  # (restore.sh), and tools/upgrade-all.sh snapshots the CT beforehand.
+  case $name in hermes|openclaw|honcho|gitea|mattermost|circuitbreaker) continue ;; esac
   # Code lines of the target's tests (comments do not count as a test).
   tests_code="cat '${dir}'test-*.sh | grep -vE '^[[:space:]]*#'"
   upgrader="${dir}install-target.sh"

@@ -82,15 +82,16 @@ run() {
 }
 
 # GPU generations, as name|vendor|label|CUDA compute capability|card match.
-# NVIDIA cards match by codename (lspci shows e.g. AD102), AMD and Intel ones
+# NVIDIA cards match by codename (lspci shows e.g. AD102, or AD102GL and AD104GL
+# for the workstation and data-centre cards: RTX 6000 Ada, L4, L40), AMD and Intel ones
 # by PCI device ID: 1002:744x-749x is Navi 31-33, 1002:755x/759x Navi 48/44,
 # 8086:56xx DG2 (Alchemist), 8086:e2xx Battlemage.
 gpu_generations() {
     printf '%s\n' \
-        'rtx20|nvidia|GeForce RTX 20 series, Quadro RTX, TITAN RTX (Turing)|75|\bTU1[0-1][0-9]\b' \
-        'rtx30|nvidia|GeForce RTX 30 series, RTX A2000-A6000 (Ampere)|86|\bGA10[2-7]\b' \
-        'rtx40|nvidia|GeForce RTX 40 series, RTX Ada workstation cards (Ada Lovelace)|89|\bAD10[2-7]\b' \
-        'rtx50|nvidia|GeForce RTX 50 series, RTX PRO Blackwell (Blackwell)|120|\bGB20[2-7]\b' \
+        'rtx20|nvidia|GeForce RTX 20 series, Quadro RTX, TITAN RTX (Turing)|75|\bTU1[0-1][0-9](GL)?\b' \
+        'rtx30|nvidia|GeForce RTX 30 series, RTX A2000-A6000 (Ampere)|86|\bGA10[2-7](GL)?\b' \
+        'rtx40|nvidia|GeForce RTX 40 series, RTX Ada workstation cards (Ada Lovelace)|89|\bAD10[2-7](GL)?\b' \
+        'rtx50|nvidia|GeForce RTX 50 series, RTX PRO Blackwell (Blackwell)|120|\bGB20[2-7](GL)?\b' \
         'rdna3|amd|Radeon RX 7000 series, Radeon PRO W7000 (RDNA 3)||\[1002:74[4-9][0-9a-f]\]' \
         'rdna4|amd|Radeon RX 9000 series, Radeon AI PRO R9700 (RDNA 4)||\[1002:75[5-9][0-9a-f]\]' \
         'arc-a|intel|Arc A-series, Arc Pro A-series (Alchemist)||\[8086:56[0-9a-f]{2}\]' \

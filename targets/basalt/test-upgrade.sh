@@ -34,7 +34,9 @@ stub() { printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$log" "$
 stub getent 'exit 2'
 stub mv 'if [[ ${FAKE_METADATA_FAIL:-0} == 1 && ${*: -1} == */installed-settings ]]; then exit 1; fi; exec /usr/bin/mv "$@"'
 stub od 'if [[ ${FAKE_KEY_FAIL:-0} == 1 ]]; then printf "partial"; exit 1; fi; exec /usr/bin/od "$@"'
-for command_name in apt-get groupadd useradd usermod chown sleep nvidia-smi g++ make openssl; do stub "$command_name" 'exit 0'; done
+for command_name in apt-get groupadd useradd usermod chown sleep nvidia-smi make openssl; do stub "$command_name" 'exit 0'; done
+# g++: GCC 13 unless FAKE_GCC names another major (Basalt needs 13 or newer).
+stub g++ '[[ ${1:-} == -dumpversion ]] && echo "${FAKE_GCC:-13}"; exit 0'
 stub dpkg-query 'printf "install ok installed"'
 stub stat 'case $2 in %g) [[ ${FAKE_GROUP:-video} == root ]] && echo 0 || echo 44;; %G) echo "${FAKE_GROUP:-video}";; *) exec /usr/bin/stat "$@";; esac'
 # systemctl: FAKE_FAIL_START_COMMIT's engine never starts: is-failed, and each
@@ -153,8 +155,18 @@ key=$(< "$etc/api-key")
 grep -q -- "$key" "$etc/installed-env" && fail 'the key is in the settings record'
 grep -q -- "$key" "$tmp_root/out" && fail 'the key was printed'
 pass 'a fresh install records its settings, without the key'
+
 grep -q '^cmake -S \. -B build .*-DBASALT_MODELS=qwen4exp ' "$log" || fail 'the engine was configured without -DBASALT_MODELS=qwen4exp'
 pass 'the engine build names its models (-DBASALT_MODELS=qwen4exp)'
+
+# Basalt needs GCC 13: an older compiler is refused before anything stops.
+: > "$log"
+if FAKE_GCC=12 BASALT_COMMIT=$bad run_target --upgrade > "$tmp_root/out" 2>&1; then
+    fail 'GCC 12 was accepted'
+fi
+contains "Basalt needs GCC 13 or newer; this CT's g++ is 12" "$tmp_root/out"
+grep -qE 'systemctl (stop|restart)|git .*fetch' "$log" && fail "an old compiler touched the target: $(cat "$log")"
+pass 'an older GCC is refused before anything is fetched or stopped'
 
 # A CT installed before the KV options existed has no KV keys in either
 # record. Its next run must keep the old fp16, all-VRAM behavior, backfill the

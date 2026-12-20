@@ -409,6 +409,14 @@ has 'GPU_CARD=0000:01:00.0|nvidia|rtx40|nouveau|NVIDIA AD102 [GeForce RTX 4090]'
 printf '41:00.0 3D controller [0302]: NVIDIA Corporation GA100 [A100 PCIe 40GB] [10de:20f1] (rev a1)\n\tKernel driver in use: nvidia\n' > "$tmp/lspci-a100"
 gpu FAKE_LSPCI="$tmp/lspci-a100" -- --list --vendors nvidia,amd
 has 'GPU_CARD=0000:41:00.0|nvidia||nvidia|NVIDIA GA100 [A100 PCIe 40GB]'
+# Workstation and data-centre cards carry a GL suffix (AD102GL, AD104GL).
+printf '%s\n' '05:00.0 VGA compatible controller [0300]: NVIDIA Corporation AD102GL [RTX 6000 Ada Generation] [10de:26b1] (rev a1)' \
+    '06:00.0 3D controller [0302]: NVIDIA Corporation AD104GL [L4] [10de:27b8] (rev a1)' \
+    '07:00.0 VGA compatible controller [0300]: NVIDIA Corporation GA102GL [RTX A6000] [10de:2230] (rev a1)' > "$tmp/lspci-gl"
+gpu FAKE_LSPCI="$tmp/lspci-gl" -- --list --vendors nvidia
+has 'GPU_CARD=0000:05:00.0|nvidia|rtx40||NVIDIA AD102GL [RTX 6000 Ada Generation]'
+has 'GPU_CARD=0000:06:00.0|nvidia|rtx40||NVIDIA AD104GL [L4]'
+has 'GPU_CARD=0000:07:00.0|nvidia|rtx30||NVIDIA GA102GL [RTX A6000]'
 gpu FAKE_LSPCI="$tmp/lspci-none" -- --list
 [[ $rc == 0 && -z $stdout ]] || fail "empty list: $output"
 pass '--list prints every card of the vendors with its address, generation and driver, and changes nothing'

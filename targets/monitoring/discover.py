@@ -57,6 +57,7 @@ CATALOG = {
     "freellmapi": [("freellmapi", "http_2xx", 3001, "/api/ping", True)],
     "gitea": [("gitea", "http_2xx", 3000, "/api/healthz", True)],
     "mattermost": [("mattermost", "http_2xx", 8065, "/api/v4/system/ping", True)],
+    "circuitbreaker": [("circuitbreaker", "tcp_connect", 443, "", True)],
     "honcho": [
         ("honcho-api", "http_alive", 8000, "/health", True),
         ("honcho-mcp", "http_alive", 3000, "/health", False),

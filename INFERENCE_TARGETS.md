@@ -12,6 +12,7 @@ settings and recovery steps.
 | [Strata](targets/strata/README.md) | `strata://` | 8080 | NVIDIA |
 | [PolyStrata](targets/polystrata/README.md) | `polystrata://` | 8080 | NVIDIA; Qwen3.8-Flash-Next on the Strata engine or 14 experimental families (GLM 5.3 Flash, DeepSeek V4 Flash, Gemma 4, Qwen3.6, Ornith, ...) on its own, chosen from a family and size menu with setup's RAM estimates; 11 to 190 GB downloads |
 | [Basalt](targets/basalt/README.md) | `basalt://` | 8080 | Blackwell (sm_120), CUDA 13 |
+| [Basalt-Ada](targets/basalt-ada/README.md) | `basalt://` | 8080 | Ada Lovelace (sm_89: RTX 40, RTX Ada), CUDA 13; Qwen4-35B-A3B packs for 8 to 24 GB cards; shares the router's Basalt key |
 | [Maya](targets/maya/README.md) | `maya://` | 8080 | NVIDIA; CUDA must suit CT and card |
 | [Xolotl](targets/xolotl/README.md) | `xolotl://` | 8080 | NVIDIA 24 GB; ~372 GB of pinned weights |
 | [Avalon](targets/avalon/README.md) | `avalon://` | 8080 | AMD RX 7000 (ROCm) or NVIDIA, experts in RAM; ~90 GiB of pinned weights |
@@ -32,6 +33,7 @@ Services and companions use separate CTs and stay out of the model pool:
 | [Open Terminal](targets/open-terminal/README.md) | Open WebUI terminal connection, enabled for all users with an isolated workspace each (`OPEN_TERMINAL_WEBUI_ACCESS=keep`: admin-only); agents get their own through `OPEN_TERMINAL_URL` (MCP) |
 | [ComfyUI](targets/comfyui/README.md) | Open WebUI image engine on :8188; FLUX.2 Klein 9B needs an accepted Hugging Face license and token |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana (:3000) and ntfy (:80) in a CPU-only CT: probes every service of the router and of each CT tagged `osr-target`, scrapes the router's metrics and the Proxmox VE API (read-only token), and sends 22 Grafana alert rules to an ntfy topic. Run `--refresh-targets` after adding or removing a target; `tools/add-monitoring-host.sh` adds hosts outside the CTs (Proxmox nodes, GPU boxes, a NAS) through node_exporter |
+| [Circuit Breaker](targets/circuitbreaker/README.md) | Infrastructure inventory, topology and native ICMP/TCP/HTTP/DNS checks in a separate CPU-only CT. HTTPS on :443; provision with `tools/install-circuitbreaker.sh`. The OSR monitoring target also probes its HTTPS port after `--refresh-targets` |
 | [FreeLLMAPI](targets/freellmapi/README.md) | Free cloud tiers behind one key on :3001, offered as `freellmapi/<id>` and used only when named ([below](CLOUD_MODELS.md#freellmapi-free-cloud-tiers)); its CT is made from the container image (Proxmox VE 9.1) |
 
 Honcho reaches Hermes, OpenClaw and OpenCode through their memory plugins and
@@ -46,7 +48,7 @@ alongside the router; the last tag is the target's directory name under
 | CT | Tags |
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
-| Ollama, llama.cpp, AirLLM, Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
+| Ollama, llama.cpp, AirLLM, Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
 | Gitea, Mattermost, Honcho, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and

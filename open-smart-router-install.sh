@@ -1035,6 +1035,7 @@ target_table() {
     'strata|model|Strata (Qwen3.8-Flash-Next) on an NVIDIA GPU|strata+http://@IP@:@PORT@|strata|required:nvidia' \
     'polystrata|model|PolyStrata: Qwen3.8-Flash-Next or one of 14 experimental families (GLM, DeepSeek, Gemma 4, Qwen3.6, ...) on an NVIDIA GPU|polystrata+http://@IP@:@PORT@|polystrata|required:nvidia' \
     'basalt|model|Basalt on a Blackwell GPU (CUDA 13)|basalt+http://@IP@:@PORT@|basalt|required:nvidia:rtx50' \
+    'basalt-ada|model|Basalt-Ada (Qwen4-35B-A3B) on an Ada Lovelace GPU: RTX 40 or RTX Ada, 8 GB or more (CUDA 13)|basalt+http://@IP@:@PORT@|basalt|required:nvidia:rtx40' \
     'maya|model|Project Maya (GLM-5.3-Flash) on an NVIDIA GPU|maya+http://@IP@:@PORT@|maya|required:nvidia' \
     'xolotl|model|Xolotl (DeepSeek-V4.1-Flash, 552B) on a 24 GB NVIDIA GPU; ~372 GB download|xolotl+http://@IP@:@PORT@|xolotl|required:nvidia' \
     'avalon|model|Avalon (Qwen3.8-Flash-Next, llama.cpp fork) on a 16-20 GB AMD RX 7000 (ROCm) or NVIDIA GPU; ~90 GiB download|avalon+http://@IP@:@PORT@|avalon|required:amd,nvidia:rdna3,rtx20,rtx30,rtx40,rtx50' \
@@ -1173,13 +1174,16 @@ gpu_card_label() {
 
 # target_gpu_prompted NAME: does the target run on AMD Radeon or Intel Arc as
 # configured, so that each install asks which card it gets? So does Kindi,
-# which is meant for a spare old NVIDIA card beside the others. The other
-# NVIDIA-only targets use the NVIDIA driver's GPU 0 (or their GPU_DEVICES).
+# which is meant for a spare old NVIDIA card beside the others, and Basalt-Ada,
+# which must get the host's Ada Lovelace card wherever it sits: its menu lists
+# only the rtx40 cards, and with one such card it is taken without asking.
+# The other NVIDIA-only targets use the NVIDIA driver's GPU 0 (or their
+# GPU_DEVICES).
 target_gpu_prompted() {
   local need vendors
   IFS='|' read -r need vendors _ <<< "$(target_gpu_spec "$1")" || return 1
   [[ -n "$need" ]] || return 1
-  [[ "$1" == kindi || ",$vendors," == *",amd,"* || ",$vendors," == *",intel,"* ]]
+  [[ "$1" == kindi || "$1" == basalt-ada || ",$vendors," == *",amd,"* || ",$vendors," == *",intel,"* ]]
 }
 
 # target_gpu_choices NAME: the cards the target can use, one HOST_GPU_CARDS
@@ -1403,6 +1407,10 @@ prepare_host_gpu() {
     [[ -n "$need" ]] || continue
     card="$(target_setting "$name" GPU_CARD)"
     if [[ "${card,,}" == none ]]; then
+      if [[ "$need" == required ]]; then
+        echo "$(target_var_prefix "$name")_GPU_CARD=none: ${name} needs a GPU. Nothing was created." >&2
+        return 1
+      fi
       printf -v "GPU_RESULT_$(target_var_prefix "$name")" '%s' "declined||||"
       echo "${name} runs on the CPU (no GPU chosen)."
       continue
@@ -1501,7 +1509,10 @@ prepare_cluster_ssh() {
 # render node for ROCm, the NVIDIA nodes for CUDA; for Kindi KINDI_BACKEND
 # (cuda with a ready NVIDIA card, else cpu) and that card's NVIDIA nodes; for
 # Colibri COLIBRI_BACKEND (cuda with a ready NVIDIA card, vulkan with a ready
-# AMD or Intel Arc card, else cpu) and that card's NVIDIA nodes or render node.
+# AMD or Intel Arc card, else cpu) and that card's NVIDIA nodes or render node;
+# for Basalt-Ada GPU_CARD, the PCI address of the Ada card chosen in
+# prompt_target_gpus, from which its provisioner takes the card's /dev/nvidia
+# node and pins the card by UUID in the CT (unless BASALT_ADA_GPUS was preset).
 target_gpu_env() {
   local state vendor render minor pci
   IFS='|' read -r state vendor render minor pci <<< "$(target_gpu_result "$1")"
@@ -1524,6 +1535,11 @@ target_gpu_env() {
       elif [[ "$backend" == cuda && -n "$minor" ]]; then
         echo "GPU_DEVICES=/dev/nvidia${minor} /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools"
       fi ;;
+    basalt-ada)
+      # Never a GPU 0 default for a chosen card: the provisioner resolves the
+      # address itself and fails if the NVIDIA driver does not drive it.
+      [[ $state == ready && $vendor == nvidia && -n $pci && -z ${BASALT_ADA_GPUS:-} ]] || return 0
+      echo "GPU_CARD=${pci}" ;;
     avalon)
       local avalon_backend="${AVALON_BACKEND:-auto}"
       [[ $state == ready ]] || return 0
@@ -1570,10 +1586,10 @@ target_gpu_env() {
   esac
 }
 
-# Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi and Colibri take a template; the others choose or prompt for theirs.
+# Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi and Colibri take a template; the others choose or prompt for theirs.
 target_needs_template() {
-  [[ "$1" == strata || "$1" == polystrata || "$1" == basalt || "$1" == maya || "$1" == xolotl || "$1" == avalon ||
-     "$1" == kindi || "$1" == colibri ]]
+  [[ "$1" == strata || "$1" == polystrata || "$1" == basalt || "$1" == basalt-ada || "$1" == maya || "$1" == xolotl ||
+     "$1" == avalon || "$1" == kindi || "$1" == colibri ]]
 }
 
 # The newer NVIDIA repositories do not carry the targets' CUDA defaults.
@@ -1582,7 +1598,7 @@ target_needs_template() {
 target_cuda_env() {
   local name=$1 template=$2 key release
   case "$name" in
-    basalt) key=CUDA_VERSION ;;
+    basalt|basalt-ada) key=CUDA_VERSION ;;
     maya) key=MAYA_CUDA_VERSION ;;
     xolotl) key=XOLOTL_CUDA_VERSION ;;
     avalon) key=AVALON_CUDA_VERSION ;;
@@ -1747,6 +1763,14 @@ valid_colibri_memory_mb() { [[ $1 =~ ^[1-9][0-9]{3,8}$ ]] && (( $1 >= 8192 )); }
 valid_colibri_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{1,5}$ ]] && (( $1 >= 40 )); }
 # PolyStrata: Strata's setup.sh and CUDA toolkit fallback, so Strata's releases.
 valid_polystrata_template() { valid_strata_template "$1"; }
+# Basalt: Debian 13 or Ubuntu 26.04, current releases with GCC 13+ and long-term support.
+valid_basalt_template() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-26\.04|debian-13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]]
+}
+# Basalt's configure needs GCC 13: Ubuntu 24.04/26.04 or Debian 13 for Basalt-Ada.
+valid_basalt_ada_template() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-24\.04|ubuntu-26\.04|debian-13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]]
+}
 # valid_polystrata_memory_mb MIB / valid_polystrata_rootfs_gb GIB: its
 # provisioner's floors (16384 MiB, 60 GiB); setup's estimate for the chosen
 # size is shown beside the question.
@@ -1808,12 +1832,15 @@ host_gpu_cuda_arch() {
 # (compute capability below 7.5, e.g. a V100) needs CUDA 12.x, which only the
 # Ubuntu 24.04/22.04 and Debian 12 repositories carry. Avalon's ROCm build
 # needs Ubuntu 24.04 or 22.04 (AMD's Radeon support; its CUDA build runs there too).
+# Basalt-Ada's build needs GCC 13, which Ubuntu 22.04 and Debian 12 lack.
 # Kindi's CUDA 10.2 runfile runs on the releases Strata uses, and so does
 # Colibri's toolkit lane (Debian 13 also has the Mesa its Vulkan lane wants).
 gpu_target_template_order() {
   case "$1" in
     strata|polystrata|kindi|colibri) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
     avalon) echo ubuntu-24.04 ubuntu-22.04 ;;
+    basalt) echo debian-13 ubuntu-26.04 ;;
+    basalt-ada) echo debian-13 ubuntu-26.04 ubuntu-24.04 ;;
     maya)
       local arch
       arch="$(host_gpu_cuda_arch)"
@@ -1855,7 +1882,7 @@ ensure_target_template() {
 
 # For each selected target: a CT ID (default: the next free one not already
 # taken by this install), static address and storage (and a template for
-# Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi and Colibri). Presets: <NAME>_CT_ID,
+# Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi and Colibri). Presets: <NAME>_CT_ID,
 # <NAME>_IP_CIDR, <NAME>_STORAGE, <NAME>_TEMPLATE.
 prompt_target_settings() {
   local name prefix id_var ip_var storage_var template_var default ip id_default host_mib ram_gb
@@ -1949,6 +1976,14 @@ prompt_target_settings() {
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Ubuntu 22.04/24.04 or Debian 12/13; downloaded if missing)" \
           "$template_var" "$default" valid_polystrata_template || return 1
+      elif [[ $name == basalt ]]; then
+        [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
+        prompt_until_valid "    Template (Debian 13 or Ubuntu 26.04; downloaded if missing)" \
+          "$template_var" "$default" valid_basalt_template || return 1
+      elif [[ $name == basalt-ada ]]; then
+        [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
+        prompt_until_valid "    Template (Debian 13 or Ubuntu 24.04/26.04: Basalt needs GCC 13; downloaded if missing)" \
+          "$template_var" "$default" valid_basalt_ada_template || return 1
       else
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Ubuntu 22.04/24.04/26.04 or Debian 12/13; downloaded if missing; Ubuntu 26.04 needs CUDA 13.3+)" \
@@ -2024,7 +2059,7 @@ target_parallel_var() {
   case "$1" in
     ollama) echo OLLAMA_NUM_PARALLEL ;;
     llamacpp) echo PARALLEL_SLOTS ;;
-    strata|polystrata|basalt|maya|avalon|xolotl) echo "$(target_var_prefix "$1")_PARALLEL" ;;
+    strata|polystrata|basalt|basalt-ada|maya|avalon|xolotl) echo "$(target_var_prefix "$1")_PARALLEL" ;;
     *) return 1 ;;
   esac
 }
@@ -2051,11 +2086,11 @@ prompt_target_parallel() {
   for name in $TARGETS; do
     var="$(target_parallel_var "$name")" || continue
     default="${!var:-1}"
-    if [[ $name == basalt ]]; then
+    if [[ $name == basalt || $name == basalt-ada ]]; then
       # Current Basalt (2026-12-03 on) takes --max-running, a cap: its KV pool
       # gives each request the whole context and serves several by itself.
-      echo '    basalt: 1 leaves the number to Basalt (several at once from its KV pool,'
-      echo '    one with BASALT_KV_RESIDENT); a larger number caps it. Each request keeps the whole context.'
+      echo "    ${name}: 1 leaves the number to Basalt (several at once from its KV pool,"
+      echo "    one with ${var%_PARALLEL}_KV_RESIDENT); a larger number caps it. Each request keeps the whole context."
     fi
     prompt_until_valid "  ${name} concurrent requests (1 to 8)" "$var" "$default" valid_target_parallel || return 1
   done
@@ -2074,7 +2109,7 @@ target_context_var() {
   case "$1" in
     ollama) echo OLLAMA_CONTEXT_LENGTH ;;
     llamacpp) echo LLAMACPP_CONTEXT ;;
-    strata|polystrata|basalt|maya|xolotl|avalon|kindi) echo "$(target_var_prefix "$1")_CONTEXT" ;;
+    strata|polystrata|basalt|basalt-ada|maya|xolotl|avalon|kindi) echo "$(target_var_prefix "$1")_CONTEXT" ;;
     *) return 1 ;;
   esac
 }
@@ -2179,7 +2214,7 @@ context_recommendation() {
       avalon) ceiling="$(avalon_auto_context "$vram")" ;;
       kindi) ceiling="$(kindi_auto_context "$vram")" ;;
       xolotl) if (( vram >= 24000 )); then ceiling=131072; else ceiling=65536; fi ;;
-      strata|polystrata|basalt|maya)
+      strata|polystrata|basalt|basalt-ada|maya)
         if (( vram >= 24000 )); then ceiling=131072
         elif (( vram >= 12000 )); then ceiling=65536
         else ceiling=32768; fi ;;
@@ -2251,7 +2286,7 @@ prompt_target_contexts() {
     elif [[ $name == kindi ]]; then
       echo "    auto: Kindi's own size for the card (24576 to 131072), fitted to its free memory."
       prompt_until_valid "    Context window (tokens, or auto)" "$var" "${default:-auto}" valid_kindi_context || return 1
-    elif [[ $name == basalt ]]; then
+    elif [[ $name == basalt || $name == basalt-ada ]]; then
       prompt_until_valid "    Context window (tokens, up to 999999)" "$var" "${default:-65536}" valid_basalt_context || return 1
     else
       prompt_until_valid "    Context window (tokens)" "$var" "${default:-65536}" valid_target_context || return 1
@@ -2637,6 +2672,7 @@ target_drafting_settings() {
     strata) echo STRATA_MTP STRATA_DRAFTER ;;
     polystrata) echo POLYSTRATA_MTP POLYSTRATA_DRAFTER ;;
     basalt) echo BASALT_MTP BASALT_DRAFTER ;;
+    basalt-ada) echo BASALT_ADA_MTP BASALT_ADA_DRAFTER ;;
     llamacpp) echo LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL ;;
     colibri) echo COLIBRI_MTP ;;
     avalon) echo AVALON_MTP ;;
@@ -2687,6 +2723,19 @@ run_target_provisioner() {
   script_sha="$(target_setting "$name" COMMUNITY_SCRIPT_SHA256)"
   gpu_env="$(target_gpu_env "$name")"
   cuda_env="$(target_cuda_env "$name" "$template")"
+  # Both variants use the router's one Basalt key. An explicit key may seed a
+  # new router, but must not replace a key that an existing CT already uses.
+  local basalt_key='' router_key='' given_key=''
+  if [[ $name == basalt || $name == basalt-ada ]]; then
+    router_key="$(router_basalt_key)"
+    if [[ $name == basalt ]]; then given_key="${BASALT_API_KEY:-}"
+    else given_key="${BASALT_ADA_API_KEY:-}"; fi
+    if [[ -n $router_key && -n $given_key && $given_key != "$router_key" ]]; then
+      echo "${name}: its API key differs from the router's BASALT_API_KEY; use the shared key before creating the CT." >&2
+      return 1
+    fi
+    basalt_key="${router_key:-$given_key}"
+  fi
   context_env="$(target_context_env "$name")"
   parallel_env="$(target_parallel_env "$name")"
   (
@@ -2702,6 +2751,9 @@ run_target_provisioner() {
     # known. Other target defaults were already accepted by this installer.
     export PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false
     if [[ $name == basalt && $unattended != true && -z ${BASALT_MODEL:-} ]]; then
+      export PVE_ACCEPT_DEFAULTS=false
+    fi
+    if [[ $name == basalt-ada && $unattended != true && -z ${BASALT_ADA_MODEL:-} ]]; then
       export PVE_ACCEPT_DEFAULTS=false
     fi
     [[ -z "$nameserver" ]] || export NAMESERVER="$nameserver"
@@ -2737,6 +2789,18 @@ run_target_provisioner() {
     [[ "$name" != basalt || -z ${BASALT_KV:-} ]] || export BASALT_KV
     [[ "$name" != basalt || -z ${BASALT_KV_RESIDENT:-} ]] || export BASALT_KV_RESIDENT
     [[ "$name" != basalt || -z ${BASALT_BUILD_MODELS:-} ]] || export BASALT_BUILD_MODELS
+    [[ "$name" != basalt || -z "$basalt_key" ]] || export BASALT_API_KEY="$basalt_key"
+    if [[ "$name" == basalt-ada ]]; then
+      local basalt_ada_setting
+      for basalt_ada_setting in BASALT_ADA_MODEL BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_KV \
+          BASALT_ADA_KV_RESIDENT BASALT_ADA_BUILD_MODELS; do
+        [[ -z ${!basalt_ada_setting:-} ]] || export "${basalt_ada_setting?}"
+      done
+      [[ -z ${BASALT_ADA_MEMORY_MB:-} ]] || export MEMORY_MB="$BASALT_ADA_MEMORY_MB"
+      [[ -z ${BASALT_ADA_ROOTFS_GB:-} ]] || export ROOTFS_GB="$BASALT_ADA_ROOTFS_GB"
+      # The router keeps one Basalt key; a Basalt-Ada CT takes the one it has.
+      [[ -z "$basalt_key" ]] || export BASALT_ADA_API_KEY="$basalt_key"
+    fi
     # Drafting (MTP / draft model) settings are not asked here: each target's
     # default is auto. Set ones reach that target's provisioner only.
     local drafting_setting
@@ -2851,11 +2915,20 @@ provision_service_targets() {
   done
 }
 
+# router_basalt_key: the Basalt key in the router's secrets.env, or nothing
+# (no router CT yet, or no Basalt key).
+router_basalt_key() {
+  [[ -n ${CT_ID:-} ]] || return 0
+  run_ct awk -F= '$1 == "BASALT_API_KEY" { sub(/^[^=]*=/, ""); print; exit }' /app/router/secrets.env \
+    </dev/null 2>/dev/null | tr -d '\r\n'
+  return 0
+}
+
 # register_target_key NAME: give the router a Strata-style target's generated
 # key (set-<kind>-token reads it from stdin, twice, so it never is an argument).
 # Targets without a key need nothing.
 register_target_key() {
-  local name="$1" kind id key
+  local name="$1" kind id key shared_key
   kind="$(target_field "$name" key)" || return 1
   [[ -n "$kind" ]] || return 0
   id="$(target_setting "$name" CT_ID)"
@@ -2864,6 +2937,13 @@ register_target_key() {
     echo "WARNING: could not read /etc/${kind}-target/api-key in CT ${id}; set it on OSR" >&2
     echo "         with: manage-model-servers set-${kind}-token --apply" >&2
     return 1
+  fi
+  if [[ $kind == basalt ]]; then
+    shared_key="$(router_basalt_key)"
+    if [[ -n $shared_key && $key != "$shared_key" ]]; then
+      echo "WARNING: ${name} CT ${id} has a different key from the router's BASALT_API_KEY; the shared router key was not changed." >&2
+      return 1
+    fi
   fi
   printf '%s\n%s\n' "$key" "$key" | run_ct /usr/local/bin/manage-model-servers "set-${kind}-token"
 }
