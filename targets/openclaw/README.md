@@ -38,7 +38,7 @@ the broker. With the [Open Terminal target](../open-terminal/README.md),
 
 | brax.me `install.sh` | [Official docs](https://docs.openclaw.ai/install) | This target |
 |---|---|---|
-| nvm v0.40.4 (`curl … \| bash`) | NodeSource, or nvm when present | nvm v0.40.4, SHA-256-checked (`NVM_INSTALLER_SHA256`), as `openclaw`, `PROFILE=/dev/null` |
+| nvm v0.42.0 (`curl … \| bash`) | NodeSource, or nvm when present | nvm v0.42.0, SHA-256-checked (`NVM_INSTALLER_SHA256`), as `openclaw`, `PROFILE=/dev/null` |
 | `nvm install 24` | Node 24.16+ or 26.1+; 24.22.1+/26.12.1+ strongly recommended | `nvm install 24` (`OPENCLAW_NODE_VERSION`), then checked against the stricter security floor |
 | `npm install -g openclaw` | Supported; npm 11.16+ and 12 need `--allow-scripts=openclaw` | `npm install -g openclaw@latest` (`OPENCLAW_VERSION` pins), with that flag when supported |
 | No onboarding | Onboarding unless `--no-onboard` | `openclaw setup --baseline`, then `openclaw config set` |
@@ -113,7 +113,7 @@ the same agent).
 | `OPENCLAW_MAX_TOKENS` | `8192` | `maxTokens` per model, at most half the context |
 | `OPENCLAW_VERSION` | `latest` | npm dist-tag or exact release (enforced on every run; the installed one is reported) |
 | `OPENCLAW_NODE_VERSION` | `24` | `24`, `26` or exact `24.x.y`/`26.x.y`; below 24.22.1 / 26.12.1 is refused; a change reinstalls OpenClaw |
-| `NVM_VERSION` / `NVM_INSTALLER_SHA256` | `v0.40.4` / its known hash | Another `NVM_VERSION` has no default hash: set one or it is reported unchecked |
+| `NVM_VERSION` / `NVM_INSTALLER_SHA256` | `v0.42.0` / its known hash | Another `NVM_VERSION` has no default hash: set one or it is reported unchecked |
 | `OPENWEBUI` | `true` | `false`: no chat endpoint, registration or token; the Gateway still runs for CLI, Control UI and channels |
 | `OPENCLAW_DASHBOARD` | `true` | Control UI on every CT IPv4 address; with neither this nor Open WebUI the Gateway binds loopback only |
 | `TASK_MODEL` | `fast` | As for Hermes (set only when unset or pointing at an OpenClaw agent) |
@@ -238,4 +238,4 @@ previous list. Direct picks skip the tool and context checks.
 | OpenClaw still uses 65536 after a server was raised | Reconfigure the CT: windows are read at each configuration. With a pinned number, use `OPENCLAW_CONTEXT_LENGTH=auto` |
 | `openclaw-gateway` restarts or exits 78 | Invalid config: `journalctl -u openclaw-gateway`, then `openclaw config validate` as `openclaw` |
 | Open WebUI lists no `openclaw` | `systemctl status openclaw-gateway`, then `--integrate-only`; the router needs the Gateway port |
-| Chats are slow to get a title | The Task Model (External) must be a router model |
+| Chats are slow to get a title | The external System Model (Task Model before 0.14) must be a router model |

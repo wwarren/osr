@@ -43,8 +43,8 @@ trap 'on_signal 129' HUP
 
 # Release reviewed for this repository for --upgrade. Keep it fixed until a newer
 # release has been reviewed; never resolve "latest".
-readonly COMFYUI_DEFAULT_VERSION=v0.42.1
-readonly COMFYUI_DEFAULT_COMMIT=63be2f9b82ad0dac88a7ceaa28a9cf3154125a18
+readonly COMFYUI_DEFAULT_VERSION=v0.49.3
+readonly COMFYUI_DEFAULT_COMMIT=a75193d3fb7218b5bc53d8be6f2542a6cbcc5def
 # uv for --upgrade builds when the CT has none (the community script puts it in
 # /usr/local/bin, but not every CT still has it): this release from PyPI,
 # installed only with one of these wheel hashes (manylinux x86_64 and aarch64).
@@ -139,7 +139,7 @@ api_base() {
 }
 # ComfyUI's /system_stats (empty when it does not answer).
 system_stats() { curl -fsS --max-time 5 "$(api_base)/system_stats" 2>/dev/null || true; }
-# The version the running server reports ("0.42.1"; empty when it does not answer).
+# The version the running server reports ("0.49.3"; empty when it does not answer).
 served_version() {
     system_stats | sed -nE 's/.*"comfyui_version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1
 }
@@ -158,7 +158,7 @@ wait_for_version() {
     done
     return 1
 }
-# version_newer A B: is release A (0.43.0) newer than B?
+# version_newer A B: is release A (0.50.0) newer than B?
 version_newer() {
     [[ $1 =~ ^[0-9]+(\.[0-9]+)*$ && $2 =~ ^[0-9]+(\.[0-9]+)*$ && $1 != "$2" ]] || return 1
     [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]
@@ -579,7 +579,7 @@ if [[ -n $COMFYUI_MODEL_URL && -z $COMFYUI_MODEL_NAME ]]; then COMFYUI_MODEL_NAM
 version_given=false
 [[ -z ${COMFYUI_VERSION:-} ]] || version_given=true
 COMFYUI_VERSION=${COMFYUI_VERSION:-$COMFYUI_DEFAULT_VERSION}
-valid_version "$COMFYUI_VERSION" || die 'COMFYUI_VERSION must be a release tag such as v0.42.1.'
+valid_version "$COMFYUI_VERSION" || die 'COMFYUI_VERSION must be a release tag such as v0.49.3.'
 COMFYUI_COMMIT=${COMFYUI_COMMIT:-}
 if [[ -z $COMFYUI_COMMIT ]]; then
     [[ $COMFYUI_VERSION == "$COMFYUI_DEFAULT_VERSION" ]] ||

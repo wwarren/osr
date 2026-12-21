@@ -19,7 +19,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
 # tools/upgrade-all.sh reads DEFAULT_FREELLMAPI_VERSION; CI checks the commit
 # (targets/freellmapi/upstream-commit.txt) against this file.
 FREELLMAPI_IMAGE_REPO=ghcr.io/tashfeenahmed/freellmapi
-DEFAULT_FREELLMAPI_VERSION=v0.16.31
+DEFAULT_FREELLMAPI_VERSION=v0.16.80
 DEFAULT_FREELLMAPI_DIGEST=
 
 FW_TAG='open-smart-router freellmapi'
@@ -28,7 +28,7 @@ GUEST_DATA=/app/server/data
 GUEST_DIR=$GUEST_DATA/osr-target
 IMAGE_ENTRYPOINT='/usr/local/bin/docker-entrypoint.sh node server/dist/index.js'
 IMAGE_ENTRYPOINT_RE='^(/usr/bin/env PORT=[1-9][0-9]{0,4} )?/usr/local/bin/docker-entrypoint\.sh node server/dist/index\.js$'
-MAINTENANCE_ENTRYPOINT='sleep infinity'
+MAINTENANCE_ENTRYPOINT='sleep 2147483647'   # BusyBox may not know "infinity"
 
 usage() {
     cat <<'USAGE'
@@ -249,8 +249,9 @@ sync_template() {
 }
 
 # --- Inside the CT -----------------------------------------------------------
-# The image is Debian with Node: sh, coreutils, tar and setpriv are there. None
-# of these scripts carries a secret; secrets travel on stdin.
+# The image is Alpine with Node (Debian up to v0.16.31): BusyBox sh and tools,
+# tar and setpriv are there, so these scripts keep to what both have. None of
+# these scripts carries a secret; secrets travel on stdin.
 
 guest() { pct exec "$CT_ID" -- "$@"; }
 
@@ -581,7 +582,7 @@ if [[ $mode != create ]]; then
     fi
 fi
 
-valid_version "$FREELLMAPI_VERSION" || die 'FREELLMAPI_VERSION must be a release tag such as v0.16.31.'
+valid_version "$FREELLMAPI_VERSION" || die 'FREELLMAPI_VERSION must be a release tag such as v0.16.80.'
 # Naming the tested release is following it (tools/upgrade-all.sh passes it).
 [[ $FREELLMAPI_VERSION != "$DEFAULT_FREELLMAPI_VERSION" ]] || version_source=default
 valid_optional_digest "$FREELLMAPI_DIGEST" || die 'FREELLMAPI_DIGEST must be sha256: and 64 hex digits.'
@@ -669,7 +670,8 @@ fi
 # create_ct TEMPLATE NET0 ROOTFS DATA [extra pct create options...]: the CT
 # from the image, with its data volume. Proxmox reads the image's entrypoint,
 # environment and working directory into the CT's configuration, manages the
-# network itself (the image has no network setup) and detects Debian.
+# network itself (the image has no network setup) and detects the
+# distribution (Alpine; Debian up to v0.16.31).
 create_ct() {
     local template=$1 net=$2 rootfs=$3 data=$4
     shift 4

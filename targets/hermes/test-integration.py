@@ -34,6 +34,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     task_updates = 0
     drop_on_save = False
     task_update_status = 200
+    # Open WebUI 0.14: the Task Model is the System Model, at another address,
+    # and an address a release does not know answers with the page's HTML.
+    system_model = False
 
     def log_message(self, *_args):
         pass
@@ -66,7 +69,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path == "/openai/config":
             self.reply(200, self.config)
-        elif self.path == "/api/v1/tasks/config":
+        elif self.path in ("/api/v1/tasks/config", "/api/v1/system_model/config"):
+            if self.system_model != ("system_model" in self.path):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<!doctype html>")
+                return
             self.reply(200, self.tasks)
         elif self.path == "/api/models":
             self.reply(200, {"data": [{"id": m} for m in self.models]})
@@ -89,7 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.drop_on_save:
                 type(self).config = body
             self.reply(200, self.config)
-        elif self.path == "/api/v1/tasks/config/update":
+        elif self.path == f"/api/v1/{'system_model' if self.system_model else 'tasks'}/config/update":
             type(self).task_updates += 1
             if self.task_update_status != 200:
                 self.reply(self.task_update_status, {"detail": "validation error"})
@@ -113,6 +121,7 @@ class IntegrationTests(unittest.TestCase):
         Handler.task_updates = 0
         Handler.drop_on_save = False
         Handler.task_update_status = 200
+        Handler.system_model = False
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -208,6 +217,13 @@ class IntegrationTests(unittest.TestCase):
     def test_url_must_end_in_v1(self):
         with self.assertRaises(RuntimeError):
             self.invoke(hermes_url=f"{self.base}/hermes")
+
+    def test_the_system_model_of_0_14_is_set(self):
+        Handler.system_model = True
+        Handler.tasks = {"SYSTEM_MODEL": "", "SYSTEM_MODEL_EXTERNAL": "", "ENABLE_TITLE_GENERATION": True}
+        self.invoke("--task-model", "fast")
+        self.assertEqual(Handler.tasks, {"SYSTEM_MODEL": "", "SYSTEM_MODEL_EXTERNAL": "fast",
+                                         "ENABLE_TITLE_GENERATION": True})
 
     def test_task_model_is_set_when_unset(self):
         self.invoke("--task-model", "fast")

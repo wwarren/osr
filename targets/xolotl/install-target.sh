@@ -449,12 +449,13 @@ build_engine() {
     # fetch-llama.sh keeps a tree that already carries its patch, even when
     # this commit pins another llama.cpp commit: start that tree again.
     local pin head
-    pin=$(sed -n 's/^PIN=\([0-9a-f]\{40\}\)$/\1/p' "$XOLOTL_DIR/tools/xolotl/fetch-llama.sh")
+    # The pin is a full commit or, since December 2026, an abbreviated one.
+    pin=$(sed -n 's/^PIN=\([0-9a-f]\{7,40\}\)$/\1/p' "$XOLOTL_DIR/tools/xolotl/fetch-llama.sh")
     if [[ -d $XOLOTL_DIR/third_party/llama.cpp ]]; then
         # As the account that owns the tree: root never runs git in a
         # repository another account can configure.
         head=$(as_service git -C "$XOLOTL_DIR/third_party/llama.cpp" rev-parse HEAD 2>/dev/null || true)
-        if [[ -z $pin || $head != "$pin" ]]; then
+        if [[ -z $pin || $head != "$pin"* ]]; then
             note "third_party/llama.cpp is at ${head:-an unknown commit}, not the pinned ${pin:-?}; fetching it again."
             as_service rm -rf -- "$XOLOTL_DIR/third_party/llama.cpp" || return 1
         fi

@@ -18,7 +18,7 @@ Environment: DSH_ROUTER_URL, DSH_BIND_IP, DSH_MODEL=auto,
   DSH_CONTEXT_WINDOW=auto (what DSH_MODEL's servers serve, from the router's
   inventory, read on every run; or a number of tokens), DSH_MAX_TOKENS=8192,
   DSH_PORT=3080,
-  DSH_VERSION=0.2.1-rc.5 (an exact npm release, or latest),
+  DSH_VERSION=0.3.0-rc.4 (an exact npm release, or latest),
   DSH_HONCHO_MCP_URL (Honcho memory through its MCP server; empty = off),
   DSH_OPEN_TERMINAL_URL (this agent's own Open Terminal workspace, the
   gateway as http://IP:port, as MCP tools; empty = off),
@@ -33,7 +33,7 @@ USAGE
 # The release this target was tested with (dsh --dump-config, a headless chat
 # through the OSR provider and the Honcho MCP connection). DeepSeek is a
 # developer preview with breaking changes; move the pin after testing.
-DEFAULT_VERSION=0.2.1-rc.5
+DEFAULT_VERSION=0.3.0-rc.4
 
 dry_run=0
 while (( $# )); do
@@ -191,8 +191,9 @@ api_state_ok() {
   fi
 }
 node_ok() {
+  # dsh 0.3 asks for Node.js ^24.22.3 (or a newer major).
   command -v node >/dev/null 2>&1 &&
-    node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>24 || a===24 && b>=9 ? 0 : 1)'
+    node -e 'const [a,b,c]=process.versions.node.split(".").map(Number); process.exit(a>24 || a===24 && (b>22 || b===22 && c>=3) ? 0 : 1)'
 }
 # nodesource_repo KEYRING LIST: NodeSource's signing key and apt source, both
 # world-readable. This script runs under umask 077, and apt on Debian 13 checks
@@ -341,7 +342,7 @@ if ! node_ok; then
   apt-get update
   apt-get install -y --no-install-recommends nodejs
 fi
-node_ok || die 'DeepSeek Harness requires Node.js 24.9 or newer.'
+node_ok || die 'DeepSeek Harness requires Node.js 24.22.3 or newer.'
 command -v npm >/dev/null || die 'npm was not installed with Node.js.'
 if [[ $API == true ]] && ! command -v python3 >/dev/null 2>&1; then
   apt-get update

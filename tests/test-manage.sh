@@ -270,6 +270,7 @@ reset_repo
 describe secret_keys
 assert_contains "the deploy token is secret" "GITEA_DEPLOY_TOKEN"     "$(secret_keys)"
 assert_contains "the webhook is secret"      "MATTERMOST_WEBHOOK_URL" "$(secret_keys)"
+assert_contains "LiteLLM's key is secret"   "LITELLM_MASTER_KEY"     "$(secret_keys)"
 assert_contains "Gemini API key is secret"  "GEMINI_API_KEY"         "$(secret_keys)"
 
 describe is_secret_key
@@ -1446,18 +1447,18 @@ PYEOF
   cat > "${LITELLM_DIR}/venv/bin/pip" <<PIPEOF
 #!/usr/bin/env bash
 echo "pip \$*" >> "${WORK}/litellm-pip.log"
-echo 1.75.5.post1 > "${LITELLM_DIR}/version"
+echo 1.114.2 > "${LITELLM_DIR}/version"
 PIPEOF
   chmod +x "${LITELLM_DIR}/venv/bin/python" "${LITELLM_DIR}/venv/bin/pip"
-  printf 'litellm[proxy]==1.75.5.post1\n' > "$LITELLM_REQ"
-  printf 'litellm==1.75.5.post1 --hash=sha256:00\n' > "$LITELLM_LOCK"
+  printf 'litellm[proxy]==1.114.2\n' > "$LITELLM_REQ"
+  printf 'litellm==1.114.2 --hash=sha256:00\n' > "$LITELLM_LOCK"
   : > "${WORK}/litellm-pip.log"
 }
 
 describe litellm_pinned_version
 reset_repo
-printf '# c\nlitellm[proxy]==1.75.5.post1  # pin\n' > "$LITELLM_REQ"
-assert_eq "reads the pin through the extra" "1.75.5.post1" "$(litellm_pinned_version)"
+printf '# c\nlitellm[proxy]==1.114.2  # pin\n' > "$LITELLM_REQ"
+assert_eq "reads the pin through the extra" "1.114.2" "$(litellm_pinned_version)"
 printf 'litellm==1.2.3\n' > "$LITELLM_REQ"
 assert_eq "reads a plain pin" "1.2.3" "$(litellm_pinned_version)"
 rm -f "$LITELLM_REQ"
@@ -1466,22 +1467,22 @@ assert_eq "no file -> empty" "" "$(litellm_pinned_version)"
 describe litellm_installed_version
 rm -rf "$LITELLM_DIR"
 assert_eq "no venv -> empty" "" "$(litellm_installed_version)"
-make_fake_litellm_venv 1.75.5.post1
-assert_eq "queries the venv" "1.75.5.post1" "$(litellm_installed_version)"
+make_fake_litellm_venv 1.114.2
+assert_eq "queries the venv" "1.114.2" "$(litellm_installed_version)"
 
 describe litellm_venv_ok
-make_fake_litellm_venv 1.75.5.post1
+make_fake_litellm_venv 1.114.2
 assert_ok   "pinned version with working imports" litellm_venv_ok
 make_fake_litellm_venv 1.70.0
 assert_fail "version drift"                       litellm_venv_ok
-make_fake_litellm_venv 1.75.5.post1; touch "${WORK}/IMPORTFAIL"
+make_fake_litellm_venv 1.114.2; touch "${WORK}/IMPORTFAIL"
 assert_fail "proxy extra missing"                 litellm_venv_ok
 rm -f "${WORK}/IMPORTFAIL"; rm -rf "$LITELLM_DIR"
 assert_fail "no venv"                             litellm_venv_ok
 # The import takes seconds, so a passed test is remembered until the venv, the
 # lock or the interpreter changes. The fake python fails the import while
 # IMPORTFAIL exists, which shows whether it was run again.
-make_fake_litellm_venv 1.75.5.post1
+make_fake_litellm_venv 1.114.2
 _stamp="${LITELLM_DIR}/venv/.osr-imports-ok"
 assert_ok   "a first check imports the proxy"     litellm_venv_ok
 assert_ok   "and records that it passed"          test -s "$_stamp"
@@ -1506,15 +1507,15 @@ assert_fail "a record never hides version drift"   litellm_venv_ok
 rm -f "${WORK}/IMPORTFAIL"
 
 describe litellm_venv_fingerprint
-make_fake_litellm_venv 1.75.5.post1
-_print="$(litellm_venv_fingerprint 1.75.5.post1 1.75.5.post1)"
+make_fake_litellm_venv 1.114.2
+_print="$(litellm_venv_fingerprint 1.114.2 1.114.2)"
 assert_eq "one line" "1" "$(printf '%s\n' "$_print" | wc -l | tr -d ' ')"
-assert_contains "names both versions" "1.75.5.post1|1.75.5.post1|" "$_print"
+assert_contains "names both versions" "1.114.2|1.114.2|" "$_print"
 assert_contains "and the lock's hash" "$(sha256sum < "$LITELLM_LOCK" | cut -d' ' -f1)" "$_print"
 assert_contains "and the interpreter" "${LITELLM_DIR}/venv/bin/python" "$_print"
-assert_eq "it is stable" "$_print" "$(litellm_venv_fingerprint 1.75.5.post1 1.75.5.post1)"
+assert_eq "it is stable" "$_print" "$(litellm_venv_fingerprint 1.114.2 1.114.2)"
 rm -f "$LITELLM_LOCK"
-assert_contains "no lock is a value of its own" "|-|" "$(litellm_venv_fingerprint 1.75.5.post1 1.75.5.post1)"
+assert_contains "no lock is a value of its own" "|-|" "$(litellm_venv_fingerprint 1.114.2 1.114.2)"
 rm -rf "$LITELLM_DIR"
 assert_ok "a missing venv still prints a line" litellm_venv_fingerprint a b
 
@@ -1534,6 +1535,28 @@ chmod -R go-rwx "$LITELLM_DIR"
 assert_eq "venv readable by the service account after install" "755" "$(stat -c %a "${LITELLM_DIR}/venv/bin")"
 assert_eq "entry point executable by others" "755" "$(stat -c %a "${LITELLM_DIR}/venv/bin/python")"
 assert_eq "its parent is traversable" "1" "$(( $(stat -c %a "$LITELLM_DIR" | cut -c3) & 1 ))"
+rm -rf "$LITELLM_DIR"; reset_repo
+
+describe ensure_litellm_key
+reset_repo
+ensure_litellm_key >/dev/null 2>&1
+_key="$(kv_get "$SECRETS_FILE" LITELLM_MASTER_KEY)"
+assert_ok "makes a random key in the secrets file" bash -c "[[ '$_key' =~ ^sk-[0-9a-f]{64}\$ ]]"
+assert_fail "never in the repository" kv_has "$ENV_FILE" LITELLM_MASTER_KEY
+ensure_litellm_key >/dev/null 2>&1
+assert_eq "and keeps it" "$_key" "$(kv_get "$SECRETS_FILE" LITELLM_MASTER_KEY)"
+
+describe litellm_keep_venv
+make_fake_litellm_venv 1.70.0
+printf 'old\n' > "${LITELLM_DIR}/venv/pkg"
+litellm_keep_venv
+rm -f "${LITELLM_DIR}/venv/pkg"; printf 'new\n' > "${LITELLM_DIR}/venv/pkg"   # as pip replaces a file
+assert_eq "the kept venv is not changed by the install" "old" "$(cat "${LITELLM_DIR}/venv.prev/pkg")"
+
+describe litellm_restore_venv
+assert_ok "puts the kept venv back" litellm_restore_venv
+assert_eq "with its files" "old" "$(cat "${LITELLM_DIR}/venv/pkg")"
+assert_fail "there is nothing to restore after that" litellm_restore_venv
 rm -rf "$LITELLM_DIR"; reset_repo
 
 describe venv_make_readable
@@ -1560,7 +1583,7 @@ py="$4"
 [[ $(( $(stat -c %a "$py") % 10 & 1 )) == 1 && $(( $(stat -c %a "$(dirname "$py")") % 10 & 1 )) == 1 ]]
 RUNEOF
 SERVICE_USER=root
-make_fake_litellm_venv 1.75.5.post1
+make_fake_litellm_venv 1.114.2
 chmod -R go-rwx "${LITELLM_DIR}/venv"
 out="$(repair_venv_access 2>&1)"; rc=$?
 assert_eq "repairs an unreadable venv" "0" "$rc"
@@ -1672,6 +1695,7 @@ rm -f "$SECRETS_FILE"
 install_runtime() {
   export ROUTER_DIR OPENWEBUI_DIR
   migrate_secrets >/dev/null 2>&1
+  ensure_litellm_key >/dev/null 2>&1
   bash "$APPLY_SCRIPT" "$REPO_DIR" >/dev/null
   mkdir -p "$UNIT_DIR"
   secrets_fingerprint > "${ROUTER_DIR}/.secrets.applied"
@@ -1689,7 +1713,7 @@ assert_eq "router.env -> its three services" "litellm-proxy osr-router osr-monit
   "$(affected_services | paste -sd' ')"
 install_runtime
 kv_set "$SECRETS_FILE" ROUTER_API_KEY "k"
-assert_eq "secrets -> the services that load them" "osr-router osr-monitor open-webui" \
+assert_eq "secrets -> the services that load them" "litellm-proxy osr-router osr-monitor open-webui" \
   "$(affected_services | paste -sd' ')"
 install_runtime
 mock_script systemctl <<'EOF'
@@ -1917,7 +1941,7 @@ rm -rf "$snap" "${OPENWEBUI_DIR}/data"
 
 describe cmd_apply
 reset_repo
-make_fake_litellm_venv 1.75.5.post1
+make_fake_litellm_venv 1.114.2
 kv_set "$ENV_FILE" GITEA_DEPLOY_TOKEN "LEAKED"
 mock_command systemctl 1     # simulate "systemd not running here"
 : > "${WORK}/pip.log"
@@ -1932,7 +1956,7 @@ assert_contains "an outdated LiteLLM venv is rebuilt" "LiteLLM venv missing or o
 assert_file_contains "installs from the hash lock" "--require-hashes -r ${LITELLM_LOCK}" "${WORK}/litellm-pip.log"
 
 # Full cycle with systemd: only changed services restart, and are checked.
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 mkdir -p "${OPENWEBUI_DIR}/venv/bin"
 rm -f "${OPENWEBUI_DIR}/venv/bin/python"
 printf '#!/usr/bin/env bash\necho 0.6.5\n' > "${OPENWEBUI_DIR}/venv/bin/python"
@@ -1956,7 +1980,7 @@ out="$(cmd_apply 2>&1)"
 assert_contains "after that, nothing to do" "nothing restarted" "$out"
 # A failed first restart must leave the old unit installed and bring it back;
 # the two router units listen on the same port, so the new one is stopped first.
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 touch "${UNIT_DIR}/osr-router.service"
 printf '[Service]\nUser=ollama-router\n' > "${UNIT_DIR}/ollama-router.service"
 mock_script systemctl <<'EOF'
@@ -1973,7 +1997,7 @@ assert_ok "the replacement is stopped before rollback" mock_called "systemctl st
 assert_ok "the old router is restarted" mock_called "systemctl restart ollama-router.service"
 assert_eq "the old router was not disabled" "0" "$(mock_call_count 'disable --now ollama-router.service')"
 mock_command systemctl 0 "active"
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 # An env file from an older installer: tidied by the apply, which then restarts
 # the services that read it, once.
 kv_set "$ENV_FILE" MODEL_SERVER_COUNT 4
@@ -2002,7 +2026,7 @@ assert_contains "a raised Kindi budget is reported" "Kindi read budget is now 54
 assert_contains "with the tool targets to reconfigure" "provision-lxc.sh --reconfigure" "$out"
 out="$(cmd_apply 2>&1)"
 assert_not_contains "and only once" "Kindi read budget" "$out"
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 
 # Invalid config: stop before touching anything.
 printf 'model_list: [\n' > "$LITELLM_YAML"
@@ -2011,7 +2035,7 @@ out="$(cmd_apply 2>&1)"; rc=$?
 assert_ne "invalid config fails" "0" "$rc"
 assert_contains "and says nothing was applied" "nothing was applied" "$out"
 assert_eq "no restart was attempted" "0" "$(mock_call_count 'restart ')"
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 
 # Unhealthy after restart: roll back to the previous files.
 good="$(cat "${ROUTER_DIR}/router.ini")"
@@ -2027,10 +2051,23 @@ assert_contains "names the service" "osr-router did not become healthy" "$out"
 assert_contains "rolls back" "Rolled back; the previous configuration is running again" "$out"
 assert_eq "the previous file is back in place" "$good" "$(cat "${ROUTER_DIR}/router.ini")"
 
+# The same with a LiteLLM upgrade: its venv goes back too, and a router from
+# before LiteLLM had a key must not meet one that asks for it.
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
+kv_del "$SECRETS_FILE" LITELLM_MASTER_KEY
+echo 1.70.0 > "${LITELLM_DIR}/version"; printf 'old\n' > "${LITELLM_DIR}/venv/pkg"
+printf '# an older router\n' > "${ROUTER_DIR}/router.py"
+echo "# bad change" >> "$ROUTER_INI"
+out="$(cmd_apply 2>&1)"; rc=$?
+assert_ne "a failed LiteLLM upgrade fails the apply" "0" "$rc"
+assert_contains "restores its venv" "Restored the previous LiteLLM venv" "$out"
+assert_fail "keeps no copy" test -e "${LITELLM_DIR}/venv.prev"
+assert_eq "and takes the new key back" "" "$(kv_get "$SECRETS_FILE" LITELLM_MASTER_KEY)"
+
 # The same failure on an install whose account this apply renamed: the account
 # keeps its new name, so the restored units are pointed at it; a refused
 # rename applies nothing.
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 mkdir -p "$UNIT_DIR"
 printf '[Service]\nUser=ollama-router\nGroup=ollama-router\n' > "${UNIT_DIR}/litellm-proxy.service"
 mock_script getent <<'EOF'
@@ -2062,7 +2099,7 @@ mock_command curl 0
 
 # A failed Open WebUI upgrade: the old version is reinstalled and the database
 # (migrated by the new version) is put back.
-reset_repo; make_fake_litellm_venv 1.75.5.post1; install_runtime
+reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 mkdir -p "${OPENWEBUI_DIR}/venv/bin" "${OPENWEBUI_DIR}/data"
 rm -f "${OPENWEBUI_DIR}/venv/bin/python" "${OPENWEBUI_DIR}/venv/bin/pip"
 printf '#!/usr/bin/env bash\necho 0.5.0\n' > "${OPENWEBUI_DIR}/venv/bin/python"

@@ -68,10 +68,10 @@ CHAT_PROBE_TIMEOUT=${CHAT_PROBE_TIMEOUT:-300}
 # coding turn does not fit.
 MIN_CONTEXT=32768
 # The release this target was checked against (config schema, serve flags,
-# Basic auth, /api/info and /api/model/default) on 2026-11-11: npm latest.
-DEFAULT_OPENCODE_VERSION=2.2.7
+# Basic auth, /api/info and /api/model/default) on 2026-12-21: npm latest.
+DEFAULT_OPENCODE_VERSION=2.6.6
 # Honcho's OpenCode plugin; 0.2.0 is the first release for OpenCode 2.
-DEFAULT_HONCHO_PLUGIN_VERSION=0.2.1
+DEFAULT_HONCHO_PLUGIN_VERSION=0.3.1
 NPM_REGISTRY=https://registry.npmjs.org
 HONCHO_PLUGIN=@honcho-ai/opencode-honcho
 # The runtime package that speaks the OpenAI chat format (OpenCode 2 names).
@@ -107,7 +107,7 @@ Environment:
                                  --reconfigure). A number (>=32768) pins that
                                  window for every model; the hosts must serve it
   OPENCODE_MAX_TOKENS=8192     output tokens per reply OpenCode may ask for
-  OPENCODE_VERSION=2.2.7       exact @opencode/cli release, or latest
+  OPENCODE_VERSION=2.6.6       exact @opencode/cli release, or latest
   OPENCODE_PORT=4096           server port (web UI and HTTP API)
   OPENCODE_WEB=true            listen on every CT address for the web UI;
                                false: loopback only (CLI with --server)
@@ -122,7 +122,7 @@ Environment:
                                run that set it turns it off
   HONCHO_API_KEY_FILE          this CT's Honcho key (default: honcho-api-key
                                next to this script)
-  HONCHO_PLUGIN_VERSION=0.2.1  @honcho-ai/opencode-honcho release
+  HONCHO_PLUGIN_VERSION=0.3.1  @honcho-ai/opencode-honcho release
   OPEN_TERMINAL_URL            Open Terminal gateway (http://IP:port): OpenCode's
                                own workspace there, as MCP server open-terminal;
                                empty after a run that set it disconnects it
@@ -474,30 +474,40 @@ os.replace(path + ".new", path)
 PY
 }
 
-# honcho_config FILE URL KEY_FILE WORKSPACE: the shared Honcho config the
-# OpenCode plugin reads (~/.honcho/config.json), with this CT's key, URL and
+# honcho_config FILE URL KEY_FILE WORKSPACE PLUGIN_VERSION: the Honcho config
+# the OpenCode plugin reads (~/.honcho/config.json), with this CT's key, URL and
 # workspace; other settings in it are kept. Peers: "user" (the people who use
-# this agent) and "opencode" (the agent).
+# this agent) and "opencode" (the agent). Since 0.3.0 the plugin reads only
+# hosts.opencode (schemaVersion 2) and dropped its recall, observation and
+# prefix settings; 0.2.x reads the top level and those settings.
 honcho_config() {
   python3 - "$@" <<'PY'
 import json, os, sys
-path, url, key_file, workspace = sys.argv[1:5]
+path, url, key_file, workspace, version = sys.argv[1:6]
 try:
     data = json.load(open(path, encoding="utf-8"))
     if not isinstance(data, dict):
         data = {}
 except (OSError, ValueError):
     data = {}
-data["apiKey"] = open(key_file, encoding="utf-8").read().strip()
-data["baseUrl"] = url
-data["peerName"] = "user"
+key = open(key_file, encoding="utf-8").read().strip()
+data.update({"apiKey": key, "baseUrl": url, "peerName": "user"})
 hosts = data.get("hosts") if isinstance(data.get("hosts"), dict) else {}
 host = hosts.get("opencode") if isinstance(hosts.get("opencode"), dict) else {}
-host.pop("apiKey", None)
-host.update({"workspace": workspace, "aiPeer": "opencode", "removeUserPrefix": True,
-             "observationMode": "unified"})
-host.setdefault("recallMode", "hybrid")
-host.setdefault("sessionStrategy", "per-directory")
+if version.startswith(("0.1.", "0.2.")):
+    for name in ("apiKey", "baseUrl", "peerName", "schemaVersion"):
+        host.pop(name, None)
+    host.update({"workspace": workspace, "aiPeer": "opencode", "removeUserPrefix": True,
+                 "observationMode": "unified"})
+    host.setdefault("recallMode", "hybrid")
+    host.setdefault("sessionStrategy", "per-directory")
+else:
+    if host.get("schemaVersion") != 2:   # written for 0.2.x: one session per chat now
+        host.pop("sessionStrategy", None)
+    for name in ("recallMode", "observationMode", "removeUserPrefix", "agentObserveMe", "oauth"):
+        host.pop(name, None)
+    host.update({"apiKey": key, "baseUrl": url, "peerName": "user", "workspace": workspace,
+                 "aiPeer": "opencode", "schemaVersion": 2})
 hosts["opencode"] = host
 data["hosts"] = hosts
 with open(path + ".new", "w", encoding="utf-8") as f:
@@ -609,10 +619,10 @@ OPEN_TERMINAL_URL=${OPEN_TERMINAL_URL%/}
 # OpenCode's wait for response headers from a Kindi server: see providers_json.
 KINDI_HEADER_TIMEOUT_MS=$(( KINDI_READ_TIMEOUT_SECONDS * 2 * 1000 ))
 [[ $OPENCODE_VERSION == latest ]] || exact_version "$OPENCODE_VERSION" ||
-  die 'OPENCODE_VERSION must be latest or an exact @opencode/cli release such as 2.2.7.'
+  die 'OPENCODE_VERSION must be latest or an exact @opencode/cli release such as 2.6.6.'
 [[ ${OPENCODE_VERSION%%.*} == latest || ${OPENCODE_VERSION%%.*} -ge 2 ]] ||
   die 'OPENCODE_VERSION must be OpenCode 2 or newer (OpenCode 1 uses another config and server API).'
-exact_version "$HONCHO_PLUGIN_VERSION" || die 'HONCHO_PLUGIN_VERSION must be an exact release such as 0.2.1.'
+exact_version "$HONCHO_PLUGIN_VERSION" || die 'HONCHO_PLUGIN_VERSION must be an exact release such as 0.3.1.'
 [[ $OPENCODE_WEB =~ ^(true|false)$ ]] || die 'OPENCODE_WEB must be true or false.'
 [[ $OPENCODE_FREE_MODELS =~ ^(true|false)$ ]] || die 'OPENCODE_FREE_MODELS must be true or false.'
 [[ $OPENCODE_SKIP_CHAT_PROBE =~ ^(true|false)$ ]] || die 'OPENCODE_SKIP_CHAT_PROBE must be true or false.'
@@ -1169,7 +1179,7 @@ if [[ -n $HONCHO_URL ]]; then
   # pinned: OpenCode installs it at startup and does not update it.
   honcho_spec="$HONCHO_PLUGIN@$HONCHO_PLUGIN_VERSION"
   install -d -m 0700 -o "$OC_USER" -g "$OC_USER" "$(dirname -- "$HONCHO_CONFIG")"
-  honcho_config "$HONCHO_CONFIG" "$HONCHO_URL" "$HONCHO_API_KEY_FILE" "$honcho_workspace"
+  honcho_config "$HONCHO_CONFIG" "$HONCHO_URL" "$HONCHO_API_KEY_FILE" "$honcho_workspace" "$HONCHO_PLUGIN_VERSION"
   chown "$OC_USER:$OC_USER" "$HONCHO_CONFIG"
   chmod 0600 "$HONCHO_CONFIG"
 elif [[ -n $prev_honcho_url ]]; then

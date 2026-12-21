@@ -34,8 +34,8 @@ for helper in valid_version valid_commit valid_port valid_model_folder valid_fil
     declare -F "$helper" >/dev/null || die "Helper extraction failed: $helper"
 done
 
-valid_version v0.42.1 && ! valid_version 0.42.1 && ! valid_version latest || die valid_version
-valid_commit 63be2f9b82ad0dac88a7ceaa28a9cf3154125a18 && ! valid_commit 63be2f9 && ! valid_commit "$(printf 'A%.0s' {1..40})" || die valid_commit
+valid_version v0.49.3 && ! valid_version 0.49.3 && ! valid_version latest || die valid_version
+valid_commit a75193d3fb7218b5bc53d8be6f2542a6cbcc5def && ! valid_commit a75193d && ! valid_commit "$(printf 'A%.0s' {1..40})" || die valid_commit
 valid_model_folder checkpoints && valid_model_folder text_encoders && ! valid_model_folder ../etc && ! valid_model_folder 'a b' || die valid_model_folder
 valid_file_name sd_xl_base_1.0.safetensors && ! valid_file_name ../x && ! valid_file_name .hidden && ! valid_file_name 'a b' || die valid_file_name
 for build in pypi cpu xpu cu130 cu128 rocm7.2 rocm6; do valid_torch_build "$build" || die "valid_torch_build $build"; done
@@ -63,8 +63,8 @@ printf 'COMFYUI_PORT=nope\n' > "$TARGET_ENV"
 [[ $(api_base) == http://127.0.0.1:8188 ]] || die 'api_base default port'
 ensure_env_key "$TARGET_ENV" COMFYUI_PORT 1; ensure_env_key "$TARGET_ENV" COMFYUI_EXTRA_ARGS ''
 [[ $(env_value "$TARGET_ENV" COMFYUI_PORT) == nope && $(grep -c '^COMFYUI_EXTRA_ARGS=$' "$TARGET_ENV") == 1 ]] || die ensure_env_key
-curl() { printf '%s' '{"system": {"os": "linux", "comfyui_version": "0.42.1", "argv": ["main.py", "--port", "8188"]}, "devices": [{"name": "cuda:0 NVIDIA RTX, A", "type": "cuda", "index": 0}, {"name": "cpu", "type": "cpu"}]}'; }
-[[ $(served_version) == 0.42.1 && $(served_device) == cuda ]] || die "system_stats parsing: $(served_version) $(served_device)"
+curl() { printf '%s' '{"system": {"os": "linux", "comfyui_version": "0.49.3", "argv": ["main.py", "--port", "8188"]}, "devices": [{"name": "cuda:0 NVIDIA RTX, A", "type": "cuda", "index": 0}, {"name": "cpu", "type": "cpu"}]}'; }
+[[ $(served_version) == 0.49.3 && $(served_device) == cuda ]] || die "system_stats parsing: $(served_version) $(served_device)"
 curl() { return 7; }
 [[ -z $(served_version) ]] && ! wait_for_version '' 0 || die 'a silent server was taken as answering'
 unset -f curl
@@ -228,7 +228,7 @@ cp "$uvbin/uv" "\$(dirname "\$0")/uv"
 PIP
 chmod +x "$pip_python"
 
-commit_a=63be2f9b82ad0dac88a7ceaa28a9cf3154125a18     # the default pin, v0.42.1
+commit_a=a75193d3fb7218b5bc53d8be6f2542a6cbcc5def     # the default pin, v0.49.3
 commit_b=$(printf 'b%.0s' {1..40})
 # make_upstream TAG COMMIT: the tree a clone of TAG gives.
 make_upstream() {
@@ -432,15 +432,15 @@ out=$(upgrade 2>&1) && die 'upgrade before adoption succeeded'
 [[ $out == *'not been adopted'* ]] || die 'pre-adoption refusal unclear'
 pass 'upgrade refuses a target that has not been adopted'
 
-adopted; make_upstream v0.42.1 "$commit_a"
+adopted; make_upstream v0.49.3 "$commit_a"
 out=$(upgrade 2>&1) || die "healthy upgrade failed: $out"
 new=$(current)
-[[ $new == "$optt"/releases/v0.42.1-63be2f9b82ad-* && $(release_commit "$new") == "$commit_a" ]] || die "new release: $new"
+[[ $new == "$optt"/releases/v0.49.3-a75193d3fb72-* && $(release_commit "$new") == "$commit_a" ]] || die "new release: $new"
 [[ ! -e $new/.git && -x $new/venv/bin/python ]] || die 'the release keeps .git or has no venv'
-grep -q -- 'clone --quiet --depth 1 --branch v0.42.1 --single-branch https://github.test/Comfy-Org/ComfyUI.git' "$log" || die 'clone call'
+grep -q -- 'clone --quiet --depth 1 --branch v0.49.3 --single-branch https://github.test/Comfy-Org/ComfyUI.git' "$log" || die 'clone call'
 grep -q -- 'uv pip install --quiet --python .* torch torchvision torchaudio --extra-index-url https://torch.test/whl/cu130' "$log" || die 'the current PyTorch build was not kept'
 [[ $(readlink -f "$new/venv/bin/python") == "$optt/python/"* ]] || die 'the new venv does not use the relocated Python'
-[[ -d $community && $out == *'ComfyUI v0.42.1 is serving'* && $out == *"kept as $community"* ]] || die "upgrade report: $out"
+[[ -d $community && $out == *'ComfyUI v0.49.3 is serving'* && $out == *"kept as $community"* ]] || die "upgrade report: $out"
 # Build before stop: the old release kept running while the new one was prepared.
 [[ $(grep -n 'uv pip' "$log" | tail -n1 | cut -d: -f1) -lt $(grep -n 'systemctl stop' "$log" | head -n1 | cut -d: -f1) ]] || die 'the service was stopped before the build'
 pass 'healthy upgrade: commit-verified build beside the running release, same PyTorch build, then a switch'
@@ -459,12 +459,12 @@ out=$(FAKE_ACTIVE_STATE=failed upgrade 2>&1) || die "failed service recovery: $o
 grep -q 'systemctl start' "$log" || die 'a failed service was mistaken for deliberately stopped'
 pass 'an unchanged upgrade does nothing; a failed unit is rebuilt and started'
 
-adopted; make_upstream v0.42.1 "$commit_b"
+adopted; make_upstream v0.49.3 "$commit_b"
 out=$(upgrade 2>&1) && die 'a tag at an unexpected commit was installed'
 [[ $out == *"is commit $commit_b, not the reviewed $commit_a"* && $out == *'was not stopped or changed'* ]] || die "commit refusal: $out"
 ! grep -q 'systemctl stop' "$log" || die 'service stopped before the release was verified'
 [[ $(current) == "$community" && -z $(find "$optt/releases" -mindepth 1 -maxdepth 1) ]] || die 'a refused build was left behind'
-make_upstream v0.42.1 "$commit_a"
+make_upstream v0.49.3 "$commit_a"
 out=$(FAKE_UV_FAIL=1 upgrade 2>&1) && die 'a failed build was installed'
 [[ $out == *'was not stopped or changed'* && $(current) == "$community" && -e $running ]] || die "build failure: $out"
 out=$(FAKE_IMPORT_RC=1 upgrade 2>&1) && die 'a venv that cannot import was installed'
@@ -479,8 +479,8 @@ grep -q -- '--extra-index-url https://torch.test/whl/cu128' "$log" || die 'COMFY
 [[ $(release_version "$(current)") == 0.42.5 ]] || die 'not on 0.42.5'
 pass 'another release needs its reviewed commit; COMFYUI_TORCH picks the PyTorch build'
 
-adopted; make_upstream v0.42.1 "$commit_a"
-out=$(FAKE_BROKEN=0.42.1 upgrade 2>&1) && die 'upgrade reported success while the new release did not answer'
+adopted; make_upstream v0.49.3 "$commit_a"
+out=$(FAKE_BROKEN=0.49.3 upgrade 2>&1) && die 'upgrade reported success while the new release did not answer'
 [[ $(current) == "$community" && -z $(find "$optt/releases" -mindepth 1 -maxdepth 1) ]] || die 'not rolled back'
 [[ $out == *'the previous release (0.41.0) is running again'* ]] || die "rollback outcome not reported: $out"
 pass 'unhealthy upgrade: the previous release is restored, restarted and checked to answer as 0.41.0'
@@ -493,7 +493,7 @@ pass 'a rollback whose server does not answer is reported as such'
 adopted
 sed -i 's/^TimeoutStopSec=60$/TimeoutStopSec=30/' "$dropin"
 old_dropin=$(cat "$dropin")
-out=$(FAKE_BROKEN=0.42.1 upgrade 2>&1) && die 'broken upgrade succeeded'
+out=$(FAKE_BROKEN=0.49.3 upgrade 2>&1) && die 'broken upgrade succeeded'
 [[ $(cat "$dropin") == "$old_dropin" && ! -e $dropin.prev ]] || die 'the drop-in was not restored'
 out=$(upgrade 2>&1) || die "upgrade with a new drop-in failed: $out"
 cmp -s "$script_dir/comfyui-target.conf" "$dropin" && [[ ! -e $dropin.prev ]] || die 'the new drop-in was not installed'
@@ -518,13 +518,13 @@ out=$(upgrade COMFYUI_VERSION=v0.42.6 COMFYUI_COMMIT="$commit_a" 2>&1) || die "t
 pass 'only the current and the previous release are kept; the community venv goes once it is older'
 
 # A newer release than the pin (the community script installs the newest).
-newer_ct() { adopted; sed -i 's/"0.41.0"/"0.43.0"/' "$community/comfyui_version.py"; : > "$log"; }
-newer_ct; make_upstream v0.42.1 "$commit_a"
+newer_ct() { adopted; sed -i 's/"0.41.0"/"0.50.0"/' "$community/comfyui_version.py"; : > "$log"; }
+newer_ct; make_upstream v0.49.3 "$commit_a"
 out=$(upgrade 2>&1) || die "upgrade of a newer release failed: $out"
-[[ $out == *'ComfyUI 0.43.0 is newer than the reviewed 0.42.1 and is kept; nothing to do'* ]] || die "newer release not kept: $out"
+[[ $out == *'ComfyUI 0.50.0 is newer than the reviewed 0.49.3 and is kept; nothing to do'* ]] || die "newer release not kept: $out"
 [[ $(current) == "$community" ]] && ! grep -qE 'systemctl (stop|start|restart)|^git |^uv ' "$log" || die "a newer release was touched: $(cat "$log")"
 sed -i 's/^TimeoutStopSec=60$/TimeoutStopSec=30/' "$dropin"; old_dropin=$(cat "$dropin")
-out=$(FAKE_BROKEN=0.43.0 upgrade 2>&1) && die 'a drop-in that broke ComfyUI was kept'
+out=$(FAKE_BROKEN=0.50.0 upgrade 2>&1) && die 'a drop-in that broke ComfyUI was kept'
 [[ $(cat "$dropin") == "$old_dropin" && ! -e $dropin.prev && $(current) == "$community" ]] || die "the old drop-in is not back: $out"
 [[ $out == *'the previous drop-in is back'* ]] || die "drop-in failure report: $out"
 : > "$log"
@@ -532,16 +532,16 @@ out=$(upgrade 2>&1) || die "drop-in update of a newer release failed: $out"
 cmp -s "$script_dir/comfyui-target.conf" "$dropin" && [[ ! -e $dropin.prev && $(current) == "$community" ]] || die 'the drop-in was not updated'
 grep -q 'systemctl restart' "$log" && ! grep -qE '^git |^uv ' "$log" || die "drop-in update did more: $(cat "$log")"
 [[ $out == *'is kept'* && $out == *'Installed the service drop-in'* && $out != *'nothing to do'* ]] || die "drop-in update report: $out"
-out=$(upgrade COMFYUI_VERSION=v0.42.1 2>&1) || die "requested downgrade failed: $out"
-[[ $(release_version "$(current)") == 0.42.1 && $(release_commit "$(current)") == "$commit_a" ]] || die 'COMFYUI_VERSION did not move to 0.42.1'
+out=$(upgrade COMFYUI_VERSION=v0.49.3 2>&1) || die "requested downgrade failed: $out"
+[[ $(release_version "$(current)") == 0.49.3 && $(release_commit "$(current)") == "$commit_a" ]] || die 'COMFYUI_VERSION did not move to 0.49.3'
 pass 'a newer release is kept (only a changed drop-in goes in, undone if ComfyUI stops answering); COMFYUI_VERSION moves back on purpose'
 
 # uv: not on PATH -> a known location, else the pinned one from PyPI into UV_HOME.
-adopted; make_upstream v0.42.1 "$commit_a"
+adopted; make_upstream v0.49.3 "$commit_a"
 mkdir -p "$tmp_root/alt"; cp "$uvbin/uv" "$tmp_root/alt/uv"
 out=$(FAKE_NO_UV=1 upgrade UV_CANDIDATES="$tmp_root/missing/uv $tmp_root/alt/uv" 2>&1) || die "upgrade with uv in a known place failed: $out"
 [[ $(release_commit "$(current)") == "$commit_a" ]] && ! grep -q venv-python "$log" || die "uv outside PATH not used: $out"
-adopted; make_upstream v0.42.1 "$commit_a"
+adopted; make_upstream v0.49.3 "$commit_a"
 out=$(FAKE_NO_UV=1 FAKE_VENV_FAIL=1 upgrade 2>&1) && die 'an upgrade without uv succeeded'
 [[ $out == *'uv is missing and could not be installed; ComfyUI was not stopped or changed'* ]] || die "uv install failure: $out"
 [[ $(current) == "$community" && ! -e $optt/uv && ! -e $optt/uv.part ]] && ! grep -qE 'systemctl stop|^git ' "$log" || die 'a failed uv install changed something'

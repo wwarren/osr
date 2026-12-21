@@ -76,13 +76,13 @@ Reruns, with or without --upgrade, keep the settings of the existing installatio
 (installed-env, or installed-settings for older installs); explicit, non-empty
 environment values override them. A fresh install uses the defaults below.
 
-Environment: STRATA_COMMIT=7db50583baa0cb355bcb156cd51651260c771546 (tested default),
+Environment: STRATA_COMMIT=69332f62ec804194c8c32070e49c8bf4610a96a8 (tested default),
 STRATA_REF=<branch or tag> (follow it when no commit is set); STRATA_COMMIT=
 explicitly follows main,
 STRATA_FAMILY=qwen (families.sh lists the tested commit's families: qwen,
 swift, coder, unsloth, gyro, nvfp4, qwen36, ornith, hy4-flash, inkling-2-mini,
-ling-3.2-air, qwen4-35b-a3b; another family the checkout's setup.sh lists is
-also taken), STRATA_MODEL=<the family's default in families.sh, e.g. IQ2_XS for
+ling-3.2-air, qwen4-35b-a3b, nemochonk; another family the checkout's setup.sh
+lists is also taken), STRATA_MODEL=<the family's default in families.sh, e.g. IQ2_XS for
 qwen>, STRATA_CONTEXT=65536,
 STRATA_PARALLEL=1 (concurrent requests; requires checkout --parallel above 1),
 STRATA_KV=<the family's default> (the KV cache. Qwen3.8-Flash-Next families:
@@ -96,7 +96,7 @@ without one, frees about 1 GB of VRAM and skips the MTP download, at the price
 of speed; on turns it back on, also after an earlier off),
 STRATA_DRAFTER=auto (which drafter: auto is Strata's Auto rule; mtp the MTP
 draft layer; dflash2 the DFlash2 drafter (qwen, gyro, unsloth, coder;
-Inkling); dfly2 Hy4-Flash's drafter (its SQ sizes). families.sh lists each
+qwen4-35b-a3b; Inkling); dfly2 Hy4-Flash's drafter (its SQ sizes). families.sh lists each
 family's; not with STRATA_MTP=off),
 STRATA_MESSAGE_CACHE=false (true: also checkpoint a long conversation
 before its last message, for agents that rewrite it; Strata's
@@ -172,7 +172,8 @@ strata_recorded() {
 # Inkling turns drafting off with --drafter off, the others with --mtp off;
 # --drafter names the drafter (for the flash families it only decides what
 # setup downloads: the server reads the run config's "drafting",
-# apply_drafting). The flash and q36 setups keep an earlier --mtp off in the
+# apply_drafting; Qwen4's setup does not read --drafter, so it is not passed
+# there). The flash and q36 setups keep an earlier --mtp off in the
 # run config ("mtp": false) until --mtp on, so auto after a recorded off passes
 # on for that same family, upstream's "back to the default" (ling32's and
 # qwen4's setups clear it themselves). A new family gets its own default.
@@ -187,16 +188,19 @@ strata_drafter_args() {
         off) if [[ $engine == inkling ]]; then printf '%s\n' --drafter off; else printf '%s\n' --mtp off; fi ;;
         on) if [[ $engine != inkling ]]; then printf '%s\n' --mtp on; fi ;;
     esac
-    if [[ $STRATA_DRAFTER != auto ]]; then printf '%s\n' --drafter "$STRATA_DRAFTER"; fi
+    if [[ $STRATA_DRAFTER != auto && $engine != qwen4 ]]; then printf '%s\n' --drafter "$STRATA_DRAFTER"; fi
     return 0
 }
 
 # strata_drafting_value MTP DRAFTER: the run config's "drafting" for those
 # settings on an engine whose server reads it there (flash, hy4): off when
 # drafting is off, else the drafter; nothing for auto (Strata's own value).
+# Qwen4's server reads a named drafter there too, but its setup writes the key
+# itself and turns drafting off with --mtp off, so only the drafter is set.
 strata_drafting_value() {
     case $(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) in
         flash|hy4) ;;
+        qwen4) if [[ $1 != off && $2 != auto ]]; then printf '%s\n' "$2"; fi; return 0 ;;
         *) return 0 ;;
     esac
     if [[ $1 == off ]]; then printf 'off\n'
@@ -754,9 +758,9 @@ nothing_to_do() {
 }
 
 # apply_drafting: after setup, the run config's "drafting" for STRATA_MTP and
-# STRATA_DRAFTER where the server reads the drafter there (the flash and hy4
-# engines; strata_drafting_value), and for DFlash2 on a flash family its
-# drafter (`strata drafting fetch`: setup's --drafter dflash2 skips the MTP
+# STRATA_DRAFTER where the server reads the drafter there (the flash, hy4 and
+# qwen4 engines; strata_drafting_value), and for DFlash2 on a flash family or
+# Qwen4 its drafter (`strata drafting fetch`: setup's --drafter dflash2 skips the MTP
 # layer's download but leaves this fetch to the app). Setup keeps a key it
 # does not write itself, so auto after a value this target wrote (the last
 # good install's record) removes that value; a value Strata's own app wrote
@@ -768,7 +772,7 @@ apply_drafting() {
     previous=$(strata_drafting_value "$(strata_recorded STRATA_MTP)" "$(strata_recorded STRATA_DRAFTER)")
     [[ $(strata_recorded STRATA_FAMILY) == "$STRATA_FAMILY" ]] || previous=''
     engine=$(strata_family_engine "$STRATA_FAMILY" 2>/dev/null) || engine=''
-    [[ -n $want || -n $previous || ( $STRATA_DRAFTER == dflash2 && $engine == flash ) ]] || return 0
+    [[ -n $want || -n $previous || ( $STRATA_DRAFTER == dflash2 && $engine =~ ^(flash|qwen4)$ ) ]] || return 0
     mapfile -t parts < <(launcher_parts "$run_script")
     if (( ${#parts[@]} != 3 )) || [[ ! -f ${parts[2]} ]]; then
         printf 'Error: cannot find the run config in %s to set its drafter.\n' "$run_script" >&2
@@ -795,7 +799,7 @@ os.chmod(tmp, os.stat(path).st_mode & 0o7777)
 os.replace(tmp, path)
 print(f"Run config {path}: drafting {want if want != 'auto' else 'back to Auto'}.")
 PY
-    if [[ $STRATA_DRAFTER == dflash2 && $engine == flash ]]; then
+    if [[ $STRATA_DRAFTER == dflash2 && $engine =~ ^(flash|qwen4)$ ]]; then
         printf '+ strata drafting fetch --config %s --mode dflash2 --if-needed\n' "${parts[2]}"
         (cd "${parts[1]}" && as_service "${parts[0]}" strata.py drafting fetch --config "${parts[2]}" \
             --mode dflash2 --if-needed) || { printf 'Error: the DFlash2 drafter could not be fetched.\n' >&2; return 1; }
@@ -1089,7 +1093,7 @@ fi
 # A fresh invocation without a commit or ref uses the tested source. An
 # explicit ref, or an explicitly empty commit, keeps branch-based upgrades
 # available without silently following an upstream change by default.
-STRATA_DEFAULT_COMMIT=7db50583baa0cb355bcb156cd51651260c771546
+STRATA_DEFAULT_COMMIT=69332f62ec804194c8c32070e49c8bf4610a96a8
 if [[ ! ${STRATA_COMMIT+x} && ! ${STRATA_REF+x} ]]; then
     STRATA_COMMIT=$STRATA_DEFAULT_COMMIT
 else

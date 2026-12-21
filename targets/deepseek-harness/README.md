@@ -7,7 +7,7 @@ router as a custom OpenAI-compatible provider (no direct dispatcher); it is
 not a model in OSR's pool. With Open WebUI on (the default for a new CT), the
 CT also runs an OpenAI-compatible chat endpoint in front of DeepSeek, added to
 Open WebUI as the model `deepseek-harness` ([Open WebUI](#open-webui)); that
-needs an Open WebUI admin API key or JWT. The provisioner reads the router key from the router CT
+needs an Open WebUI admin API key. The provisioner reads the router key from the router CT
 into a root-only systemd environment file; the generated DeepSeek patch names
 only the variable. With Honcho, DeepSeek gets the shared long-term memory
 ([Honcho memory](#honcho-memory)). The [hcom target](../hcom/README.md) adds
@@ -31,7 +31,7 @@ account, in the same workspace and memory.
   with `pct exec`).
 - An OSR model with tool calls and enough context (check `tools`,
   `context_length` and `served_context_length` in `/routing/inventory`).
-  DeepSeek's 29 tools take ~6,000 tokens per request in 0.2.1; Honcho's MCP
+  DeepSeek's 29 tools take ~6,000 tokens per request; Honcho's MCP
   tools add several thousand more.
 
 **Context window.** With `DSH_CONTEXT_WINDOW=auto` (the default for a new CT)
@@ -51,17 +51,18 @@ An existing CT keeps its recorded number until reconfigured with
   provisioner keeps one rule there (`# osr-deepseek-harness-router`);
   `DSH_ROUTER_FIREWALL=false` leaves it to you.
 
-The guest installs Node.js 24.9+ (NodeSource's signed Node 24 repository if
+The guest installs Node.js 24.22.3+ (NodeSource's signed Node 24 repository if
 missing), then the official `@deepseek-ai/dsh` npm package as the unprivileged
 `deepseek-harness` account. No DeepSeek API subscription is needed.
 
 **Pinned release.** DeepSeek is a developer preview with breaking changes, so
-the target installs `0.2.1-rc.5` (npm `latest` on 2026-11-03) unless
+the target installs `0.3.0-rc.4` (npm `latest` on 2026-12-21) unless
 `DSH_VERSION` is set. It was checked against the generated patch (`dsh
 --dump-config`), a headless chat through the OSR provider (system role,
-`max_tokens`, bearer key) and the Honcho MCP connection. The newer
-`0.2.2-alpha` releases add MCP options not used here; move the pin only after
-testing. `DSH_VERSION=latest` resolves npm `latest` on each run and records the
+`max_tokens`, bearer key), the Web UI's start, the Honcho and Open Terminal
+MCP connections, and a chat with a tool call through the OpenAI-compatible
+endpoint, all with stand-in servers. It needs Node.js 24.22.3 or newer, which
+the installer brings. Move the pin only after testing. `DSH_VERSION=latest` resolves npm `latest` on each run and records the
 exact version.
 
 ## Provision
@@ -84,7 +85,7 @@ is ever deleted.
 | `DSH_MODEL` | `auto` | OSR model ID or tier; a concrete tool-capable model gives steadier sessions |
 | `DSH_CONTEXT_WINDOW` | `auto` | `auto`: what the model's servers serve ([above](#requirements)). A number: the context the model serves; an exact model is checked against every reporting host. At least 32768 with Honcho |
 | `DSH_MAX_TOKENS` | `8192` | Max reply tokens, below the context window |
-| `DSH_VERSION` | `0.2.1-rc.5` | Exact npm release or `latest` |
+| `DSH_VERSION` | `0.3.0-rc.4` | Exact npm release or `latest` |
 | `DSH_PORT` | `3080` | Web UI port |
 | `DSH_ACCESS_CIDR` | The CT's network | Source range admitted to the Web UI (a host address like `192.0.2.81/24` becomes `192.0.2.0/24`) |
 | `DSH_ROUTER_FIREWALL` | `true` | Keep this CT's rule in the router's firewall file |

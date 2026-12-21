@@ -132,7 +132,7 @@ old files stay until you delete them.
 ## Versions and upgrade
 
 Xolotl changes many times a day. Every run fetches the tested commit in
-`upstream-commit.txt` (`c17cddadd06a47b34abfb1e93ab1f710d9705c07`), which
+`upstream-commit.txt` (`6f3491f867c66a6b9f7495c683947939c6f084ce`), which
 `test-pinned-upstream.py` and CI's `xolotl-upstream` job check; the installer
 also checks the checkout's files, CMake options, engine flags and config keys
 before building. Move the pin only after that check passes. The commit is not a

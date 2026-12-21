@@ -287,7 +287,7 @@ def main(checkout):
     config_ts = (checkout / "mcp" / "src" / "config.ts").read_text()
     check("config.apiKey !== existing.apiKey" in http_ts,
           "Honcho's MCP server refuses a session's requests made with another key")
-    check('request.headers.get("X-Honcho-Workspace-ID")' in config_ts and 'process.env.HOST' in http_ts,
+    check("request.headers.get('X-Honcho-Workspace-ID')" in config_ts and 'process.env.HOST' in http_ts,
           "Honcho's MCP server takes the workspace header and listens where HOST says")
 
     print(f"{'FAILED' if failures else 'OK'}: {len(failures)} failure(s) against Honcho {pinned_ref()}")

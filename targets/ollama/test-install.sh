@@ -29,7 +29,7 @@ for helper in valid_version valid_models release_archive listed_sha256 fetch_rel
     declare -F "$helper" >/dev/null || die "Helper extraction failed: $helper"
 done
 
-valid_version v0.34.4 && ! valid_version 0.34.4 && ! valid_version latest || die 'valid_version'
+valid_version v0.40.25 && ! valid_version 0.40.25 && ! valid_version latest || die 'valid_version'
 valid_models '' && valid_models 'qwen3:8b  hf.co/org/repo:Q4_K_M' || die 'good model list rejected'
 ! valid_models 'qwen3;reboot' && ! valid_models '$(id)' || die 'bad model list accepted'
 pass 'input validation'

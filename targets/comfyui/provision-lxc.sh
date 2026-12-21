@@ -700,12 +700,12 @@ if (( webui )); then
         note "Verified Open WebUI ${webui_version} on ${router_label}."
         admin_token=$saved_admin_token
         if [[ -z $admin_token ]]; then
-            [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use.'
+            [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use.'
             printf '\n== Open WebUI ==\n' >&2
-            read -r -s -p '  Open WebUI admin API key or JWT (not shown): ' admin_token
+            read -r -s -p '  Open WebUI admin API key (not shown): ' admin_token
             printf '\n'
         fi
-        [[ -n $admin_token ]] || die 'An Open WebUI admin API key or JWT is required (or use --no-webui).'
+        [[ -n $admin_token ]] || die 'An Open WebUI admin API key is required (or use --no-webui).'
         printf '%s\n' "$admin_token" > "$stage/admin-token"
         unset admin_token
     fi

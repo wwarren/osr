@@ -53,8 +53,8 @@ trap 'on_signal 129' HUP
 # End signal rollback helper.
 
 OPEN_TERMINAL_URL=https://github.com/open-webui/open-terminal.git
-DEFAULT_VERSION=v0.17.21
-DEFAULT_COMMIT=94dc0047adc924eb73cbd367afba7f8d6b41a549
+DEFAULT_VERSION=v0.19.4
+DEFAULT_COMMIT=bb4ebff96d1dd9627476f4df1f081ad017de6305
 # Paths and accounts are overridable for tests only; the units use the defaults.
 OT_ETC=${OT_ETC:-/etc/open-terminal}
 OT_OPT=${OT_OPT:-/opt/open-terminal}
@@ -83,7 +83,7 @@ with an isolated workspace per user: open-terminal-gateway.service on the
 public port, one open-terminal-ws@<id>.service per workspace.
 
 Environment (unset: the value recorded by the last run, else the default):
-  OPEN_TERMINAL_VERSION=v0.17.21  upstream tag (unset, a newer tag the last run
+  OPEN_TERMINAL_VERSION=v0.19.4  upstream tag (unset, a newer tag the last run
                                   installed is kept: no downgrade unless asked)
   OPEN_TERMINAL_COMMIT=<sha>      the commit that tag must resolve to (required
                                   for any tag other than the default)
@@ -203,6 +203,8 @@ workspace_env() {
     # No display server in the CT, and its host desktop mode is not installed
     # (OMITTED_DEPS): Open WebUI's Desktop tab says it is unavailable.
     printf 'OPEN_TERMINAL_ENABLE_DESKTOP=false\n'
+    # Unlimited by default since v0.18; the limit it had before.
+    printf 'OPEN_TERMINAL_MAX_SESSIONS=16\n'
     printf 'OPEN_TERMINAL_SYSTEM_PROMPT="%s"\n' \
         'You have access to your own private workspace on a computer running {{os}} {{kernel}} ({{arch}}) with {{shell}}; Python {{python_version}} is available. The workspace is your home directory (~): it is separate from every other user, and files you keep there persist. There is no root access, so system packages cannot be installed, but pip install --user works. Use your tools to run commands, read and write files and search; verify the current state before changing it and check command output.'
 }

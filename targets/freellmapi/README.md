@@ -14,7 +14,7 @@ one, and FreeLLMAPI is not part of the model pool.
 
 | | |
 |---|---|
-| Release | `v0.16.31` (`DEFAULT_FREELLMAPI_VERSION`), commit in `upstream-commit.txt` |
+| Release | `v0.16.80` (`DEFAULT_FREELLMAPI_VERSION`), commit in `upstream-commit.txt` |
 | Image | `ghcr.io/tashfeenahmed/freellmapi`, pulled by digest |
 | CT | Unprivileged, made from the image by Proxmox (no Docker or Podman inside), 2 cores, 1 GiB, 4 GiB root + 2 GiB data |
 | Port | 3001: dashboard and API (`/v1/...`) |
@@ -209,7 +209,7 @@ always on this node.
   exits, the CT stops. `pct console <CT>` (or `pct start <CT> --debug`) shows
   its output. The usual cause is an env file without a valid
   `ENCRYPTION_KEY`.
-- **"runs 'sleep infinity', not the image's entrypoint".** A run was
+- **"runs 'sleep 2147483647', not the image's entrypoint".** A run was
   interrupted while the data directory was being prepared. Put the entrypoint
   back and start it:
   `pct set <CT> --entrypoint '/usr/bin/env PORT=3001 /usr/local/bin/docker-entrypoint.sh node server/dist/index.js'; pct start <CT>`
@@ -280,7 +280,7 @@ always on this node.
   bootstrap file, health, reading and using the key, restart).
 - The router's `freellmapi/` path was run against that real server.
 - **Not run on Proxmox.** Watch the first real run: `pct create` from the OCI
-  archive (entrypoint and Debian detection), `pct exec` into an application
+  archive (entrypoint and Alpine detection), `pct exec` into an application
   container, `skopeo` reaching ghcr.io from the host, and a replacement with
   `vzdump`/`pct restore`. Proxmox marks OCI-image CTs a technology preview in
   9.1; its behaviour may change in later releases.

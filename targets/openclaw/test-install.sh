@@ -26,7 +26,7 @@ cp "$script" "$here/openclaw-gateway.service" "$here/openclaw-direct.service" "$
 cp "$here/../hermes/direct-dispatch.py" "$deploy_dry/"
 dry() { env "$@" bash "$deploy_dry/install-target.sh" --dry-run; }
 out=$(dry ROUTER_URL=http://192.168.11.80:8000) || fail 'dry run'
-[[ $out == *'nvm v0.40.4 from https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.4/install.sh (SHA-256 4b7412c4'* ]] ||
+[[ $out == *'nvm v0.42.0 from https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh (SHA-256 0c41bdc6'* ]] ||
   fail "dry run omitted the pinned nvm installer: $out"
 [[ $out == *'nvm install 24, npm install -g openclaw@latest'* ]] || fail 'dry run omitted Node or OpenClaw'
 [[ $out == *'baseUrl http://127.0.0.1:8765/v1, api openai-completions, apiKey <local placeholder>'* && $out == *'model osr/auto'* ]] ||
@@ -38,7 +38,7 @@ out=$(dry ROUTER_URL=http://192.168.11.80:8000) || fail 'dry run'
 out=$(dry ROUTER_URL=http://r:8000 OPENCLAW_API=true OPENCLAW_DASHBOARD=false OPENCLAW_VERSION=2026.10.9 NVM_VERSION=v0.40.5) ||
   fail 'dry run with the API'
 [[ $out == *'enable /v1/chat/completions; Open WebUI model openclaw'* && $out == *'Control UI disabled'* ]] || fail "API plan: $out"
-[[ $out == *'openclaw@2026.10.9'* && $out == *'(SHA-256 unchecked)'* ]] || fail 'a different nvm release must not carry the v0.40.4 hash'
+[[ $out == *'openclaw@2026.10.9'* && $out == *'(SHA-256 unchecked)'* ]] || fail 'a different nvm release must not carry the v0.42.0 hash'
 out=$(dry ROUTER_URL=http://r:8000 OPENCLAW_DASHBOARD=false) || fail 'loopback dry run'
 [[ $out == *'bind loopback'* ]] || fail 'without Open WebUI and the Control UI the Gateway must stay on loopback'
 pass 'dry runs plan nvm (pinned), Node, npm install -g openclaw, the osr provider and the Gateway; no Ollama'
@@ -166,7 +166,7 @@ pass 'providers: osr first lists auto, each target its own server, a server that
 # shellcheck disable=SC2034
 ROUTER_URL=http://r:8000 OPENCLAW_MODEL=auto OPENCLAW_CONTEXT_LENGTH=65536 OPENCLAW_MAX_TOKENS=8192 OPENCLAW_VERSION=latest
 # shellcheck disable=SC2034
-OPENCLAW_NODE_VERSION=24 NVM_VERSION=v0.40.4 OPENCLAW_API=true OPENCLAW_PORT=18789 OPENCLAW_DASHBOARD=true origins='[]'
+OPENCLAW_NODE_VERSION=24 NVM_VERSION=v0.42.0 OPENCLAW_API=true OPENCLAW_PORT=18789 OPENCLAW_DASHBOARD=true origins='[]'
 # shellcheck disable=SC2034
 backend_keys_sha256=none targets_sha256=none honcho_workspace=none providers_sha256=p unit_sha256=u HONCHO_URL='' honcho_key_sha256=none
 # shellcheck disable=SC2034
@@ -395,7 +395,7 @@ if url and url.startswith(terminal):
         if auth != os.environ.get("FAKE_OT_KEY", "ot-key-0123456789abcdef"):
             reply(401, {"detail": "Invalid API key"})
         reply(200, {"client": "openclaw-283", "user": "default", "workspace": "0123456789abcdef"})
-if url == "https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.4/install.sh":
+if url == "https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh":
     with open(out, "w") as f:
         f.write(open(os.environ["FAKE_NVM_INSTALLER"]).read())
     sys.exit(0)
@@ -485,7 +485,7 @@ out=$(guest) && fail 'an nvm installer with another SHA-256 was run'
 nvm_pin=("NVM_INSTALLER_SHA256=$nvm_sha")
 [[ $out == *'not NVM_INSTALLER_SHA256. Nothing was installed.'* ]] || fail "nvm checksum message: $out"
 grep -q '^nvm-install' "$log" && fail 'the mismatching nvm installer ran'
-pass 'by default the nvm v0.40.4 installer must match its known SHA-256, or nothing is installed'
+pass 'by default the nvm v0.42.0 installer must match its known SHA-256, or nothing is installed'
 
 # 2. A fresh install with the API and the Control UI.
 reset_tree; push_key

@@ -155,8 +155,10 @@ def hf_token():
     return None
 
 
-def list_repo_files(repo, revision="main", **_):
+def list_repo_files(repo, revision="main", *, include=(), **_):
     _log(f"list {repo}@{revision}")
+    if tuple(include) == ("config.json", "model.safetensors"):
+        return [{"path": p, "size": 4, "sha256": "z", "git_oid": None} for p in include]
     size = 1 << 60 if os.environ.get("FAKE_DL") == "huge" else 4
     return [{"path": "config.json", "size": 2, "sha256": None, "git_oid": "x"},
             {"path": "model-00000.safetensors", "size": size, "sha256": "y", "git_oid": None}]
@@ -168,7 +170,7 @@ def bytes_present(model_dir, files, extra_dirs=()):
 
 def download_repo(repo, revision, model_dir, files, *, token=None, progress=None, **_):
     _log(f"download {repo}@{revision} -> {model_dir}")
-    if os.environ.get("FAKE_DL") == "fail":
+    if os.environ.get("FAKE_DL") == "fail" or (os.environ.get("FAKE_DL") == "faildrafter" and "DFlash2" in repo):
         raise DownloadError("connection reset")
     for spec in files:
         with open(os.path.join(model_dir, spec["path"]), "w", encoding="utf-8") as handle:
@@ -848,5 +850,36 @@ grep -q 'DRAFT=' "$etc/colibri.env" && fail 'auto kept the switch'
 grep -q '^mtp=' "$etc/installed-settings" && fail 'auto stayed in the fingerprint'
 contains 'COLIBRI_MTP=auto' "$etc/installed-env"
 pass 'COLIBRI_MTP=auto takes the switch out and restarts the service'
+
+# --- COLIBRI_DRAFTER=dflash2 -------------------------------------------------------
+# The drafter downloads before the service stops, COLI_DFLASH names it, a model
+# swap follows it, a failed download changes nothing, and auto removes it.
+reset_tree; : > "$dl_log"
+cuda=( COLIBRI_BACKEND=cuda GPU_NODES="$tmp_root/gpus/nvidia0" )
+z27=$tree/var/lib/colibri/drafters/Qwen3.8-27B-DFlash2-50307d4c4cde6860d4eee73e2547cd786fe8e8a4
+inco=$tree/var/lib/colibri/drafters/Qwen3.8-Flash-Next-DFlash2-a22a1744e85c17364dcc54a6a420af7135d4c7f6
+rt "${cuda[@]}" COLIBRI_MODEL_ID=glm-5.2 COLIBRI_COMMIT=$good -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'a CUDA install'; }
+rt "${cuda[@]}" COLIBRI_DRAFTER=dflash2 "$(at_head)" -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'dflash2 with glm-5.2'; }
+contains 'COLIBRI_DRAFTER=dflash2 does not reach' "$tmp_root/out"
+grep -q 'COLI_DFLASH' "$etc/colibri.env" && fail 'COLI_DFLASH for a model without a drafter'
+contains 'COLIBRI_DRAFTER=dflash2' "$etc/installed-env"
+: > "$log"
+if rt "${cuda[@]}" FAKE_DL=faildrafter COLIBRI_MODEL_ID=qwen38-flash-next -- --model > "$tmp_root/out" 2>&1; then fail 'a failed drafter download passed'; fi
+contains 'The DFlash2 drafter did not download' "$tmp_root/out"
+grep -q 'systemctl stop' "$log" && fail 'the service was stopped for a drafter that did not download'
+contains 'mastouri/GLM-5.2' "$tree/var/lib/colibri/model/.colibri-download.json"
+rt "${cuda[@]}" COLIBRI_MODEL_ID=qwen38-flash-next -- --model > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail '--model with dflash2'; }
+contains "COLI_DFLASH=$inco" "$etc/colibri.env"
+[[ -f $inco/config.json && -f $inco/model.safetensors && ! -e $inco.partial ]] || fail 'the drafter is not in place'
+pass 'COLIBRI_DRAFTER=dflash2 fetches the served model'"'"'s drafter first; a failed fetch stops and changes nothing'
+: > "$log"; : > "$dl_log"
+rt "${cuda[@]}" "$(at_head)" -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'a dflash2 rerun'; }
+contains 'nothing to do' "$tmp_root/out"
+grep -q 'DFlash2' "$dl_log" && fail 'the drafter was downloaded again'
+mkdir -p "$z27"
+rt "${cuda[@]}" COLIBRI_DRAFTER=auto "$(at_head)" -- > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'back to auto'; }
+grep -q 'COLI_DFLASH' "$etc/colibri.env" && fail 'auto kept COLI_DFLASH'
+[[ ! -e $inco && ! -e $z27 ]] || fail 'unused drafters were kept'
+pass 'a dflash2 rerun does nothing; COLIBRI_DRAFTER=auto drops the setting and the drafters'
 
 printf '%s Colibri upgrade cases passed. No system files, packages or services were touched.\n' "$passed"

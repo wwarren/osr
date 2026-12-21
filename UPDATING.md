@@ -73,9 +73,9 @@ header file, never on a command line):
 
 ```
 COMPONENT          CT     INSTALLED              PINNED                 LATEST UPSTREAM
-router (LiteLLM)   200    1.75.5.post1           1.75.5.post1           1.79.0 (not offered: this run installs the pin)
-open-webui         200    0.11.0                 0.13.4                 0.13.4 (the pin is current)
-ollama             210    0.33.1                 v0.34.4                v0.35.0
+router (LiteLLM)   200    1.75.5.post1           1.114.2                1.114.2 (the pin is current)
+open-webui         200    0.11.0                 0.14.3                 0.14.3 (the pin is current)
+ollama             210    0.33.1                 v0.40.25               v0.40.25 (the pin is current)
 strata             211    0123456789ab           0123456789ab           main @ 89abcdef0123
 hcom               220    0.7.31                 0.7.31                 v0.7.31 (the pin is current)
 ```
@@ -210,21 +210,37 @@ manage-model-servers set-webui-version                 # pinned / installed / la
 manage-model-servers set-webui-version latest --apply  # or a specific version
 ```
 
-New installs get Open WebUI 0.13.4, the pinned release; the pin is in
+New installs get Open WebUI 0.14.3, the pinned release; the pin is in
 `services/open-webui/requirements.txt`. Set `OPENWEBUI_VERSION` to another
 release, or to `latest`. The version manager checks releases against PyPI and
 the venv's Python first, and a failed health check restores the previous
 version and `webui.db`. Upgrade an existing router with
-`set-webui-version 0.13.4 --apply` (or let `tools/upgrade-all.sh` do it).
+`set-webui-version 0.14.3 --apply` (or let `tools/upgrade-all.sh` do it).
 0.13 keeps image engines as a list of connections and converts the 0.12
 settings at its first start (see [Image generation](IMAGE_GENERATION.md#image-generation)). Its terminal
 features (process list and output, events, notebooks, coding agents) need
-Open Terminal v0.17.21, the pinned release: upgrade the terminal CT too
+Open Terminal v0.17.21 or newer (the pin is v0.19.4): upgrade the terminal CT too
 (`tools/upgrade-all.sh` does both).
-Open WebUI 0.11.1, 0.12.0 and 0.12.1 migrate the database irreversibly; `apply` keeps a copy in
+Everyone signs in again after the move to 0.14.
+Since 0.14.2 the browser no longer shows a JWT, and one from a scripted
+sign-in lasts 15 minutes; one made on 0.13 stops working at the upgrade, an API
+key keeps working. Give the provisioners an admin **API key** (Settings →
+Account, within five minutes of signing in; API keys are enabled in Admin
+Settings → Authentication). Behind an HTTPS proxy, pass the original scheme on
+(`X-Forwarded-Proto`). 0.14 renames two settings at its first start: Terminals
+become Machines and the Task Model the System Model.
+
+The first `apply` with LiteLLM 1.114 makes `LITELLM_MASTER_KEY` in
+`secrets.env`: that release does not start without one. A failed apply puts the
+previous LiteLLM venv back.
+
+Open WebUI 0.11.1, 0.12.0, 0.12.1 and most releases from 0.13.5 on migrate the
+database irreversibly; `apply` keeps a copy in
 `/var/backups/open-smart-router/<timestamp>/openwebui-data/`, but only the
 last `APPLY_BACKUP_KEEP` (5) snapshots are kept, so copy it elsewhere if you
-may roll back later.
+may roll back later. 0.13.5 converts the whole chat history at its first start;
+with a very large one, give `apply` longer than its 300 seconds before it rolls
+back: `OPENWEBUI_HEALTH_TIMEOUT=1800 manage-model-servers set-webui-version 0.14.3 --apply`.
 
 ## Targets
 

@@ -93,9 +93,24 @@ def access_label(connection):
     return "admin-only"
 
 
-def read_connections(base, admin_token, connection_id):
+def connections_api(webui, admin_token):
+    """The address and the list's name of Open WebUI's terminal connections.
+    0.14 renamed terminals to machines; a release without the page asked for
+    answers with its HTML."""
+    configs = f"{webui.rstrip('/')}/api/v1/configs"
+    try:
+        request(f"{configs}/machines", admin_token)
+        return f"{configs}/machines", "MACHINE_CONNECTIONS"
+    except RuntimeError as exc:
+        if "is not JSON" not in str(exc) and "HTTP 404" not in str(exc):
+            raise
+    return f"{configs}/terminal_servers", "TERMINAL_SERVER_CONNECTIONS"
+
+
+def read_connections(api, admin_token, connection_id):
     """Open WebUI's terminal connections and the ones with CONNECTION_ID."""
-    current = request(base, admin_token).get("TERMINAL_SERVER_CONNECTIONS")
+    base, field = api
+    current = request(base, admin_token).get(field)
     if not isinstance(current, list):
         raise RuntimeError("Unexpected terminal connection response from Open WebUI")
     if not all(isinstance(item, dict) for item in current):
@@ -106,9 +121,10 @@ def read_connections(base, admin_token, connection_id):
     return current, matches
 
 
-def save_connections(base, admin_token, connections, connection):
-    request(base, admin_token, {"TERMINAL_SERVER_CONNECTIONS": connections})
-    saved = request(base, admin_token).get("TERMINAL_SERVER_CONNECTIONS")
+def save_connections(api, admin_token, connections, connection):
+    base, field = api
+    request(base, admin_token, {field: connections})
+    saved = request(base, admin_token).get(field)
     kept = [item for item in saved if isinstance(item, dict) and item.get("id") == connection["id"]] \
         if isinstance(saved, list) else []
     if not kept:
@@ -142,8 +158,8 @@ def main():
     if args.access_only:
         if not admin_token:
             raise RuntimeError("The admin token must be nonempty")
-        base = f"{args.webui_url.rstrip('/')}/api/v1/configs/terminal_servers"
-        current, matches = read_connections(base, admin_token, args.id)
+        api = connections_api(args.webui_url, admin_token)
+        current, matches = read_connections(api, admin_token, args.id)
         if not matches:
             print(f"This Open WebUI has no connection {args.id}; nothing was changed.")
             return
@@ -151,7 +167,7 @@ def main():
         if connection == matches[0]:
             print(f"Open WebUI connection {args.id} unchanged ({access_label(connection)}).")
             return
-        save_connections(base, admin_token,
+        save_connections(api, admin_token,
                          [connection if item.get("id") == args.id else item for item in current], connection)
         print(f"Open WebUI connection {args.id} is now {access_label(connection)}.")
         return
@@ -160,9 +176,7 @@ def main():
     terminal_key = pathlib.Path(args.terminal_key_file).read_text().strip()
     if not admin_token or not terminal_key:
         raise RuntimeError("Admin token and terminal key must both be nonempty")
-    webui = args.webui_url.rstrip("/")
     terminal = args.terminal_url.rstrip("/")
-    base = f"{webui}/api/v1/configs/terminal_servers"
     connection = {
         "id": args.id,
         "name": args.name,
@@ -180,11 +194,12 @@ def main():
     # against the terminal directly, then reachability as Open WebUI's backend
     # sees it (its verify does not check the key, see check_terminal_key).
     check_terminal_key(terminal, terminal_key)
-    verified = request(f"{base}/verify", admin_token, connection)
+    api = connections_api(args.webui_url, admin_token)
+    verified = request(f"{api[0]}/verify", admin_token, connection)
     if verified.get("status") is not True or verified.get("type") != "terminal":
         raise RuntimeError(f"Open WebUI did not verify the terminal: {verified}")
 
-    current, matches = read_connections(base, admin_token, args.id)
+    current, matches = read_connections(api, admin_token, args.id)
     if matches:
         # Keep any access grants and other admin choices from the existing entry.
         old = matches[0]
@@ -195,7 +210,7 @@ def main():
         current = [connection if item.get("id") == args.id else item for item in current]
     else:
         current.append(connection)
-    save_connections(base, admin_token, current, connection)
+    save_connections(api, admin_token, current, connection)
     print(f"Open WebUI connection {args.id} saved and verified ({access_label(connection)}).")
 
 

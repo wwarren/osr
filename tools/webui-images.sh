@@ -7,7 +7,7 @@
 #   bash tools/webui-images.sh [--dry-run] [webui-images.py options]
 #
 # ROUTER_CT_ID picks the router CT (default: the one CT tagged osr-router on
-# this node). The Open WebUI admin API key or JWT comes from
+# this node). The Open WebUI admin API key comes from
 # OPENWEBUI_ADMIN_TOKEN, or is asked for on a terminal; it reaches the router
 # CT in a 0600 file that is removed afterwards, never on a command line.
 # Options for webui-images.py: --expect-model NAME, --image-size WxH,
@@ -66,8 +66,8 @@ command -v pct >/dev/null || die 'Missing pct: run this on the Proxmox host.'
 token=${OPENWEBUI_ADMIN_TOKEN:-}
 unset OPENWEBUI_ADMIN_TOKEN
 if [[ -z $token ]]; then
-    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use.'
-    read -r -s -p 'Open WebUI admin API key or JWT: ' token; printf '\n' >&2
+    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use.'
+    read -r -s -p 'Open WebUI admin API key: ' token; printf '\n' >&2
     [[ -n $token ]] || die 'No admin key given; nothing was changed.'
 fi
 port=$(pct exec "$router" -- sh -c "sed -n 's/^PORT=//p' /app/openwebui/.env 2>/dev/null | head -n1" </dev/null || true)

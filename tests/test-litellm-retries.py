@@ -9,9 +9,9 @@ LiteLLM release the router CT installs (services/litellm-proxy/requirements.lock
   * router_settings.model_group_retry_policy, exactly as the installer writes
     it (litellm_router_settings): no retry after a timeout, one after a 429;
   * the x-litellm-num-retries: 1 header the router sends for such a tier,
-    which LiteLLM's proxy turns into the request's num_retries. LiteLLM 1.75
-    does not read a policy's InternalServerErrorRetries, so this is what caps a
-    5xx at one retry.
+    which LiteLLM's proxy turns into the request's num_retries. The policy
+    does not name a 5xx (LiteLLM 1.75 ignored that field), so this is what caps
+    one at one retry.
 
 A local HTTP server plays the Kindi deployment and counts the attempts.
 
@@ -136,7 +136,7 @@ class KindiRetries(unittest.TestCase):
     def header_retries(self):
         """num_retries from the header the router sends, through the proxy's own setup."""
         data = LiteLLMProxyRequestSetup.add_litellm_data_for_backend_llm_call(
-            headers={"x-litellm-num-retries": "1"}, user_api_key_dict=UserAPIKeyAuth(),
+            headers={"x-litellm-num-retries": "1"}, request_data={}, user_api_key_dict=UserAPIKeyAuth(),
             general_settings={})
         return data["num_retries"]
 
@@ -153,7 +153,7 @@ class KindiRetries(unittest.TestCase):
         self.assertEqual(self.header_retries(), 1)
 
     def test_server_error_without_the_header_is_retried_twice(self):
-        # Why the header exists: the policy cannot cap a 5xx in this release.
+        # Why the header exists: the policy does not cap a 5xx.
         self.assertEqual(self.attempts(500), 3)
 
     def test_server_error_with_the_header_is_retried_once(self):

@@ -95,8 +95,9 @@ def static_checks(src):
     runtime = dockerfile[dockerfile.index("AS runtime"):]
     ok(re.search(r"^WORKDIR /app$", runtime, re.M) and re.search(r"^USER root$", runtime, re.M),
        "the image works in /app and starts as root (its entrypoint drops to node)")
-    ok(re.search(r"^ARG NODE_IMAGE=node:[0-9.]+-bookworm-slim", dockerfile, re.M),
-       "the image is Debian with Node (sh, coreutils, tar, setpriv, the node account)")
+    ok(re.search(r"^ARG NODE_IMAGE=node:[0-9.]+-(alpine[0-9.]+|bookworm-slim)", dockerfile, re.M) and
+       ("alpine" not in dockerfile or "apk add --no-cache setpriv" in runtime),
+       "the image is Alpine or Debian with Node (sh, tar, setpriv, the node account)")
     entrypoint = read("docker-entrypoint.sh")
     ok("ensure_owned /app/server/data" in entrypoint and "mkdir -p /app/server/data" in dockerfile and
        setting("GUEST_DATA") == "/app/server/data",

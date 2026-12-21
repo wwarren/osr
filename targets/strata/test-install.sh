@@ -126,7 +126,7 @@ STRATA_KV=int8
 [[ $(setup_args) != *--kv* ]] || fail '--kv passed to a checkout without it'
 STRATA_KV=q8
 out=$( (validate_settings) 2>&1 ) && fail 'an unknown cache was accepted'
-[[ $out == *'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8'* ]] || fail "kv validation: $out"
+[[ $out == *'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8 bf16 q8_0'* ]] || fail "kv validation: $out"
 for kv in auto fp8 fp16 k8v8; do
     STRATA_KV=$kv
     out=$( (validate_settings) 2>&1 ) && fail "a Flash-Next family took STRATA_KV=$kv"
@@ -155,6 +155,7 @@ kv_case qwen36 fp8 fp8
 kv_case qwen36 int8 ''
 kv_case hy4-flash int8 int8
 kv_case inkling-2-mini k8v8 k8v8
+kv_case nemochonk q8_0 q8_0
 kv_case ling-3.2-air auto ''
 kv_case ling-3.2-air int8 ''
 kv_case qwen4-35b-a3b q4_0 q4_0
@@ -176,7 +177,7 @@ pass 'each family takes its own engine'"'"'s KV formats; auto and a saved int8 t
 # "drafting" where the server reads it.
 help_drafter=$tmp_root/help-drafter
 sed -e 's/\[--context CONTEXT\]/[--context CONTEXT] [--mtp {on,off,auto}] [--drafter {mtp,dflash2,dfly2,dspark,off}]/' \
-    -e 's/{qwen,swift,coder}/{qwen,swift,coder,qwen36,hy4-flash,inkling-2-mini,ling-3.2-air,qwen4-35b-a3b}/g' \
+    -e 's/{qwen,swift,coder}/{qwen,swift,coder,qwen36,hy4-flash,inkling-2-mini,ling-3.2-air,qwen4-35b-a3b,nemochonk}/g' \
     "$help_documented" > "$help_drafter"
 SETUP_HELP=$(< "$help_drafter")
 STRATA_ETC_DIR=$tmp_root/no-record   # no installed-env: nothing recorded
@@ -200,6 +201,8 @@ drafter_case swift IQ2_XS auto mtp '--drafter mtp' mtp
 drafter_case qwen36 UD-Q4_K_XL off auto '--mtp off' ''
 drafter_case ling-3.2-air SQ-96 on auto '--mtp on' ''
 drafter_case qwen4-35b-a3b Compact off auto '--mtp off' ''
+drafter_case qwen4-35b-a3b Compact auto dflash2 '' dflash2
+drafter_case qwen4-35b-a3b UD-Q4_K_XL on dflash2 '--mtp on' dflash2
 drafter_case hy4-flash SQ-64 auto dfly2 '--drafter dfly2' dfly2
 drafter_case hy4-flash SQ-64 off auto '--mtp off' off
 drafter_case hy4-flash Q4_K_M_MTP_Q8_0 auto mtp '--drafter mtp' mtp
@@ -214,6 +217,7 @@ reject_drafter() {  # FAMILY MODEL MTP DRAFTER MESSAGE
 }
 reject_drafter swift IQ2_XS auto dflash2 'does not fit swift IQ2_XS; choose one of: auto mtp.'
 reject_drafter qwen36 UD-Q4_K_XL auto mtp 'choose one of: auto.'
+reject_drafter qwen4-35b-a3b Compact auto mtp 'choose one of: auto dflash2.'
 reject_drafter hy4-flash SQ-64 auto mtp 'choose one of: auto dfly2.'
 reject_drafter hy4-flash Q4_K_M_MTP_Q8_0 auto dfly2 'choose one of: auto mtp.'
 reject_drafter inkling-2-mini SQ-20 auto mtp 'choose one of: auto dflash2.'

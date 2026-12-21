@@ -232,6 +232,33 @@ def test_cloud_models_are_explicit_and_use_litellm(monkeypatch):
     assert calls[-1] == ("/v1/chat/completions", None, "openai/gpt-example")
 
 
+def test_litellm_gets_its_own_key_and_never_the_callers(monkeypatch):
+    router = load_router(monkeypatch, OPENAI_API_KEY="provider-secret", LITELLM_MASTER_KEY="sk-local",
+                         CLOUD_OPENAI_MODELS="gpt-example")
+    seen = []
+
+    def upstream(request):
+        if request.url.host == "litellm.test":
+            seen.append((request.url.path, request.headers.get("authorization"),
+                         request.headers.get("x-litellm-api-key")))
+            return streamed(200, {"data": []})
+        assert "sk-local" not in str(request.headers)
+        return httpx.Response(404)
+
+    router._HTTP["transport"] = httpx.MockTransport(upstream)
+    caller = {"Authorization": "Bearer caller", "X-LiteLLM-API-Key": "caller"}
+    with TestClient(router.app) as client:
+        client.get("/v1/models", headers=caller)
+        client.post("/v1/embeddings", headers=caller, json={"model": "fast", "input": "x"})
+        for model in ("openai/gpt-example", "fast"):
+            client.post("/v1/chat/completions", headers=caller,
+                        json={"model": model, "messages": [user("hi")]})
+        client.post("/v1/images/generations", headers=caller, json={"model": "openai/gpt-example", "prompt": "x"})
+    assert {path for path, _, _ in seen} >= {"/v1/models", "/model/info", "/v1/embeddings",
+                                             "/v1/chat/completions", "/v1/images/generations"}
+    assert all(auth == "Bearer sk-local" and own is None for _, auth, own in seen), seen
+
+
 def test_cloud_model_requires_configured_key(monkeypatch):
     router = load_router(monkeypatch, CLOUD_GEMINI_MODELS="gemini-example")
     router._HTTP["transport"] = httpx.MockTransport(Upstream())
@@ -1141,6 +1168,7 @@ POLYSTRATA_SIZES = {
     "glm-5.3-flash-3.0bit": "321B", "glm-5.3-flash-ud-iq2_xxs": "321B",
     "deepseek-v4-flash-ud-iq2_xxs": "284B",
     "hy4-flash-sq-64": "220B", "hy4-flash-sq-96": "220B", "hy4-flash-sq-128": "220B",
+    "nemochonk-ultra": "95B", "nemochonk-compact": "95B",
 }
 
 

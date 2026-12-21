@@ -23,8 +23,8 @@ which:
 - downloads the pinned
   [Qwen3.8-Flash-Next-Avalon-GGUF](https://huggingface.co/freriadoc/Qwen3.8-Flash-Next-Avalon-GGUF)
   files (33 shards, MTP head, expert ranking; `avalon-weights.txt`);
-- serves it with upstream's launcher settings (q8_0/q4_0 KV cache, MTP with 2
-  draft tokens, `--parallel 1`, 64k context) as the hardened `avalon` service
+- serves it with upstream's launcher settings (q8_0/q4_0 KV cache, MTP and
+  n-gram drafts of up to 4 tokens, `--parallel 1`, 64k context) as the hardened `avalon` service
   with a generated key.
 
 ## Requirements
@@ -82,12 +82,30 @@ failed new CT is kept; an interrupted download resumes on rerun.
 | `AVALON_PORT` | `8080` | |
 | `AVALON_CONTEXT` | `65536` | `-c`, 4096–262144, or `auto` |
 | `AVALON_PARALLEL` | `1` | Concurrent llama-server slots; `AVALON_CONTEXT` is shared among them |
-| `AVALON_MTP` | `true` | `false` skips the 1.4 GB draft head |
+| `AVALON_MTP` | `true` | `false` skips the 1.3 GB draft head |
+| `AVALON_DRAFTER` | `mtp` | `dflash2` drafts with DFlash2 instead ([below](#dflash2)) |
 | `AVALON_MODEL_NAME` | `qwen3.8-flash-next-avalon` | `--alias` |
 | `AVALON_READY_TIMEOUT` | `1800` | Seconds to wait for the load |
 
 Host-side settings (`CORES=8`, `MEMORY_MB=65536`, `ROOTFS_GB=160`,
 `GPU_DEVICES`, `GPU_GID=44`, ...) are listed by `--help`.
+
+### DFlash2
+
+`AVALON_DRAFTER=dflash2` replaces the MTP head with Inco AI's
+[DFlash2 drafter](https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2-GGUF)
+(Q8_0, 0.7 GB, Apache 2.0, pinned in `avalon-weights.txt`), 3 drafts a pass:
+
+```bash
+pct exec <id> -- env AVALON_DRAFTER=dflash2 bash /root/avalon-target-deploy/install-target.sh
+```
+
+It is **experimental**. The tested commit has the DFlash2 engine code and feeds
+the drafter the mean of this model's four residual streams, as it was trained,
+but upstream documents and measures only the MTP head there. Compare the two on
+your card; on other engines the MTP head is level with DFlash2 or ahead for
+this model. The installer refuses a checkout without that code, and a start
+that fails rolls back. `AVALON_DRAFTER=mtp` returns to the MTP head.
 
 ### GPU node appears as group root
 
@@ -137,7 +155,7 @@ rules). Logs: `pct exec 254 -- journalctl -u avalon -f`.
 ## Weights
 
 `avalon-weights.txt` lists every file's size and SHA-256 at Hugging Face
-revision `372fe3a4e572c5ba75a90e579de0695633d083a8`. The installer checks each
+revision `b0dce3e5f9a6c9f4289a679d63359348d68f5181`. The installer checks each
 missing file's size and hash with Hugging Face and the free disk first, then
 downloads each file beside its place, verifies and moves it in. Interrupted
 downloads resume; corrupt files are deleted. Verified files are recorded in
@@ -148,7 +166,7 @@ URL revisions; old files stay until you delete them.
 ## Versions and upgrade
 
 Every run fetches the tested commit in `upstream-commit.txt`
-(`7fc482745eabd54b7a779ed54296c8a2d253c76f`), checked by
+(`9caf3ee2be81ca0a4c64a4805406ca4a2ea58df2`), checked by
 `test-pinned-upstream.py` and CI's `avalon-upstream` job; the installer also
 checks the checkout's files, CMake options and llama-server flags before
 building. Move the pin only after that check passes; the commit is not a saved

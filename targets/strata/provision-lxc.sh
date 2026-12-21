@@ -37,12 +37,12 @@ Optional: CT_HOSTNAME=strata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536,
           GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
           NVIDIA_DRIVER_VERSION=auto (loaded host driver; or an exact-version check),
           NVIDIA_GUEST_INSTALLER=<host path to matching LXC helper>,
-          STRATA_COMMIT=7db50583baa0cb355bcb156cd51651260c771546 (tested default),
+          STRATA_COMMIT=69332f62ec804194c8c32070e49c8bf4610a96a8 (tested default),
           STRATA_REF=<branch or tag> (explicitly follow it when no commit is set),
           STRATA_FAMILY=<asked, default qwen> (families.sh: qwen, swift, coder,
                     unsloth, gyro, nvfp4 on the Qwen3.8-Flash-Next engine;
                     qwen36, ornith, hy4-flash, inkling-2-mini, ling-3.2-air,
-                    qwen4-35b-a3b on engines of their own),
+                    qwen4-35b-a3b, nemochonk on engines of their own),
           STRATA_MODEL=<asked, default the family's in families.sh>,
           STRATA_CONTEXT=65536, STRATA_PARALLEL=1 (1 to 8),
           STRATA_KV=<asked> (the KV cache. Qwen3.8-Flash-Next families: int8,
@@ -59,8 +59,8 @@ Optional: CT_HOSTNAME=strata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536,
                     skips the MTP download, at the price of speed; on turns it
                     back on),
           STRATA_DRAFTER=auto (which drafter: auto, or the family's in
-                    families.sh: mtp, dflash2 for qwen, gyro, unsloth, coder
-                    and inkling-2-mini, dfly2 for hy4-flash's SQ sizes; not
+                    families.sh: mtp, dflash2 for qwen, gyro, unsloth, coder,
+                    qwen4-35b-a3b and inkling-2-mini, dfly2 for hy4-flash's SQ sizes; not
                     with STRATA_MTP=off),
           STRATA_VISION=no, STRATA_PORT=8080 (or 11434),
           STRATA_READY_TIMEOUT=900, STRATA_ALLOW_NO_KEY=false.
@@ -198,7 +198,7 @@ GPU_GID=${GPU_GID:-44}
 NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION:-auto}
 # Pin an unconfigured install to the source used by the upstream regression
 # test. An explicit ref, or an explicitly empty commit, opts into branch tips.
-STRATA_DEFAULT_COMMIT=7db50583baa0cb355bcb156cd51651260c771546
+STRATA_DEFAULT_COMMIT=69332f62ec804194c8c32070e49c8bf4610a96a8
 if [[ ! ${STRATA_COMMIT+x} && ! ${STRATA_REF+x} ]]; then
     STRATA_COMMIT=$STRATA_DEFAULT_COMMIT
 else

@@ -246,7 +246,7 @@ case $name in
             start)
                 exists "$id" || exit 2
                 rm -f "$FAKE/ct/$id/listening"
-                if [[ $(value "$id" entrypoint) == 'sleep infinity' ]]; then : > "$FAKE/ct/$id/running"
+                if [[ $(value "$id" entrypoint) == 'sleep 2147483647' ]]; then : > "$FAKE/ct/$id/running"
                 elif server_start "$id"; then : > "$FAKE/ct/$id/running"
                 fi ;;   # a server that exits leaves the CT stopped; pct start itself succeeded
             stop) exists "$id" || exit 2; rm -f "$FAKE/ct/$id/running" "$FAKE/ct/$id/listening" ;;

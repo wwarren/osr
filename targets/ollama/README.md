@@ -90,6 +90,24 @@ bash /root/ollama-target-deploy/install-target.sh --upgrade      # pinned releas
 OLLAMA_VERSION=v0.35.0 bash /root/ollama-target-deploy/install-target.sh --upgrade
 ```
 
+### DFlash2 drafting
+
+Ollama drafts per model, so there is no setting on the target: give a GGUF
+model a [DFlash2](https://github.com/z-lab/dflash) drafter GGUF made for it
+with `DRAFT` in a Modelfile. The pinned release (v0.40.25) runs it as
+`draft-dflash`. In the CT, for Qwen3.8-27B:
+
+```bash
+mkdir -p /root/dflash2 && cd /root/dflash2
+curl -fLO https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF/resolve/main/Qwen3.8-27B-DFlash2-Q4_K_M.gguf
+printf 'FROM <the Qwen3.8-27B GGUF model you pulled>\nDRAFT ./Qwen3.8-27B-DFlash2-Q4_K_M.gguf\nPARAMETER draft_num_predict 7\n' > Modelfile
+ollama create qwen3.8-27b-dflash2 -f Modelfile
+```
+
+`draft_num_predict` is the drafter's block size less one (default 4; 0 turns
+drafting off). The drafter needs VRAM of its own. Qwen3.8-Flash-Next and
+Qwen4-35B-A3B work too, with a drafter GGUF made for them.
+
 `--upgrade` does nothing when the requested version is installed and answering
 (or the service is stopped). Otherwise it downloads the release and
 `sha256sum.txt` (plus the ROCm archive when the current release carries ROCm),

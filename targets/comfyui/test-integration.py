@@ -83,7 +83,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cls = type(self)
         if self.path == "/comfy/system_stats":
             if cls.is_comfyui:
-                self.reply(200, {"system": {"comfyui_version": "0.42.1"}, "devices": [{"type": "cuda"}]})
+                self.reply(200, {"system": {"comfyui_version": "0.49.3"}, "devices": [{"type": "cuda"}]})
             else:
                 self.reply(200, {"status": "ok"})
             return
@@ -255,7 +255,7 @@ class IntegrationTest(unittest.TestCase):
                 self.assertIn(node["key"], MODULE.KLEIN_WORKFLOW[node_id]["inputs"])
         self.assertEqual(saved["IMAGES_OPENAI_API_KEY"], "sk-keep")
         self.assertEqual((saved["IMAGE_SIZE"], saved["IMAGE_STEPS"]), ("1024x1024", 4))
-        self.assertIn("ComfyUI 0.42.1", out)
+        self.assertIn("ComfyUI 0.49.3", out)
 
     def test_selected_9b_uses_its_own_workflow_and_encoder(self):
         selected = MODULE.VARIANTS["klein-9b"]
@@ -454,7 +454,7 @@ class Integration013Test(IntegrationTest):
         self.assertTrue(Handler.config["ENABLE_IMAGE_GENERATION"])
         self.assertEqual(Handler.config["IMAGE_GENERATION_DEFAULT_MODEL"], f"osr-comfyui:{MODULE.KLEIN_MODEL}")
         self.assertEqual(Handler.verified[-1]["url"], f"{self.base}/comfy")
-        self.assertIn("ComfyUI 0.42.1", out)
+        self.assertIn("ComfyUI 0.49.3", out)
         self.run_script()
         self.assertEqual(len(self.comfy()), 1)   # a rerun updates it
 

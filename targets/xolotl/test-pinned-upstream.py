@@ -64,7 +64,7 @@ def main(argv):
     check(r.returncode == 0, "validate_checkout accepts the pinned checkout" + (f": {r.stderr.strip()}" if r.returncode else ""))
 
     key = "0123456789abcdef" * 4
-    env = {"XOLOTL_DATA_DIR": "/var/lib/xolotl", "XOLOTL_CONTEXT": "131072", "XOLOTL_ARENA_GIB": "60",
+    env = {"XOLOTL_DATA_DIR": "/var/lib/xolotl", "XOLOTL_CONTEXT": "131072", "XOLOTL_ARENA_GIB": "60", "XOLOTL_PARALLEL": "1",
            "XOLOTL_DSPARK": "true", "XOLOTL_MODEL_NAME": "deepseek-v4.1-flash", "api_key": key}
     r = helpers(root, env, "export api_key; server_config")
     check(r.returncode == 0, "server_config writes a config")
@@ -135,7 +135,7 @@ def main(argv):
     check("GGML_OP_DSV41_FAKE_QUANT" in patch and "GGML_OP_DSV41_HC_MIXES" in patch,
           "xolotl-ggml.patch carries the ops -DSTRATA_DSV41_FQ_OP and -DSTRATA_DSV41_HC_MIX require")
     fetch = (root / "tools/xolotl/fetch-llama.sh").read_text(encoding="utf-8")
-    check(re.search(r"^PIN=[0-9a-f]{40}$", fetch, re.M) is not None, "fetch-llama.sh names its llama.cpp pin as PIN=<sha>")
+    check(re.search(r"^PIN=[0-9a-f]{7,40}$", fetch, re.M) is not None, "fetch-llama.sh names its llama.cpp pin as PIN=<sha>")
     print(f"{'all' if not failures else len(failures)} upstream checks {'passed' if not failures else 'failed'} against {PIN}.")
     return 1 if failures else 0
 

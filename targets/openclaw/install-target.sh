@@ -59,8 +59,8 @@ CHAT_PROBE_TIMEOUT=${CHAT_PROBE_TIMEOUT:-300}
 # recipes use 64K. Below 32K an agent turn does not fit.
 MIN_CONTEXT=32768
 # The nvm release brax.me's script installs, and the SHA-256 of its install.sh.
-DEFAULT_NVM_VERSION=v0.40.4
-DEFAULT_NVM_SHA256=4b7412c49960c7d31e8df72da90c1fb5b8cccb419ac99537b737028d497aba4f
+DEFAULT_NVM_VERSION=v0.42.0
+DEFAULT_NVM_SHA256=0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80
 # The model OpenClaw's OpenAI-compatible endpoint lists for the default agent.
 API_MODEL=openclaw
 
@@ -96,9 +96,9 @@ Environment:
   OPENCLAW_MAX_TOKENS=8192     output tokens per reply OpenClaw may ask for
   OPENCLAW_VERSION=latest      npm version or dist-tag of openclaw
   OPENCLAW_NODE_VERSION=24     Node for nvm: 24 or 26, or an exact 24.x.y/26.x.y
-  NVM_VERSION=v0.40.4          nvm release to install
+  NVM_VERSION=v0.42.0          nvm release to install
   NVM_INSTALLER_SHA256         refuse an nvm install.sh with another SHA-256
-                               (default: the known hash of v0.40.4)
+                               (default: the known hash of v0.42.0)
   OPENCLAW_API=false           true: enable the Gateway's /v1/chat/completions
                                (for Open WebUI) and listen on every address
   OPENCLAW_PORT=18789          Gateway port (WebSocket, Control UI, HTTP API)
@@ -431,7 +431,7 @@ if [[ $OPENCLAW_NODE_VERSION == *.* ]]; then
   node_supported "$OPENCLAW_NODE_VERSION" ||
     die "Node $OPENCLAW_NODE_VERSION is below this target's security floor (24.22.1 on the 24 line, 26.12.1 on 26)."
 fi
-[[ $NVM_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'NVM_VERSION must be an nvm release tag such as v0.40.4.'
+[[ $NVM_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'NVM_VERSION must be an nvm release tag such as v0.42.0.'
 [[ -z $NVM_INSTALLER_SHA256 || $NVM_INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]] ||
   die 'NVM_INSTALLER_SHA256 must be 64 lowercase hex digits.'
 [[ $OPENCLAW_API =~ ^(true|false)$ ]] || die 'OPENCLAW_API must be true or false.'

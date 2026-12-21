@@ -33,10 +33,11 @@ make_fixture() {
     mkdir -p "$dir/ggml"
     printf 'option(GGML_CUDA                "" OFF)\noption(GGML_HIP                 "" OFF)\n' > "$dir/ggml/CMakeLists.txt"
     : > "$dir/tools/server/server.cpp"; : > "$dir/ggml/src/ggml-hip/CMakeLists.txt"; : > "$dir/ggml/src/ggml-cuda/moe-cache.cu"
-    for flag in -m --alias -c -b -ub -fa -ctk -ctv --jinja --parallel -md --spec-type --spec-draft-n-max -ubd \
+    for flag in -m --alias -c -b -ub -fa -ctk -ctv --jinja --parallel -md --spec-type --spec-draft-n-max --spec-draft-vocab -ubd \
                 -ctkd -ctvd --host --port --api-key-file --no-webui; do
         printf '{"%s"},\n' "$flag"
     done > "$dir/common/arg.cpp"
+    mkdir -p "$dir/data/draft-vocab"; : > "$dir/data/draft-vocab/en-fr.bin"
     printf 'if (s == "draft-mtp") {}\n' > "$dir/common/speculative.cpp"
 }
 make_fixture "$fixture"
@@ -55,7 +56,7 @@ for helper in validate_checkout rocm_dir cmake_args compute_cap_arch gfx_of_pci_
 done
 AVALON_DIR=$fixture AVALON_DATA_DIR=/var/lib/avalon AVALON_CONFIG_DIR=/etc/avalon AVALON_BACKEND=rocm
 AVALON_ROCM_VERSION=7.2.4 AVALON_GPU_TARGET=gfx1100 AVALON_CUDA_VERSION=12.9 AVALON_NVCC=/usr/local/cuda-12.9/bin/nvcc
-AVALON_CUDA_ARCH=auto AVALON_PORT=8080 AVALON_CONTEXT=262144 AVALON_PARALLEL=1 AVALON_MTP=true AVALON_MODEL_NAME=qwen3.8-flash-next-avalon
+AVALON_CUDA_ARCH=auto AVALON_PORT=8080 AVALON_CONTEXT=262144 AVALON_PARALLEL=1 AVALON_MTP=true AVALON_DRAFTER=mtp AVALON_MODEL_NAME=qwen3.8-flash-next-avalon
 
 validate_checkout "$fixture" || fail 'the fixture checkout was refused'
 for broken in common/arg.cpp ggml/src/ggml-cuda/moe-cache.cu; do
@@ -100,8 +101,14 @@ grep -q '^moe-cache-ranking.bin ' <<< "$rows" || fail 'the expert ranking'
 awk '$4 !~ /\/resolve\/[0-9a-f]{40}\// { exit 1 }' <<< "$rows" || fail 'a URL is not pinned to a commit'
 awk '{ s += $2 } END { exit !(s > 95e9 && s < 97e9) }' <<< "$rows" || fail 'the total size'
 AVALON_MTP=false
-grep -q '^MTP/' <<< "$(weight_rows "$manifest")" && fail 'the MTP head is listed without MTP'
+grep -qE '^(MTP|DFlash2)/' <<< "$(weight_rows "$manifest")" && fail 'a drafter is listed without MTP'
 AVALON_MTP=true
+grep -q '^DFlash2/' <<< "$rows" && fail 'the DFlash2 drafter is listed for the MTP head'
+AVALON_DRAFTER=dflash2
+df2_rows=$(weight_rows "$manifest")
+grep -q "^$DFLASH2_FILE " <<< "$df2_rows" && ! grep -q '^MTP/' <<< "$df2_rows" || fail 'AVALON_DRAFTER=dflash2 rows'
+awk '$4 !~ /\/resolve\/[0-9a-f]{40}\// { exit 1 }' <<< "$df2_rows" || fail 'the DFlash2 URL is not pinned to a commit'
+AVALON_DRAFTER=mtp
 for bad in 'model ../etc/passwd 1 sha256:'"$(printf '0%.0s' {1..64})"' https://huggingface.co/x' \
            'model a/b 1 sha256:abc https://huggingface.co/x' \
            'model a/b 1 git:'"$(printf 'a%.0s' {1..40})"' http://huggingface.co/x' \
@@ -115,19 +122,25 @@ pass 'the weights manifest is pinned to one revision, complete and strictly pars
 
 api_key=sk-test-key
 args=$(server_args | tr '\n' ' ')
-[[ $args == "-m /var/lib/avalon/models/$MODEL_FILE --alias qwen3.8-flash-next-avalon -c 262144 -b 9536 -ub 9536 -fa on -ctk q8_0 -ctv q4_0 --jinja --parallel 1 -md /var/lib/avalon/models/$MTP_FILE --spec-type draft-mtp --spec-draft-n-max 2 -ubd 256 -ctkd q8_0 -ctvd q8_0 --host 0.0.0.0 --port 8080 --api-key-file /etc/avalon/api-key --no-webui " ]] ||
+[[ $args == "-m /var/lib/avalon/models/$MODEL_FILE --alias qwen3.8-flash-next-avalon -c 262144 -b 32768 -ub 32768 -fa on -ctk q8_0 -ctv q4_0 --jinja --parallel 1 -md /var/lib/avalon/models/$MTP_FILE --spec-type ngram-simple,draft-mtp -ubd 256 --spec-draft-vocab $AVALON_DIR/data/draft-vocab/en-fr.bin -ctkd q8_0 -ctvd q8_0 --host 0.0.0.0 --port 8080 --api-key-file /etc/avalon/api-key --no-webui " ]] ||
     fail "server args: $args"
 [[ $(start_env) == *'AVALON_ARGS=-m '* && $(start_env) != *sk-test-key* ]] || fail "unit environment: $(start_env)"
 AVALON_MTP=false
 [[ $(server_args) != *-md* && $(server_args) != *draft-mtp* ]] || fail 'MTP arguments without AVALON_MTP'
+( AVALON_DRAFTER=dflash2; validate_settings ) >/dev/null 2>&1 && fail 'dflash2 accepted with AVALON_MTP=false'
 AVALON_MTP=true
+( AVALON_DRAFTER=eagle; validate_settings ) >/dev/null 2>&1 && fail 'an unknown drafter was accepted'
+AVALON_DRAFTER=dflash2
+[[ $(server_args | tr '\n' ' ') == *" -md /var/lib/avalon/models/$DFLASH2_FILE --spec-type draft-dflash --spec-draft-n-max 3 -ubd 256 --host "* ]] ||
+    fail "DFlash2 args: $(server_args | tr '\n' ' ')"
+AVALON_DRAFTER=mtp
 pass 'the server runs upstream'\''s command with absolute paths, the alias and a key file; no key in its arguments'
 AVALON_PARALLEL=4
 [[ $(server_args | tr '\n' ' ') == *'--parallel 4 '* ]] || fail 'parallel slots not passed to Avalon'
 AVALON_PARALLEL=1
 
 settings_env > "$tmp_root/installed-env"
-[[ $(grep -c '^AVALON_' "$tmp_root/installed-env") == 11 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
+[[ $(grep -c '^AVALON_' "$tmp_root/installed-env") == 12 ]] || fail "settings record: $(cat "$tmp_root/installed-env")"
 AVALON_CONTEXT=65536 AVALON_PORT=11434 AVALON_GPU_TARGET=gfx1101
 load_settings "$tmp_root/installed-env" || fail 'a valid record was not loaded'
 [[ $AVALON_CONTEXT == 262144 && $AVALON_PORT == 8080 && $AVALON_GPU_TARGET == gfx1100 ]] ||
@@ -142,6 +155,17 @@ for bad in 's/^AVALON_PORT=.*/AVALON_PORT=99999/' 's/^AVALON_GPU_TARGET=.*/AVALO
 done
 grep -v '^AVALON_MTP=' "$tmp_root/installed-env" > "$tmp_root/old-env"
 load_settings "$tmp_root/old-env" && fail 'a record without every key was loaded'
+grep -v '^AVALON_DRAFTER=' "$tmp_root/installed-env" > "$tmp_root/old-env"
+AVALON_DRAFTER=dflash2
+load_settings "$tmp_root/old-env" && [[ $AVALON_DRAFTER == mtp ]] || fail 'a record from before AVALON_DRAFTER is not mtp'
+source_dir=$script_dir
+grep -q '^drafter=' <(settings_fingerprint) && fail 'the default drafter is in the fingerprint'
+# The same fingerprint as from a copy without the dflash2 lines (as before them).
+mkdir -p "$tmp_root/no-dflash2"; cp "$source_dir"/{rocm,cuda}-toolkit.sh "$tmp_root/no-dflash2/"
+grep -v dflash2 "$source_dir/avalon-weights.txt" > "$tmp_root/no-dflash2/avalon-weights.txt"
+[[ $(settings_fingerprint) == "$(source_dir=$tmp_root/no-dflash2; settings_fingerprint)" ]] || fail 'the dflash2 rows changed an existing fingerprint'
+[[ $(AVALON_DRAFTER=dflash2; settings_fingerprint | sed -n 's/^drafter=//p') == dflash2 ]] || fail 'dflash2 is not in the fingerprint'
+unset source_dir
 printf 'AVALON_PORT=8080; touch %s/pwned\n' "$tmp_root" > "$tmp_root/evil-env"
 load_settings "$tmp_root/evil-env" && fail 'a malformed record was loaded'
 [[ ! -e $tmp_root/pwned ]] || fail 'the record was executed'

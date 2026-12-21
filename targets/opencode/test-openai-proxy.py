@@ -102,7 +102,7 @@ def make_handler(fake):
             url = urllib.parse.urlsplit(self.path)
             parts = url.path.strip("/").split("/")
             if url.path == "/api/info":
-                self.reply(200, {"version": "2.2.7"})
+                self.reply(200, {"version": "2.6.6"})
             elif url.path == "/api/event":
                 fake.subscriptions.append(urllib.parse.parse_qs(url.query).get("types", []))
                 self.send_response(200)

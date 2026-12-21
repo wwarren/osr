@@ -195,7 +195,7 @@ for _ada in BASALT_ADA_MODEL BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_KV B
 done
 [[ $(basename "$(dirname "$0")") != basalt-ada || -z ${CUDA_VERSION:-} ]] ||
   printf 'basalt-ada-env CUDA_VERSION=%s\n' "$CUDA_VERSION" >> "$MOCK_LOG"
-for _draft in STRATA_MTP STRATA_DRAFTER POLYSTRATA_MTP POLYSTRATA_DRAFTER BASALT_MTP BASALT_DRAFTER BASALT_ADA_MTP BASALT_ADA_DRAFTER LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL COLIBRI_MTP AVALON_MTP MAYA_DRAFT KINDI_SPEC XOLOTL_DSPARK; do
+for _draft in STRATA_MTP STRATA_DRAFTER POLYSTRATA_MTP POLYSTRATA_DRAFTER BASALT_MTP BASALT_DRAFTER BASALT_ADA_MTP BASALT_ADA_DRAFTER LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL COLIBRI_MTP COLIBRI_DRAFTER AVALON_MTP AVALON_DRAFTER MAYA_DRAFT KINDI_SPEC XOLOTL_DSPARK; do
   [[ -z ${!_draft:-} ]] || printf 'drafting-env %s=%s\n' "$_draft" "${!_draft}" >> "$MOCK_LOG"
 done
 [[ -z ${MEMORY_MB:-} ]] || printf 'memory-env %s\n' "$MEMORY_MB" >> "$MOCK_LOG"
@@ -2231,7 +2231,8 @@ assert_eq "Strata's drafting settings" "STRATA_MTP STRATA_DRAFTER" "$(target_dra
 assert_eq "PolyStrata's drafting settings" "POLYSTRATA_MTP POLYSTRATA_DRAFTER" "$(target_drafting_settings polystrata)"
 assert_eq "Basalt-Ada's drafting settings" "BASALT_ADA_MTP BASALT_ADA_DRAFTER" "$(target_drafting_settings basalt-ada)"
 assert_eq "llama.cpp's include the draft model" "LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL" "$(target_drafting_settings llamacpp)"
-assert_eq "Avalon's MTP setting" "AVALON_MTP" "$(target_drafting_settings avalon)"
+assert_eq "Colibri's drafting settings" "COLIBRI_MTP COLIBRI_DRAFTER" "$(target_drafting_settings colibri)"
+assert_eq "Avalon's drafting settings" "AVALON_MTP AVALON_DRAFTER" "$(target_drafting_settings avalon)"
 assert_eq "Maya's drafter setting" "MAYA_DRAFT" "$(target_drafting_settings maya)"
 assert_eq "Kindi's speculative setting" "KINDI_SPEC" "$(target_drafting_settings kindi)"
 assert_eq "Xolotl's draft setting" "XOLOTL_DSPARK" "$(target_drafting_settings xolotl)"
@@ -4005,7 +4006,7 @@ assert_contains "a tier of Kindi alone too"             "    large:" "$out"
 assert_not_contains "a tier without Kindi has none"     "    fast:" "$out"
 assert_contains "no retry after a Kindi timeout"        "      TimeoutErrorRetries: 0" "$out"
 assert_contains "one retry after a Kindi 429"           "      RateLimitErrorRetries: 1" "$out"
-assert_not_contains "no field LiteLLM 1.75 ignores"      "InternalServerErrorRetries" "$out"
+assert_not_contains "no field LiteLLM 1.75 ignored"      "InternalServerErrorRetries" "$out"
 assert_not_contains "a tier without Kindi never falls back into Kindi" '- fast: ["medium"' "$out"
 assert_not_contains "nor a Kindi tier into its own Kindi server" '- medium: ["large"' "$out"
 

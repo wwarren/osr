@@ -48,13 +48,16 @@ COLIBRI_MODEL_GROUPS=(chat-ram chat-disk image)
 # image model name) and _MTP (the engine's own switch for drafting with the
 # model's MTP head, which COLIBRI_MTP=on|off sets to 1|0: Q36_MTP for qwen36's
 # dense GGUFs with a head, Q38_MTP for qwen38's Qwen3.8-Flash-Next, DRAFT for
-# colibri.c's GLM; empty: no head this target can switch, COLIBRI_MTP=auto only).
+# colibri.c's GLM; empty: no head this target can switch, COLIBRI_MTP=auto only,
+# _DRAFTER and _DRAFTER_GB (the DFlash2 drafter made for the model, <repository>@<commit>,
+# and its size, for COLIBRI_DRAFTER=dflash2: qwen36.c and qwen38.c on CUDA read it from
+# COLI_DFLASH; empty: none).
 # The COLIBRI_MODEL_* values are read by the scripts that source this file.
 # shellcheck disable=SC2034
 colibri_model_details() {
     COLIBRI_MODEL_INCLUDE='' COLIBRI_MODEL_EXCLUDE='' COLIBRI_MODEL_FORMER_REPOS='' COLIBRI_MODEL_POST='' COLIBRI_MODEL_NOTE=''
     COLIBRI_MODEL_TYPE=chat-disk COLIBRI_MODEL_LANES='cuda vulkan'
-    COLIBRI_MODEL_SERVED='' COLIBRI_MODEL_MTP=''
+    COLIBRI_MODEL_SERVED='' COLIBRI_MODEL_MTP='' COLIBRI_MODEL_DRAFTER='' COLIBRI_MODEL_DRAFTER_GB=''
     case $1 in
         bonsai-4b)
             COLIBRI_MODEL_NAME='Ternary-Bonsai-2-4B Q2_0'
@@ -79,6 +82,7 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME='Qwen3.8-27B UD-IQ2_XXS'
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-27B-GGUF
             COLIBRI_MODEL_REVISION=4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+            COLIBRI_MODEL_DRAFTER=z-lab/Qwen3.8-27B-DFlash2@50307d4c4cde6860d4eee73e2547cd786fe8e8a4 COLIBRI_MODEL_DRAFTER_GB=3.85
             COLIBRI_MODEL_GB=8.58 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=12288 COLIBRI_MODEL_RANK=30 COLIBRI_MODEL_TYPE=chat-ram
             COLIBRI_MODEL_INCLUDE='Qwen3.8-27B-UD-IQ2_XXS.gguf MTP/mtp-Qwen3.8-27B-Q4_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
             COLIBRI_MODEL_MTP=Q36_MTP ;;
@@ -98,6 +102,7 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME='Qwen3.8-27B UD-Q4_K_XL'
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-27B-GGUF
             COLIBRI_MODEL_REVISION=4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+            COLIBRI_MODEL_DRAFTER=z-lab/Qwen3.8-27B-DFlash2@50307d4c4cde6860d4eee73e2547cd786fe8e8a4 COLIBRI_MODEL_DRAFTER_GB=3.85
             COLIBRI_MODEL_GB=17.66 COLIBRI_MODEL_MIN_MIB=20480 COLIBRI_MODEL_GOOD_MIB=24576 COLIBRI_MODEL_RANK=38 COLIBRI_MODEL_TYPE=chat-ram
             COLIBRI_MODEL_INCLUDE=Qwen3.8-27B-UD-Q4_K_XL.gguf COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         qwen3-coder)
@@ -139,18 +144,21 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME='Qwen4-35B-A3B UD-Q4_K_XL'
             COLIBRI_MODEL_REPO=unsloth/Qwen4-35B-A3B-GGUF
             COLIBRI_MODEL_REVISION=3260a77d6f04ad2a5b227b1915b6a1d148140fad
+            COLIBRI_MODEL_DRAFTER=RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8 COLIBRI_MODEL_DRAFTER_GB=0.79
             COLIBRI_MODEL_GB=37.14 COLIBRI_MODEL_MIN_MIB=10240 COLIBRI_MODEL_GOOD_MIB=28672 COLIBRI_MODEL_RANK=41 COLIBRI_MODEL_TYPE=chat-ram
             COLIBRI_MODEL_INCLUDE='UD-Q4_K_XL/* mmproj-F16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         qwen4-35b-iq3)
             COLIBRI_MODEL_NAME='Qwen4-35B-A3B GSQ-RCO IQ3_XXS'
             COLIBRI_MODEL_REPO=ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF
             COLIBRI_MODEL_REVISION=59927ab1c064e8e822557d052bc92023ec7e26c3
+            COLIBRI_MODEL_DRAFTER=RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8 COLIBRI_MODEL_DRAFTER_GB=0.79
             COLIBRI_MODEL_GB=38.21 COLIBRI_MODEL_MIN_MIB=8192 COLIBRI_MODEL_GOOD_MIB=18432 COLIBRI_MODEL_RANK=40 COLIBRI_MODEL_TYPE=chat-ram
             COLIBRI_MODEL_INCLUDE='Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf mmproj-Qwen4-35B-A3B-BF16.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json ;;
         qwen38-flash-next-iq2xs)
             COLIBRI_MODEL_NAME='Qwen3.8-Flash-Next UD-IQ2_XS'
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
             COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
+            COLIBRI_MODEL_DRAFTER=incoai/Qwen3.8-Flash-Next-DFlash2@a22a1744e85c17364dcc54a6a420af7135d4c7f6 COLIBRI_MODEL_DRAFTER_GB=1.21
             COLIBRI_MODEL_GB=80.0 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=55296 COLIBRI_MODEL_RANK=44
             COLIBRI_MODEL_INCLUDE='UD-IQ2_XS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
             COLIBRI_MODEL_MTP=Q38_MTP ;;
@@ -163,6 +171,7 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME='Qwen3.8-Flash-Next UD-IQ3_XXS'
             COLIBRI_MODEL_REPO=unsloth/Qwen3.8-Flash-Next-GGUF
             COLIBRI_MODEL_REVISION=f5d175de2cf7f720d45d6064019a81fcf056e986
+            COLIBRI_MODEL_DRAFTER=incoai/Qwen3.8-Flash-Next-DFlash2@a22a1744e85c17364dcc54a6a420af7135d4c7f6 COLIBRI_MODEL_DRAFTER_GB=1.21
             COLIBRI_MODEL_GB=87.8 COLIBRI_MODEL_MIN_MIB=16384 COLIBRI_MODEL_GOOD_MIB=63488 COLIBRI_MODEL_RANK=47
             COLIBRI_MODEL_INCLUDE='UD-IQ3_XXS/* mtp-Qwen3.8-Flash-Next-Q8_0.gguf' COLIBRI_MODEL_POST=gguf_link:gguf.json
             COLIBRI_MODEL_MTP=Q38_MTP ;;
@@ -181,6 +190,7 @@ colibri_model_details() {
             COLIBRI_MODEL_NAME=Qwen3.8-Flash-Next
             COLIBRI_MODEL_REPO=Qwen/Qwen3.8-Flash-Next-FP8
             COLIBRI_MODEL_REVISION=bcd9f01ddc9cff2316eb84281bebcd5b058bddce
+            COLIBRI_MODEL_DRAFTER=incoai/Qwen3.8-Flash-Next-DFlash2@a22a1744e85c17364dcc54a6a420af7135d4c7f6 COLIBRI_MODEL_DRAFTER_GB=1.21
             COLIBRI_MODEL_GB=185.6 COLIBRI_MODEL_MIN_MIB=24576 COLIBRI_MODEL_GOOD_MIB=32768 COLIBRI_MODEL_RANK=50
             COLIBRI_MODEL_MTP=Q38_MTP ;;
         glm-5.3)

@@ -51,11 +51,17 @@ def helpers(checkout, env, script):
 def launcher_args(install_sh):
     """The llama-server arguments of the avalon-server launcher upstream's
     install.sh writes, with its shell continuations joined."""
-    m = re.search(r'exec "\$SERVER" (.*?)"\\\$@"', install_sh, re.S)
-    if not m:
+    m = re.search(r'exec "\\\$\{RUN\[@\]\}" "\$SERVER" (.*?)"\\\$@"', install_sh, re.S)
+    # The qwen3.8 branch of the installer's model table (it also has Qwen4).
+    branch = re.search(r"^    qwen3\.8\|qwen38\)\n(.*?)^        ;;", install_sh, re.S | re.M)
+    if not m or not branch:
         return None
+    model = dict(re.findall(r'\b(MAIN_GGUF|MTP_GGUF|SPEC|HF_REPO)="?([^";\n]*)"?', branch.group(1)))
     text = m.group(1).replace("\\\\\n", " ").replace("\\\n", " ")
-    return shlex.split(text)
+    # Optional parts of the launcher: images, the language fix, the draft vocabulary.
+    text = re.sub(r'"\\\$\{(DRAFT_VOCAB|VISION|LANGFIX)\[@\]\}"', " ", text)
+    text = re.sub(r"\$(MAIN_GGUF|MTP_GGUF|SPEC)\b", lambda v: model[v.group(1)], text)
+    return model["HF_REPO"], shlex.split(text)
 
 
 def pairs(args):
@@ -86,10 +92,10 @@ def main(argv):
     check(r.returncode == 0, "validate_checkout accepts the pinned checkout" + (f": {r.stderr.strip()}" if r.returncode else ""))
 
     install_sh = (root / "install.sh").read_text()
-    upstream = launcher_args(install_sh)
+    repo, upstream = launcher_args(install_sh) or (None, None)
     check(upstream is not None, "install.sh still writes the avalon-server launcher")
     env = {"AVALON_DATA_DIR": "/var/lib/avalon", "AVALON_CONFIG_DIR": "/etc/avalon", "AVALON_CONTEXT": "262144",
-           "AVALON_MTP": "true", "AVALON_MODEL_NAME": "qwen3.8-flash-next-avalon", "AVALON_PORT": "8080"}
+           "AVALON_PARALLEL": "1", "AVALON_MTP": "true", "AVALON_DRAFTER": "mtp", "AVALON_MODEL_NAME": "qwen3.8-flash-next-avalon", "AVALON_PORT": "8080"}
     ours = helpers(root, env, "server_args").stdout.split()
     if upstream:
         theirs, mine = pairs(upstream), pairs(ours)
@@ -98,18 +104,23 @@ def main(argv):
                 continue
             check(mine.get(flag) == value, f"the unit passes {flag} {value if value is not True else ''}".rstrip()
                   + " like upstream's launcher")
+        vocab = Path(mine.get("--spec-draft-vocab", "none"))
+        check(vocab.is_file() and "--spec-draft-vocab" in install_sh and 'echo "${first:-en-fr}"' in install_sh
+              and vocab.name == "en-fr.bin", "the MTP draft vocabulary is upstream's choice without a locale")
         check(Path(theirs.get("-m", "")).name == Path(mine.get("-m", "")).name,
               f"the same model file: {theirs.get('-m')}")
         check(theirs.get("-md") is not None and mine.get("-md", "").endswith("/" + theirs["-md"]),
               f"the same MTP draft head: {theirs.get('-md')}")
 
-    repo = re.search(r"^HF_REPO=(\S+)", install_sh, re.M)
-    manifest = (HERE / "avalon-weights.txt").read_text()
-    check(bool(repo) and f"https://huggingface.co/{repo.group(1)}/resolve/" in manifest,
-          f"avalon-weights.txt downloads from upstream's repository {repo.group(1) if repo else '?'}")
+    r = helpers(root, {"AVALON_DRAFTER": "dflash2"}, f"validate_checkout '{root}'")
+    check(r.returncode == 0, "the pinned checkout can draft with DFlash2 (AVALON_DRAFTER=dflash2)")
 
-    gfx = set(re.findall(r"\bgfx110[0-9]\b", re.search(r"for g in ([^;]+);", install_sh).group(1)))
-    check(gfx == {"gfx1100", "gfx1101", "gfx1102"}, f"upstream detects the RDNA 3 targets the installer accepts ({sorted(gfx)})")
+    manifest = (HERE / "avalon-weights.txt").read_text()
+    check(bool(repo) and f"https://huggingface.co/{repo}/resolve/" in manifest,
+          f"avalon-weights.txt downloads from upstream's repository {repo or '?'}")
+
+    gfx = set(re.findall(r"\bgfx[0-9a-f]+\b", re.search(r"for g in ([^;]+);", install_sh).group(1)))
+    check(gfx >= {"gfx1100", "gfx1101", "gfx1102"}, f"upstream detects the RDNA 3 targets the installer accepts ({sorted(gfx)})")
     hip = (root / "ggml/src/ggml-hip/CMakeLists.txt").read_text()
     check("AMDGPU_TARGETS" in hip and "CMAKE_HIP_ARCHITECTURES" in hip, "the HIP build still takes AMDGPU_TARGETS")
 

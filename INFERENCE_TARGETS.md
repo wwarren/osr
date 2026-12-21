@@ -70,6 +70,27 @@ hcom creates no CT. The lists live in each `provision-lxc.sh` and the router
 installer; `tests/test-repo.sh` checks that they match `upgrade-all.sh`'s
 targets. Keep this table in step with them.
 
+## DFlash2 drafting
+
+[DFlash2](https://github.com/z-lab/dflash) is a small drafter that proposes a
+block of tokens in one pass for the model to check. Each drafter is trained for
+one model. Checked in December 2026 against the source of each target's tested
+version (Maya, Basalt and Basalt-Ada: their current release or branch):
+
+| Target | DFlash2 | Turn it on | Models |
+| --- | --- | --- | --- |
+| [Strata](targets/strata/README.md) | Yes | `STRATA_DRAFTER=dflash2` | qwen, coder, unsloth, gyro, qwen4-35b-a3b; inkling-2-mini (its only drafter) |
+| [PolyStrata](targets/polystrata/README.md) | Yes | `POLYSTRATA_DRAFTER=dflash2` | qwen, coder, unsloth, gyro, qwen4, qwen4-gsq, qwen4-gsq-swift |
+| [Maya](targets/maya/README.md) | Yes | `MAYA_DRAFT=dflash2` | GLM-5.3-Flash (drafter is non-commercial) |
+| [Basalt](targets/basalt/README.md), [Basalt-Ada](targets/basalt-ada/README.md) | Yes | On when the pack holds one; Qwen4 packs with several: `BASALT_DRAFTER` / `BASALT_ADA_DRAFTER=dflash2` | Packs with a DFlash2 section |
+| [Colibri](targets/colibri/README.md#dflash2) | Yes, CUDA only | `COLIBRI_DRAFTER=dflash2` | Qwen3.8-27B, Qwen4-35B-A3B, Qwen3.8-Flash-Next |
+| [llama.cpp](targets/llamacpp/README.md#dflash2) | Yes | `LLAMA_DRAFTER=dflash2` and a drafter GGUF | Any with a drafter GGUF |
+| [Avalon](targets/avalon/README.md#dflash2) | Experimental | `AVALON_DRAFTER=dflash2` | Qwen3.8-Flash-Next |
+| [Ollama](targets/ollama/README.md#dflash2-drafting) | Yes, per model | `DRAFT` in a Modelfile | Any GGUF model with a drafter GGUF |
+| Kindi | Not for its models | | Kindi has it for Inkling 2 Mini only, which this target does not offer |
+| Xolotl | No, for its model | | DeepSeek-V4.1-Flash drafts with DSpark (`XOLOTL_DSPARK`) |
+| AirLLM | No | | |
+
 ## Provisioner questions
 
 On a terminal, the provisioners used by the main installer ask in sections and

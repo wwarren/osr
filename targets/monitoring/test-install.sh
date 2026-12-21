@@ -22,7 +22,7 @@ target=$here/install-target.sh
 
 # --- 1. Dry runs, validation, rendering ------------------------------------------------
 out=$(MONITORING_IP=192.0.2.90 bash "$target" --dry-run 2>&1) || fail 'dry run failed'
-has 'Prometheus 3.16.0, blackbox exporter 0.29.1 and ntfy 2.37.2'
+has 'Prometheus 3.17.0, blackbox exporter 0.30.0 and ntfy 2.38.4'
 has 'ntfy at http://192.0.2.90, topic osr-alerts, anonymous access denied'
 lacks 'Proxmox VE exporter'
 out=$(MONITORING_IP=192.0.2.90 NTFY_PORT=8090 PVE_API_HOST=192.0.2.1 ROUTER_TARGET=192.0.2.80:8000 bash "$target" --dry-run 2>&1) ||

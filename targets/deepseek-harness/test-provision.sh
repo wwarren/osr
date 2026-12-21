@@ -96,7 +96,7 @@ assert_contains "tagged as an OSR target" '--tags ai\;ai-tools\;osr-target\;deep
 assert_contains "the Web UI firewall source" 'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3080' "$plan"
 assert_contains "the model reaches the guest" 'DSH_MODEL=fast' "$plan"
 assert_contains "and the router address" 'DSH_ROUTER_URL=http://\<router-ct-ip\>:8000' "$plan"
-assert_contains "the pinned release by default" 'DSH_VERSION=0.2.1-rc.5' "$plan"
+assert_contains "the pinned release by default" 'DSH_VERSION=0.3.0-rc.4' "$plan"
 assert_contains "the router key goes to the deploy directory as a private file" 'router-api-key /root/deepseek-harness-deploy/router-api-key --perms 0600' "$plan"
 assert_contains "the router firewall admits the CT" 'admit 192.0.2.81 to the router API in /etc/pve/firewall/250.fw' "$plan"
 assert_contains "Honcho is off unless asked for" 'DSH_HONCHO_MCP_URL= DSH_OPEN_TERMINAL_URL= bash' "$plan"
@@ -282,7 +282,7 @@ reset_fake() {
   rm -f -- "$fake"/{integrate-calls,integrate-fail,router-cleanup,guest-args,pushed-admin-token,pushed-dsh-api-key}
   printf '[OPTIONS]\nenable: 1\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3080 -log nolog # osr-deepseek-harness\nIN ACCEPT -source 192.0.2.9/32 -p tcp -dport 22\n' > "$fake/pve/firewall/281.fw"
   printf '[OPTIONS]\nenable: 1\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 8000\n' > "$fake/pve/firewall/250.fw"
-  printf 'DSH_VERSION=0.2.1-rc.5\nDSH_MODEL=fast\nDSH_PORT=3080\n' > "$fake/settings"
+  printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\n' > "$fake/settings"
   cp "$fake/pve/firewall/281.fw" "$fake/ct.orig"; cp "$fake/pve/firewall/250.fw" "$fake/router.orig"
 }
 reconf=(env -i "PATH=$fake/bin:$PATH" "FAKE=$fake" "PVE_ETC=$fake/pve" "TMPDIR=$fake/tmp"
@@ -414,7 +414,7 @@ assert_eq "which is pushed as a file" ot-client-key-0123456789 "$(cat "$fake/pus
 assert_file_contains "the terminal firewall admits this CT" 'IN ACCEPT -source 192.0.2.81/32 -p tcp -dport 8000 -log nolog # osr-open-terminal-client deepseek-harness-281' "$fake/pve/firewall/270.fw"
 assert_file_contains "and keeps the router" '-source 192.0.2.50/32' "$fake/pve/firewall/270.fw"
 reset_fake
-printf 'DSH_VERSION=0.2.1-rc.5\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_OPEN_TERMINAL_URL=http://192.0.2.70:8000\n' > "$fake/settings"
+printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_OPEN_TERMINAL_URL=http://192.0.2.70:8000\n' > "$fake/settings"
 status=0; out=$(ot_reconf OPEN_TERMINAL_URL= 2>&1) || status=$?
 assert_eq "disconnecting succeeds" 0 "$status"
 assert_file_contains "the key is revoked" 'revoke deepseek-harness-281 --missing-ok' "$fake/terminal-calls"
@@ -474,7 +474,7 @@ assert_eq "the guest's endpoint rule stays (it runs)" 3082 "$(api_ports)"
 assert_file_contains "the router's staging directory is still removed" 'rm -rf -- /root/deepseek-harness-integration.Ab12Cd' "$fake/router-cleanup"
 assert_eq "and the local one" 0 "$(stages)"
 reset_fake
-printf 'DSH_VERSION=0.2.1-rc.5\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_API=true\nDSH_API_PORT=3082\nDSH_API_PERMISSIONS=reject\n' > "$fake/settings"
+printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_API=true\nDSH_API_PORT=3082\nDSH_API_PERMISSIONS=reject\n' > "$fake/settings"
 printf 'IN ACCEPT -source 192.0.2.50/32 -p tcp -dport 3082 -log nolog # osr-deepseek-harness-api\n' >> "$fake/pve/firewall/281.fw"
 cp "$fake/pve/firewall/281.fw" "$fake/ct.orig"
 status=0; out=$("${reconf[@]}" 2>&1) || status=$?
@@ -504,7 +504,7 @@ rm -rf -- "$fake"
 
 describe dsh_guest_dry_run
 guest=$(env DSH_ROUTER_URL=http://192.0.2.50:8000 DSH_BIND_IP=192.0.2.81 bash "$installer" --dry-run 2>&1)
-assert_contains "Node.js 24 and the pinned npm release" '@deepseek-ai/dsh@0.2.1-rc.5' "$guest"
+assert_contains "Node.js 24 and the pinned npm release" '@deepseek-ai/dsh@0.3.0-rc.4' "$guest"
 assert_contains "a rollback-guarded service" 'deepseek-harness.service on 192.0.2.81:3080; roll back on failure' "$guest"
 assert_fail "a router URL with a path is refused" env DSH_ROUTER_URL=http://192.0.2.50:8000/path DSH_BIND_IP=192.0.2.81 bash "$installer" --dry-run
 

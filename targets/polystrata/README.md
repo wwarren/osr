@@ -35,7 +35,7 @@ is downloaded.
 | --- | --- | --- |
 | Strata | `qwen` (Qwen3.8-Flash-Next), `swift` (Swift 1.5), `coder`, `unsloth`, `gyro`, `nvfp4` | `IQ2_XS`; `IQ1_M` for coder, `UD-IQ4_XS` for unsloth, `Gyro-S`, `NVFP4` |
 | PolyStrata (experimental) | `glm` (GLM 5.3 Flash), `deepseek` (DeepSeek V4 Flash), `lfm25`, `inkling`, `flint`, `kolibri`, `groot`, `qwen36` (Qwen3.6-35B-A3B), `clover`, `ornith`, `gemma4` (Gemma 4 26B-A4B), `tiel`, `minicpmv`, `ornith122` | the first size upstream lists (its own order of preference) |
-| PolyStrata (experimental) | `qwen4` (Qwen4-35B-A3B, Unsloth), `qwen4-gsq` (Qwen4-35B-A3B, GSQ-RCO) | setup's recommendation on a 32 GB PC: `UD-Q4_K_XL`, `IQ3_XXS` |
+| PolyStrata (experimental) | `qwen4` (Qwen4-35B-A3B, Unsloth), `qwen4-gsq` (Qwen4-35B-A3B, GSQ-RCO), `qwen4-gsq-swift` (Swift Qwen4-35B-A3B, GSQ-RCO) | setup's recommendation on a 32 GB PC: `UD-Q4_K_XL`, `IQ3_XXS`, `IQ3_XXS` |
 | Hy4-Flash's own | `hy4-flash` (Tencent Hy4-Flash 220B-A12B: `SQ-64`, `SQ-96`, `SQ-128`, 62 to 114 GB of RAM) | `SQ-64`; KV cache `auto` only (setup ignores `--kv`) |
 
 Upstream's notes: Qwen3.8-Flash-Next wants a 12 GB card or more; GLM 5.3
@@ -52,8 +52,8 @@ pin (its engine path is in development upstream). Inkling takes `q8_0` and
 ## Source and setup options
 
 Runs fetch the tested commit
-[`a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b`](https://github.com/simplexai-labs/PolyStrata/commit/a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b)
-(2026-12-11). `POLYSTRATA_COMMIT=<sha>` selects another commit;
+[`e61f1179faf003a65ed836edb4b111686cdbfe57`](https://github.com/simplexai-labs/PolyStrata/commit/e61f1179faf003a65ed836edb4b111686cdbfe57)
+(2026-12-21). `POLYSTRATA_COMMIT=<sha>` selects another commit;
 `POLYSTRATA_REF=<name>` (with `POLYSTRATA_COMMIT` unset) follows a branch or
 tag, and `POLYSTRATA_COMMIT=` follows `main`. Check a moving ref with
 `test-pinned-upstream.py` first ([Checks](#checks)).
@@ -123,7 +123,7 @@ passes nothing and keeps upstream's defaults:
 | `POLYSTRATA_DRAFTER` | `auto`, `mtp`, `dflash2` | Which drafter guesses: `auto` is upstream's Auto rule (DFlash2 where the engine has it for the model and card, else the draft layer); `mtp` the model's draft layer; `dflash2` the DFlash2 drafter. Not with `POLYSTRATA_MTP=off` |
 
 `dflash2` exists for qwen, gyro, unsloth and coder (the Strata engine) and for
-qwen4 and qwen4-gsq; Swift and NVFP4 have none, and the other families only
+qwen4, qwen4-gsq and qwen4-gsq-swift; Swift 1.5 and NVFP4 have none, and the other families only
 their own draft block. Upstream's model notes list DeepSeek V4 Flash, LFM2.5,
 Flint, Clover, MiniCPM-V and Kolibri as having none, so the engine guesses
 only from earlier text there and `POLYSTRATA_MTP` changes little. The installer passes `--drafter` to setup and writes the
@@ -270,7 +270,7 @@ is not copied.
 bash targets/polystrata/test-provision.sh       # dry-run plans, menus, validation
 bash targets/polystrata/test-install.sh         # end-to-end cases need root
 git init /tmp/polystrata-src && git -C /tmp/polystrata-src fetch --depth 1 \
-    https://github.com/simplexai-labs/PolyStrata.git a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
+    https://github.com/simplexai-labs/PolyStrata.git e61f1179faf003a65ed836edb4b111686cdbfe57
 git -C /tmp/polystrata-src checkout -q FETCH_HEAD
 python3 targets/polystrata/test-pinned-upstream.py /tmp/polystrata-src
 ```

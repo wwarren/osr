@@ -30,7 +30,7 @@ source <(awk '/^die\(\) \{/ { capture=1 } /^dry_run=0$/ { capture=0 } capture { 
 # --- settings validation ------------------------------------------------------
 COLIBRI_DIR=/opt/colibri COLIBRI_DATA_DIR=/var/lib/colibri COLIBRI_ETC_DIR=/etc/colibri-target \
 COLIBRI_STATE_DIR=/var/lib/colibri-target
-COLIBRI_MODEL_DIR='' COLIBRI_BACKEND=auto COLIBRI_HOST=0.0.0.0 COLIBRI_PORT=8080 COLIBRI_DASHBOARD=true COLIBRI_MTP=auto
+COLIBRI_MODEL_DIR='' COLIBRI_BACKEND=auto COLIBRI_HOST=0.0.0.0 COLIBRI_PORT=8080 COLIBRI_DASHBOARD=true COLIBRI_MTP=auto COLIBRI_DRAFTER=auto
 COLIBRI_ALLOWED_HOST=$COLIBRI_HOST
 
 ( validate_settings ) || fail 'the default settings were rejected'
@@ -61,6 +61,12 @@ for bad in yes 1 '' ON mtp; do
 done
 for good in auto on off; do ( COLIBRI_MTP="$good" validate_settings ) || fail "rejected COLIBRI_MTP=$good"; done
 pass 'COLIBRI_MTP is auto, on or off'
+for bad in mtp on DFLASH2 'dflash2 x'; do
+    if ( COLIBRI_DRAFTER="$bad" validate_settings ) 2>/dev/null; then fail "accepted COLIBRI_DRAFTER=$bad"; fi
+done
+( COLIBRI_DRAFTER=dflash2 validate_settings ) || fail 'rejected COLIBRI_DRAFTER=dflash2'
+( COLIBRI_DRAFTER=dflash2 COLIBRI_MTP=off validate_settings ) 2>/dev/null && fail 'dflash2 accepted with COLIBRI_MTP=off'
+pass 'COLIBRI_DRAFTER is auto or dflash2, the latter not with COLIBRI_MTP=off'
 
 for good in cpu vulkan cuda auto; do
     ( COLIBRI_BACKEND="$good" validate_settings ) || fail "rejected COLIBRI_BACKEND=$good"
@@ -259,6 +265,11 @@ printf 'COLIBRI_MODEL_DIR=\nCOLIBRI_BACKEND=cpu\nCOLIBRI_HOST=0.0.0.0\nCOLIBRI_P
 mtp=$( COLIBRI_MTP=on; load_settings "$tmp_root/legacy-env"; printf '%s' "$COLIBRI_MTP" )
 [[ $mtp == auto ]] || fail "a record without COLIBRI_MTP loaded as $mtp"
 pass 'COLIBRI_MTP reaches the fingerprint only when not auto; older records load as auto'
+grep -q '^drafter=' <(settings_fingerprint) && fail 'an auto drafter is in the fingerprint'
+grep -qx 'COLIBRI_DRAFTER=dflash2' <(fingerprint_env <(COLIBRI_DRAFTER=dflash2 settings_fingerprint)) || fail 'the fingerprint does not carry COLIBRI_DRAFTER'
+drafter=$( COLIBRI_DRAFTER=dflash2; load_settings "$tmp_root/legacy-env"; printf '%s' "$COLIBRI_DRAFTER" )
+[[ $drafter == auto ]] || fail "a record without COLIBRI_DRAFTER loaded as $drafter"
+pass 'COLIBRI_DRAFTER reaches the fingerprint only when not auto; older records load as auto'
 
 # mtp_env: the served catalog model's own switch, 1 for on and 0 for off;
 # nothing for auto, an empty directory, a model placed by hand or a catalog
@@ -296,6 +307,32 @@ MANIFEST
     check glm-5.2 off 'DRAFT=0'
     check qwen38-27b off ''
     check qwen36-35b on ''
+    # COLIBRI_DRAFTER=dflash2: COLI_DFLASH once the drafter is here, in the MTP
+    # switch's place, on CUDA and for a model the catalog has a drafter for.
+    df2() {  # df2 ID BACKEND EXPECTED
+        local got
+        manifest "$1"
+        got=$(COLIBRI_DRAFTER=dflash2 COLIBRI_MTP=on colibri_backend=$2; mtp_env; drafter_env)
+        [[ $got == "$3" ]] || fail "dflash2 on $1 ($2) wrote '$got', not '$3'"
+    }
+    df2 qwen38-27b-iq2 cuda ''
+    for id in qwen38-27b-iq2 qwen4-35b qwen38-flash-next; do
+        dir=$(drafter_dir "$id") || fail "no drafter for $id"
+        [[ $dir =~ ^$COLIBRI_DATA_DIR/drafters/[A-Za-z0-9._-]+-[0-9a-f]{40}$ ]] || fail "drafter dir: $dir"
+        mkdir -p "$dir"; : > "$dir/config.json"; : > "$dir/model.safetensors"
+        df2 "$id" cuda "COLI_DFLASH=$dir"
+    done
+    df2 qwen38-27b-iq2 vulkan 'Q36_MTP=1'
+    df2 bonsai-27b cuda 'Q36_MTP=1'
+    df2 qwen36-35b cuda ''
+    out=$(COLIBRI_DRAFTER=dflash2 colibri_backend=cuda; mtp_note 2>&1)
+    [[ $out == *'has no DFlash2 drafter for it'* ]] || fail "no note for a model without a drafter: $out"
+    manifest qwen4-35b
+    out=$(COLIBRI_DRAFTER=dflash2 colibri_backend=vulkan; mtp_note 2>&1)
+    [[ $out == *'on CUDA only, and this build is vulkan'* ]] || fail "no note for vulkan: $out"
+    [[ -z $(COLIBRI_DRAFTER=dflash2 colibri_backend=cuda; mtp_note 2>&1) ]] || fail 'a note for a model with a drafter'
+    [[ -z $(COLIBRI_DRAFTER=auto colibri_backend=cuda; drafter_env) ]] || fail 'auto set COLI_DFLASH'
+    manifest qwen36-35b
     out=$(COLIBRI_MTP=on mtp_note 2>&1)
     [[ $out == *'COLIBRI_MTP=on does not reach'* ]] || fail "no note for a model without a switch: $out"
     manifest glm-5.2

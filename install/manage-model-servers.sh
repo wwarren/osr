@@ -289,7 +289,7 @@ Examples (one or more for every command and option):
 
   Maintenance
     manage-model-servers.sh set-webui-version
-    manage-model-servers.sh set-webui-version 0.13.4 --apply
+    manage-model-servers.sh set-webui-version 0.14.3 --apply
     manage-model-servers.sh set-webui-version latest --apply
     manage-model-servers.sh clear-lock
     manage-model-servers.sh clear-lock --force
@@ -482,7 +482,7 @@ detect_server_kind() {
       # tells it apart. Its Qwen3.8-Flash-Next families answer exactly like
       # Strata, and Qwen3.6-35B-A3B has the id Strata's own qwen36-strata
       # gives it: those are registered as polystrata:// by name.
-      if [[ "$body" =~ \"model\"[[:space:]]*:[[:space:]]*\"(glm-5\.3-flash|deepseek-v4-flash|lfm2\.5-24b-a2b|inkling-2-mini|flint-40b-a2\.5b|kolibri-1|groot-19b-a3b-[0-9]+|clover-35b-a3b-preview|ornith-1\.5-35b-a3b|gemma-4-26b-a4b|tiel-coder-35b-a3b|minicpm-v-4\.7-35b-a3b|ornith-1\.5-122b|qwen3\.8-flash-next-gyro|qwen3\.8-flash-next-nvfp4)- ]]; then
+      if [[ "$body" =~ \"model\"[[:space:]]*:[[:space:]]*\"(glm-5\.3-flash|deepseek-v4-flash|lfm2\.5-24b-a2b|inkling-2-mini|flint-40b-a2\.5b|kolibri-1|groot-19b-a3b-[0-9]+|clover-35b-a3b-preview|ornith-1\.5-35b-a3b|gemma-4-26b-a4b|tiel-coder-35b-a3b|minicpm-v-4\.7-35b-a3b|swift-qwen4-35b-a3b-gsq-rco|ornith-1\.5-122b|qwen3\.8-flash-next-gyro|qwen3\.8-flash-next-nvfp4)- ]]; then
         echo polystrata; return 0
       fi
       # Xolotl serves through Strata's server; its DeepSeek-V4 engine (a model
@@ -602,7 +602,7 @@ resolve_server() {
 # Keys that must never be written to the version-controlled env file.
 secret_keys() {
   local k
-  printf '%s\n' GITEA_DEPLOY_TOKEN MATTERMOST_WEBHOOK_URL ROUTER_API_KEY OPENAI_API_KEYS \
+  printf '%s\n' GITEA_DEPLOY_TOKEN MATTERMOST_WEBHOOK_URL ROUTER_API_KEY OPENAI_API_KEYS LITELLM_MASTER_KEY \
     OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY FREELLMAPI_API_KEY
   for k in $(server_kinds); do kind_field "$k" key; done
 }
@@ -701,6 +701,15 @@ migrate_secrets() {
     note "  They may still be in the repo's git history. Rotate any exposed"
     note "  provider API keys, deploy tokens or webhooks if the repo was pushed."
   fi
+}
+
+# ensure_litellm_key: LiteLLM refuses to start without a master key. Make one in
+# the secrets file, which its unit and the router's load; the router sends it.
+ensure_litellm_key() {
+  $DRY_RUN && return 0
+  [[ -z "$(kv_get "$SECRETS_FILE" LITELLM_MASTER_KEY)" ]] || return 0
+  env_set LITELLM_MASTER_KEY "sk-$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  note "Made a key for the local LiteLLM (LITELLM_MASTER_KEY in ${SECRETS_FILE})."
 }
 
 # ini_get FILE SECTION KEY: the value of KEY in [SECTION], or nothing.
@@ -1141,7 +1150,7 @@ if rows:
 # router_settings.model_group_retry_policy for litellm_config.yaml, from the
 # same "<model_name> <signature>" lines. Kindi serves one request at a time and
 # upstream asks for one retry at most: no retry after a timeout (Kindi may
-# still be reading the prompt), one after a 429. LiteLLM 1.75 does not read
+# still be reading the prompt), one after a 429. LiteLLM 1.75 did not read
 # InternalServerErrorRetries, so the router caps every other error at one retry
 # with x-litellm-num-retries: 1 on requests for these tiers. Policies for other
 # current tiers are kept, block or flow style. The marker lets removal discard
@@ -2096,6 +2105,25 @@ litellm_install() {
   return "$rc"
 }
 
+# Before an upgrade changes the LiteLLM venv: keep the old one beside it, as hard
+# links (pip replaces files, it does not write into them), for a rollback.
+litellm_keep_venv() {
+  local venv="${LITELLM_DIR}/venv"
+  rm -rf -- "${venv}.prev"
+  [[ -x "${venv}/bin/pip" ]] || return 0
+  cp -al -- "$venv" "${venv}.prev" 2>/dev/null || { rm -rf -- "${venv}.prev"; cp -a -- "$venv" "${venv}.prev"; } || {
+    rm -rf -- "${venv}.prev"
+    note "  WARNING: could not keep the previous LiteLLM venv; a rollback cannot restore it."
+  }
+}
+
+# Put the kept venv back; fails when there is none.
+litellm_restore_venv() {
+  local venv="${LITELLM_DIR}/venv"
+  [[ -d "${venv}.prev" ]] || return 1
+  rm -rf -- "$venv" && mv -- "${venv}.prev" "$venv"
+}
+
 # Give everyone read (and traverse/execute where set) access to a venv, and let
 # them traverse its parent. Venvs hold no secrets; the service accounts need this.
 venv_make_readable() {
@@ -2377,7 +2405,7 @@ affected_services() {
     fi
   done < <(apply_map)
   if [[ "$(secrets_fingerprint)" != "$(cat "${ROUTER_DIR}/.secrets.applied" 2>/dev/null)" ]]; then
-    want[osr-router]=1; want[osr-monitor]=1; want[open-webui]=1
+    want[litellm-proxy]=1; want[osr-router]=1; want[osr-monitor]=1; want[open-webui]=1
   fi
   for svc in "${SERVICES[@]}"; do
     systemctl is-active --quiet "${svc}.service" 2>/dev/null || want[$svc]=1
@@ -2626,6 +2654,9 @@ cmd_apply() {
     return 1
   fi
 
+  # An interrupted apply may have left the venv of the one before it.
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
+  ensure_litellm_key
   mapfile -t affected < <(affected_services)
   local budget_before="" budget_after=""
   [[ ! -f "${ROUTER_DIR}/router.ini" ]] ||
@@ -2656,11 +2687,16 @@ cmd_apply() {
   # extra, which crash-loops. Build its own venv before the unit is restarted.
   if ! litellm_venv_ok; then
     echo "LiteLLM venv missing or out of date; installing into ${LITELLM_DIR}/venv..."
+    litellm_keep_venv
     if litellm_install && litellm_venv_ok; then
       echo "  installed litellm $(litellm_installed_version)"
       affected+=(litellm-proxy)
     else
-      note "  WARNING: LiteLLM install failed; litellm-proxy will not start."
+      if litellm_restore_venv; then
+        note "  WARNING: LiteLLM install failed; the previous version was kept."
+      else
+        note "  WARNING: LiteLLM install failed; litellm-proxy will not start."
+      fi
     fi
   fi
 
@@ -2726,6 +2762,11 @@ cmd_apply() {
         systemctl stop "${pair#*=}.service" >/dev/null 2>&1 || true
       done
       restore_runtime "$snapshot"
+      if litellm_restore_venv; then note "  Restored the previous LiteLLM venv."; fi
+      # A router from before LiteLLM had a key does not send one.
+      if ! grep -q LITELLM_MASTER_KEY "${ROUTER_DIR}/router.py" 2>/dev/null; then
+        kv_del "$SECRETS_FILE" LITELLM_MASTER_KEY
+      fi
       # A renamed account is not renamed back: point the restored units at it.
       if $ACCOUNT_RENAMED; then
         sed -i -e "s/^User=${LEGACY_ACCOUNT}\$/User=${SERVICE_USER}/" -e "s/^Group=${LEGACY_ACCOUNT}\$/Group=${SERVICE_USER}/" \
@@ -2751,7 +2792,7 @@ cmd_apply() {
       else
         note "Rolled back the files, but a service is still unhealthy — check it by hand."
       fi
-      note "  The LiteLLM venv is not rolled back. The repo still holds the new config;"
+      note "  The repo still holds the new config;"
       note "  fix it (or git revert) and run apply again."
       return 1
     fi
@@ -2768,6 +2809,7 @@ cmd_apply() {
   else
     echo "No service is affected by this change; nothing restarted."
   fi
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
   secrets_fingerprint > "${ROUTER_DIR}/.secrets.applied"
   sync_metrics_key
   kindi_budget_note "$budget_before" "$budget_after"

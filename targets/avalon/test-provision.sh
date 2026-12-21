@@ -139,6 +139,10 @@ reject 'AVALON_CUDA_VERSION' "${cuda[@]}" AVALON_CUDA_VERSION=12.2
 reject 'AVALON_CONTEXT' AVALON_CONTEXT=1000
 reject 'AVALON_CONTEXT' AVALON_CONTEXT=524288
 reject 'AVALON_MTP' AVALON_MTP=yes
+reject 'AVALON_DRAFTER must be mtp or dflash2' AVALON_DRAFTER=eagle
+reject 'needs speculative decoding' AVALON_MTP=false AVALON_DRAFTER=dflash2
+plan AVALON_DRAFTER=dflash2
+has 'AVALON_DRAFTER=dflash2'; has 'DFlash2 drafter (experimental)'
 reject 'AVALON_MODEL_NAME' AVALON_MODEL_NAME='Qwen Avalon'
 reject 'AVALON_READY_TIMEOUT' AVALON_READY_TIMEOUT=0
 reject 'VLAN_TAG' VLAN_TAG=5000

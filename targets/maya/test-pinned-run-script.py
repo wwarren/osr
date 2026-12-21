@@ -25,11 +25,11 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 
-PIN = "a4e1ff087a4097a73713336df5912d03a1453c46"   # v1.1.15
+PIN = "48e7fc22b7821641eaef1f323f15aa414a63a418"   # v1.2.35
 HERE = Path(__file__).resolve().parent
 
 
@@ -64,6 +64,11 @@ def select_run_script(log_line, maya_dir):
 
 def check_update_switch(source, repo):
     """Exercise the upstream updater with network and Git forbidden."""
+    # update.py imports serve/repo_identity.py: load it from the fetched commit
+    # (CI fetches without a checkout).
+    package, identity = ModuleType("serve"), ModuleType("serve.repo_identity")
+    sys.modules.update({"serve": package, "serve.repo_identity": identity})
+    exec(compile(git(repo, "show", "FETCH_HEAD:serve/repo_identity.py"), "pinned repo_identity.py", "exec"), identity.__dict__)
     namespace = {"__file__": str(repo / "serve" / "update.py"),
                  "__name__": "pinned_maya_update"}
     exec(compile(source, "pinned update.py", "exec"), namespace)
@@ -77,6 +82,7 @@ def check_update_switch(source, repo):
             patch.dict(namespace, {"git": forbidden}):
         updater = updater_type("1.0.0", root=repo)
         updater._fetch_latest = forbidden
+        updater._get_origin_url = lambda refresh=False: None   # a local git config read, shown in the page
         info = updater.check(force=True)
         assert not info["enabled"] and not info["can_update"] and not info["newer"], info
         try:
@@ -130,7 +136,7 @@ def main():
         # 2. The line setup prints for it, through setup.py's ok() format,
         #    must be what select_run_script picks.
         assert 'say(f"  [ok] {msg}")' in setup, "setup.py ok() format changed"
-        assert 'ok(f"start script: {write_run_script(cfg_path, port)}")' in maya, \
+        assert """ok(f"start script: {write_run_script(cfg_path, cfg['port'])}")""" in maya, \
             "maya.py no longer prints the start script path this way"
         result = select_run_script(f"  [ok] start script: {script}", root)
         assert result.returncode == 0 and result.stdout == str(script), result.stderr
@@ -146,7 +152,7 @@ def main():
 
     # 4. A --yes --no-start setup writes the launcher and is not held up.
     written = maya.index("cfg_path = write_config(")
-    assert maya.index("not a.yes and\n             not a.no_start)", written) > written
+    assert maya.index("and not a.yes and not a.no_start)", written) > written
     assert maya.index("if cfg_path is None or a.no_start:", written) > written
 
     # 5. The update switch maya.service relies on.
@@ -154,8 +160,9 @@ def main():
     service = (HERE / "maya.service").read_text(encoding="utf-8")
     assert "\nEnvironment=MAYA_UPDATE_CHECK=0\n" in service
 
-    # 6. /v1/models is empty while the engine is down.
-    assert '"data": [model] if loaded else []' in server
+    # 6. /v1/models is empty while the engine is down (it lists a model someone
+    #    unloaded on purpose: the next request loads it again).
+    assert '"data": [model] if loaded or svc.unloaded else []' in server
 
     print(f"PASS Maya {PIN}: launcher line, setup options, update switch and model list match")
 

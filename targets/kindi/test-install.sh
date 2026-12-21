@@ -40,7 +40,7 @@ make_fixture() {
     } > "$dir/kindi/config.py"
     for key in convert verify serve fast-head; do printf 's = sub.add_parser("%s", help="")\n' "$key"; done > "$dir/kindi/__main__.py"
     printf '%s\n' 'return {"ok": True, "kindi": __version__}' \
-        'return {"data": [{"id": model_id, "owned_by": "kindi", "context_length": K.eng.ctx}]}' > "$dir/kindi/server.py"
+        'return {"data": [{"id": model_id, "owned_by": "kindi", "context_length": ctx}]}' > "$dir/kindi/server.py"
     printf 'PACK_FORMAT = 1\n' > "$dir/kindi/convert.py"
     for var in KINDI_DEVICE KINDI_CARDS KINDI_BLOCKING_SYNC KINDI_DENSE_SPACING KINDI_TC KINDI_FD KINDI_ATT_TC \
                KINDI_CKPT_VRAM KINDI_SPEC KINDI_SPEC_K KINDI_SPEC_PACK KINDI_SPEC_WINDOW KINDI_TC_TMAX \
@@ -163,7 +163,7 @@ for line in KINDI_CARDS=1 KINDI_TC=1 KINDI_FD=1 KINDI_ATT_TC=1 KINDI_SPEC=auto K
             LD_LIBRARY_PATH=/usr/local/cuda-10.2/lib64 KINDI_CPU_CACHE=/var/lib/kindi/.cache/kindi; do
     grep -qx -- "$line" <<< "$env_out" || fail "tc engine env lacks $line: $env_out"
 done
-grep -q KINDI_BLOCKING_SYNC <<< "$env_out" && fail 'tc keeps blocking sync on'
+grep -qx KINDI_BLOCKING_SYNC=1 <<< "$env_out" || fail 'tc keeps blocking sync on'
 KINDI_PROFILE=pascal8
 env_out=$(engine_env)
 grep -qx KINDI_BLOCKING_SYNC=0 <<< "$env_out" && grep -qx KINDI_CARDS=1 <<< "$env_out" || fail "pascal8 env: $env_out"
@@ -354,7 +354,7 @@ case \$url in
     */health)
         [[ \${FAKE_READY:-1} == 1 ]] || exit 7
         name=\$(sed -n 's/^model_name = //p' "\$conf"); ctx=\$(sed -n 's/^ctx = //p' "\$conf")
-        printf '{"ok": true, "kindi": "0.4.0", "model": "%s", "ctx": %s}\n' "\${FAKE_MODEL:-\$name}" "\${FAKE_SERVED_CTX:-\$ctx}" ;;
+        printf '{"ok": true, "kindi": "1.2.1", "model": "%s", "ctx": %s}\n' "\${FAKE_MODEL:-\$name}" "\${FAKE_SERVED_CTX:-\$ctx}" ;;
     */v1/models)
         name=\$(sed -n 's/^model_name = //p' "\$conf")
         printf '{"object":"list","data":[{"id":"%s","owned_by":"kindi"}]}\n' "\${FAKE_MODEL:-\$name}" ;;

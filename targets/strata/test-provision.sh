@@ -177,7 +177,7 @@ has 'KV cache (int8, k8v4 or q4_0) [int8]:'
 # and no message cache (a Flash-Next engine setting).
 ask '12\n\n\n'
 has '== Strata qwen4-35b-a3b size =='
-has '13) GSQ-RCO-IQ3_S - about 39 GB of RAM'
+has '14) GSQ-RCO-IQ3_S - about 39 GB of RAM'
 has 'KV cache (auto, int8, k8v4, q4_0, fp8, fp16) [auto]:'
 lacks 'Message cache for agents'
 has 'STRATA_FAMILY=qwen4-35b-a3b'; has 'STRATA_MODEL=Compact'; has 'STRATA_KV=auto'; has 'STRATA_MESSAGE_CACHE=false'
@@ -188,7 +188,7 @@ lacks 'KV cache ('
 has 'STRATA_MODEL=SQ-96'; has 'STRATA_KV=auto'
 plan STRATA_FAMILY=qwen4-35b-a3b
 has 'STRATA_FAMILY=qwen4-35b-a3b'; has 'STRATA_MODEL=Compact'; has 'STRATA_KV=auto'; has 'STRATA_MESSAGE_CACHE=false'
-has 'qwen4-35b-a3b Compact (Qwen4-35B-A3B), about 24 GB of RAM'
+has 'qwen4-35b-a3b Compact (Qwen4-35B-A3B), about 27 GB of RAM'
 lacks 'Warning:'
 plan STRATA_FAMILY=qwen36 STRATA_KV=fp8
 has 'STRATA_MODEL=UD-Q4_K_XL'; has 'STRATA_KV=fp8'
@@ -214,6 +214,8 @@ plan
 has 'STRATA_MTP=auto'; has 'STRATA_DRAFTER=auto'; has 'draft layer auto, drafter auto'
 plan STRATA_MTP=off
 has 'STRATA_MTP=off'; has 'draft layer off, drafter auto'
+plan STRATA_FAMILY=qwen4-35b-a3b STRATA_DRAFTER=dflash2
+has 'STRATA_DRAFTER=dflash2'
 plan STRATA_DRAFTER=dflash2
 has 'STRATA_DRAFTER=dflash2'
 plan STRATA_FAMILY=hy4-flash STRATA_DRAFTER=dfly2
@@ -292,7 +294,7 @@ has '[--kv k8v4]'
 if output=$(env -i "PATH=$PATH" STRATA_KV=q8 bash "$guest" --dry-run 2>&1); then
     printf 'FAIL accepted STRATA_KV=q8\n' >&2; exit 1
 fi
-has 'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8'
+has 'STRATA_KV must be one of: int8 auto k8v4 q4_0 fp16 fp8 k8v8 bf16 q8_0'
 passed=$((passed + 1))
 
 output=$(env -i "PATH=$PATH" STRATA_FAMILY=qwen4-35b-a3b bash "$guest" --dry-run 2>&1)

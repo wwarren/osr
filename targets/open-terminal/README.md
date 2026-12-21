@@ -8,13 +8,13 @@ CT (Hermes, OpenClaw, DeepSeek Harness) connected to it, works in its own
 open-terminal process under its own Linux account, with its own files,
 processes, `/tmp`, key and resource limits.
 
-It installs upstream tag `v0.17.21`, verified against reviewed commit
-`94dc0047adc924eb73cbd367afba7f8d6b41a549`, into a venv built from a
-hash-locked `requirements.lock`. That is the first release with everything
-Open WebUI 0.13.4 (the router's pin) asks of a terminal: v0.17.21 lets a
-Claude Code chat continue from an earlier reply, which 0.13.4 needs to
-regenerate or edit an earlier message there (with v0.17.20 it stops with
-"Update Open Terminal to regenerate or edit earlier messages in this chat").
+It installs upstream tag `v0.19.4`, verified against reviewed commit
+`bb4ebff96d1dd9627476f4df1f081ad017de6305`, into a venv built from a
+hash-locked `requirements.lock`. Open WebUI 0.14.3 (the router's pin) needs
+v0.19.4 or newer for all its terminal features, 0.13.4 needs v0.17.21. The
+`owui` command (programs in the terminal acting as the Open WebUI user) needs
+a tunnel (`/tunnel`) the gateway does not pass on, so it stays unavailable;
+Open WebUI's "Open WebUI Access" for the machine is off by default too.
 Besides the terminal itself, Open WebUI's process list and live command
 output, file and port events, system info, notebooks and coding-agent chats
 reach each user's workspace through
@@ -82,13 +82,13 @@ internal API is plain HTTP, so keep the network trusted.
 ## Prerequisites
 
 - A running Open WebUI from this repository with the Open Terminal
-  integration (the pinned 0.13.4, or 0.12.4), either a CT on this Proxmox node or
+  integration (the pinned 0.14.3, or 0.12.4 to 0.13.4), either a CT on this Proxmox node or
   any LXC/VM `root` on this node can reach over SSH.
 - Root on the Proxmox node for the terminal CT, a free CT ID, a downloaded
   Debian 12/13 amd64 template, `rootdir` storage and a static IPv4 address
   reachable from the router.
 - An **Open WebUI admin API key** (Settings → Account; enable API keys in Admin
-  Settings → Authentication) or an admin session JWT. It is prompted for
+  Settings → Authentication). It is prompted for
   without echo, or read from `OPENWEBUI_ADMIN_TOKEN`, which is removed from the
   environment at once; temporary copies are deleted after use. The admin API
   is used so other terminal connections are preserved.

@@ -422,6 +422,32 @@ rerun:
 pct exec <id> -- env COLIBRI_MTP=off bash /root/colibri-target-deploy/install-target.sh
 ```
 
+### DFlash2
+
+`COLIBRI_DRAFTER=dflash2` drafts with a DFlash2 drafter in the MTP head's
+place (colibri's `COLI_DFLASH`): a small model that proposes a block of up to
+7 tokens in one pass. It runs on the **CUDA** backend only, for these models,
+each with its drafter pinned to a commit (all Apache 2.0):
+
+| Models | Drafter | Download |
+| --- | --- | --- |
+| qwen38-27b, qwen38-27b-iq2 | `z-lab/Qwen3.8-27B-DFlash2` | 3.85 GB |
+| qwen4-35b, qwen4-35b-iq3 | `RadixArk/Qwen4-35B-A3B-Dflash2` | 0.79 GB |
+| the three qwen38-flash-next | `incoai/Qwen3.8-Flash-Next-DFlash2` | 1.21 GB |
+
+```bash
+pct exec <id> -- env COLIBRI_DRAFTER=dflash2 bash /root/colibri-target-deploy/install-target.sh
+```
+
+By colibri's measurements it helps most on Qwen3.8-27B and Qwen4-35B-A3B
+writing code; on Qwen3.8-Flash-Next the MTP head is level or ahead. The drafter
+is downloaded to `/var/lib/colibri/drafters/` before the service is stopped,
+follows a model change (`--model`), and is deleted when no longer used
+(`COLIBRI_DRAFTER=auto`). It needs VRAM of its own; when it does not fit, or
+the engine's CUDA chain is not up, colibri says so in a `[dflash]` log line and
+starts without it. The provisioner refuses it for other models and
+GPUs; an installed CT notes that it is not used. Not with `COLIBRI_MTP=off`.
+
 ## Upgrade
 
 `tools/upgrade-all.sh` upgrades the CT (it finds it by its `osr-target` and

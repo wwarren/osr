@@ -73,7 +73,7 @@ check success 'DHCP omits a static gateway' create IP_CIDR=dhcp GATEWAY=
 check success 'explicit GPU paths and CUDA fleet architectures' create CUDA_ARCHITECTURES='86;89;120'
 check success 'install plan includes required model settings' install LLAMA_CPP_REF=b9999 MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
 check success 'install permits the default release without an override' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
-check success 'install permits a full commit override' install LLAMA_CPP_REF=7fe450e19305b828c199d602c23a8337aaa1f03b MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
+check success 'install permits a full commit override' install LLAMA_CPP_REF=7b923e60af99239b876f33c192b736623ab573cf MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
 check success 'CUDA install accepts an intentional all-layers override' install GPU_LAYERS=all MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
 check success 'CPU install skips the NVIDIA user-space helper' install BACKEND=cpu GPU_DEVICES= GPU_LAYERS=0 MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf
 check success 'install URL-only source is forwarded to the noninteractive guest' install-url MODEL_ALIAS=llama3.1:8b MODEL_DOWNLOAD_URL=https://huggingface.co/org/repo/resolve/main/model.gguf?download=true
@@ -92,7 +92,7 @@ check failure 'CUDA requires explicit devices' create GPU_DEVICES=
 check failure 'duplicate devices rejected' create GPU_DEVICES='/dev/nvidia0 /dev/nvidia0'
 check success 'stale model settings do not block CT-only provisioning' default MODEL_ALIAS=llama MODEL_PATH=/models/../model.gguf LLAMA_CPP_REF=main
 check failure 'LLAMA_MTP must be auto, on or off' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_MTP=yes
-check failure 'LLAMA_DRAFTER must be auto, mtp or draft' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFTER=eagle
+check failure 'LLAMA_DRAFTER must be auto, mtp, draft or dflash2' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFTER=eagle
 check failure 'a drafter needs LLAMA_MTP on or auto' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_MTP=off LLAMA_DRAFTER=mtp
 check failure 'LLAMA_DRAFT_MODEL must be an absolute .gguf path' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFT_MODEL=../draft.gguf
 check failure 'LLAMA_DRAFT_MODEL_URL must be a Hugging Face GGUF URL' install MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf LLAMA_DRAFT_MODEL_URL=https://example.com/draft.gguf

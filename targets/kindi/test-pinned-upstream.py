@@ -131,6 +131,8 @@ def main(checkout):
             line = line.split("#", 1)[0].strip()
             if "==" in line:
                 ours.add(line)
+    # torch is for the qwen engines' second venv, which this target does not serve.
+    upstream_pins = {p for p in upstream_pins if not p.startswith("torch==")}
     missing = {p for p in upstream_pins if p.lower() not in {o.lower() for o in ours}}
     check(not missing and upstream_pins, f"requirements-*.in pins what docker/Dockerfile installs ({len(upstream_pins)}){': missing ' + ' '.join(sorted(missing)) if missing else ''}")
 
@@ -141,13 +143,13 @@ def main(checkout):
             (r'"\$c" -ge 61 \] && \[ "\$V" -ge 7500 \]; then echo pascal8', "pascal8: sm_61+, 7500 MiB+"),
             (r'"\$c" -eq 60 \] && \[ "\$V" -ge 12000 \]; then echo p100', "p100: sm_60, 12000 MiB+"),
             (r'"\$c" -lt 50 \]; then echo kepler', "kepler: below sm_50"),
-            (r'tc\|pascal8\) echo "27b ', "tc and pascal8 take the 27B first"),
+            (r'tc\|pascal8\) if \[ "\$V" -ge 5800 \]; then echo "27b .*?else echo "27b ', "tc and pascal8 take the 27B first"),
             (r'kepler\) if \[ "\$V" -ge 11000 \]; then echo "27b .*?elif \[ "\$V" -ge 3800 \]; then echo "9b .*?elif \[ "\$V" -ge 1900 \]; then echo "4b', "Kepler: 27B from 11000, 9B from 3800, 4B from 1900 MiB"),
             (r'tc\) C=\$\{CTX/auto/131072\}', "tc asks for 131072 tokens"),
             (r'pascal8\) C=\$\{CTX/auto/65536\}', "pascal8 asks for 65536 tokens"),
             (r'PROFILE=nanbeige; C=\$\{CTX/auto/16384\}', "Nanbeige asks for 16384 tokens"),
             (r'C=\$\{CTX/auto/23808\}', "the 4B on a 2 GB Kepler card asks for 23808 tokens"),
-            (r'\[ "\$PROFILE" = tc \] \|\| ENV\+=\(-e KINDI_BLOCKING_SYNC=0\)', "blocking sync stays on only for tc"),
+            (r'if \[ "\$PROFILE" = tc \]; then ENV\+=\(-e KINDI_BLOCKING_SYNC=1\); else ENV\+=\(-e KINDI_BLOCKING_SYNC=0\); fi', "blocking sync is on for tc and off for the others"),
             (r'nanbeige\) echo "nanbeige-33b-iq3"', "Nanbeige's model id"),
             (r'\*\) echo "bonsai2-\$1"', "the Bonsai model ids"),
     ):
@@ -162,7 +164,8 @@ def main(checkout):
           "/health is public and gives ok, the kindi version, the model id and the context")
     models = re.search(r'@app\.get\("/v1/models"\)(.*?)@app\.', server, re.S)
     check(models is not None and "_auth(request)" in models.group(1) and '"owned_by": "kindi"' in models.group(1)
-          and '"context_length": K.eng.ctx' in models.group(1) and '"id": model_id' in models.group(1),
+          and "ctx = K.eng.ctx" in models.group(1) and '"context_length": ctx' in models.group(1)
+          and "ids = [model_id]" in models.group(1) and '"id": i' in models.group(1),
           "/v1/models needs the key and lists the model id, owned_by kindi, with its context_length")
     check('request.headers.get("authorization", "") == "Bearer " + key' in server,
           "the API key is a bearer token")
@@ -170,8 +173,8 @@ def main(checkout):
     # they reopen Kindi when /health shows it idle, or busy with a request that
     # began later (busy.elapsed_s from that request's own start). It also
     # relies on Kindi stopping a request whose client went away.
-    check(health is not None and '"busy": busy' in health.group(1)
-          and re.search(r'"elapsed_s": round\(time\.time\(\) - b\["started"\]\)', health.group(1)) is not None,
+    check(health is not None and '"busy": busy' in health.group(1) and "_busy(v.busy)" in health.group(1)
+          and re.search(r'def _busy\(b\):.*?"elapsed_s": round\(time\.time\(\) - b\["started"\]\)', server, re.S) is not None,
           "/health reports busy, with elapsed_s since the current request started")
     engine = "\n".join(p.read_text(errors="replace") for p in (checkout / "kindi").glob("*.py"))
     starts = [engine[m.start():m.start() + 200] for m in re.finditer(r"busy\.update\(active=True", engine)]

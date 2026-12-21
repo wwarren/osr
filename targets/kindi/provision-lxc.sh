@@ -28,7 +28,7 @@ Required: TEMPLATE (a downloaded Debian 12/13 or Ubuntu
 dhcp). GATEWAY is required for a static address.
 
 GPU: any NVIDIA card of compute capability 3.0 (Kepler) or newer that the
-host's driver lists. Kindi 0.4.0 runs the Ternary-Bonsai-2 2B on a 1 GB Quadro
+host's driver lists. Kindi 1.2.1 runs the Ternary-Bonsai-2 2B on a 1 GB Quadro
 K420 up to the 27B on an 8 GB card or larger. Kepler cards need the host on the
 NVIDIA 470 driver; Maxwell to Volta need branch 580 or older; CUDA 10.2 needs
 440.33 or newer. KINDI_BACKEND=auto picks cuda when GPU_DEVICES names an NVIDIA

@@ -83,13 +83,13 @@ Reruns, with or without --upgrade, keep the settings of the existing installatio
 (installed-env, or the installed-settings fingerprint when that is lost); explicit, non-empty
 environment values override them. A fresh install uses the defaults below.
 
-Environment: POLYSTRATA_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b (tested default),
+Environment: POLYSTRATA_COMMIT=e61f1179faf003a65ed836edb4b111686cdbfe57 (tested default),
 POLYSTRATA_REF=<branch or tag> (follow it when no commit is set); POLYSTRATA_COMMIT=
 explicitly follows main,
 POLYSTRATA_FAMILY=qwen (any family the checkout's setup.sh lists: qwen, swift,
 coder, unsloth, gyro, nvfp4 on the Strata engine; glm, deepseek, lfm25, inkling,
 flint, kolibri, groot, qwen36, clover, ornith, gemma4, tiel, minicpmv, ornith122,
-qwen4, qwen4-gsq on PolyStrata's experimental engine; hy4-flash on its own),
+qwen4, qwen4-gsq, qwen4-gsq-swift on PolyStrata's experimental engine; hy4-flash on its own),
 POLYSTRATA_MODEL=<the family's default in
 families.sh, e.g. IQ2_XS for qwen>, POLYSTRATA_CONTEXT=65536,
 POLYSTRATA_PARALLEL=1 (concurrent requests; requires checkout --parallel above 1),
@@ -107,7 +107,7 @@ VRAM for the expert cache and skips its download, at the price of speed; on
 turns it back on, also after an earlier off),
 POLYSTRATA_DRAFTER=auto (which drafter guesses ahead: auto is upstream's Auto
 rule; mtp the draft layer; dflash2 the DFlash2 drafter, for qwen, gyro,
-unsloth, coder, qwen4 and qwen4-gsq only. Written to the run config's
+unsloth, coder, qwen4, qwen4-gsq and qwen4-gsq-swift only. Written to the run config's
 "drafting" key; a DFlash2 drafter setup does not fetch itself is fetched with
 upstream's `strata drafting fetch`. Not with POLYSTRATA_MTP=off),
 POLYSTRATA_VISION=no, POLYSTRATA_PORT=8080, POLYSTRATA_READY_TIMEOUT=900 (seconds),
@@ -1088,7 +1088,7 @@ fi
 # A fresh invocation without a commit or ref uses the tested source. An
 # explicit ref, or an explicitly empty commit, keeps branch-based upgrades
 # available without silently following an upstream change by default.
-POLYSTRATA_DEFAULT_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
+POLYSTRATA_DEFAULT_COMMIT=e61f1179faf003a65ed836edb4b111686cdbfe57
 if [[ ! ${POLYSTRATA_COMMIT+x} && ! ${POLYSTRATA_REF+x} ]]; then
     POLYSTRATA_COMMIT=$POLYSTRATA_DEFAULT_COMMIT
 else

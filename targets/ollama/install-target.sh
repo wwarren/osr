@@ -40,7 +40,7 @@ trap 'on_signal 129' HUP
 
 # Release reviewed for this repository for --upgrade. Keep it fixed until a newer
 # release has been reviewed; never resolve "latest".
-readonly OLLAMA_DEFAULT_VERSION=v0.34.4
+readonly OLLAMA_DEFAULT_VERSION=v0.40.25
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() {
@@ -261,7 +261,7 @@ esac
     die "No community-script Ollama install found ($OLLAMA_LIB/bin/ollama, $SERVICE). Create the CT with provision-lxc.sh first."
 
 OLLAMA_VERSION=${OLLAMA_VERSION:-$OLLAMA_DEFAULT_VERSION}
-valid_version "$OLLAMA_VERSION" || die 'OLLAMA_VERSION must be a release tag such as v0.34.4.'
+valid_version "$OLLAMA_VERSION" || die 'OLLAMA_VERSION must be a release tag such as v0.40.25.'
 [[ -z ${OLLAMA_SHA256:-} || ${OLLAMA_SHA256} =~ ^[0-9A-Fa-f]{64}$ ]] || die 'OLLAMA_SHA256 must be 64 hex digits.'
 OLLAMA_PULL_MODELS=${OLLAMA_PULL_MODELS:-}
 valid_models "$OLLAMA_PULL_MODELS" || die 'OLLAMA_PULL_MODELS is a space-separated list of name[:tag] entries.'

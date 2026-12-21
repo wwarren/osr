@@ -35,7 +35,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-PIN = "7db50583baa0cb355bcb156cd51651260c771546"
+PIN = "69332f62ec804194c8c32070e49c8bf4610a96a8"
 HERE = Path(__file__).resolve().parent
 
 # families.sh engine -> setup.py table and install path.
@@ -46,6 +46,7 @@ ENGINES = {
     "inkling": ("INKLING_FAMILIES", "install_inkling2"),
     "ling32": ("LING32_FAMILIES", "install_ling32_air"),
     "qwen4": ("QWEN4_FAMILIES", "install_qwen4"),
+    "nemochonk": ("NEMOCHONK_FAMILIES", "install_nemochonk"),
 }
 # The defaults this target has always used for the Qwen3.8-Flash-Next families.
 FLASH_DEFAULTS = {"qwen": "IQ2_XS", "swift": "IQ2_XS", "coder": "IQ1_M", "unsloth": "UD-IQ4_XS"}
@@ -97,15 +98,18 @@ flash = {}
 for name in m.FAMILIES:
     flash[name] = {k: v.get("ram_gb") for k, v in m.MODELS.items() if name in v.get("families", ("qwen", "swift"))}
 out["tables"]["FAMILIES"] = flash
-for table in ("OWN_PATH_FAMILIES", "HY4_FAMILIES", "INKLING_FAMILIES", "LING32_FAMILIES", "QWEN4_FAMILIES"):
+for table in ("OWN_PATH_FAMILIES", "HY4_FAMILIES", "INKLING_FAMILIES", "LING32_FAMILIES", "QWEN4_FAMILIES", "NEMOCHONK_FAMILIES"):
     out["tables"][table] = {name: {k: (v.get("ram_gb") if isinstance(v, dict) else v) for k, v in fam["models"].items()}
                             for name, fam in getattr(m, table).items()}
 a = SimpleNamespace(models_dir=None, gguf_dir=None)
-for fn in ("hy4_offered", "inkling_offered", "ling32_offered", "qwen4_offered"):
+for fn in ("hy4_offered", "inkling_offered", "ling32_offered", "qwen4_offered", "nemochonk_offered"):
     out["offered"][fn] = bool(getattr(m, fn)(a))
-import qwen4_family, ling32_family, hy4_gguf
+import qwen4_family, ling32_family, hy4_gguf, nemochonk_family
+out["nemochonk"] = {"default": nemochonk_family.DEFAULT_BUILD, "kv": list(nemochonk_family.KV_FORMATS)}
 out["qwen4_default"] = qwen4_family.DEFAULT_BUILD
 out["qwen4_kv"] = {k: list(v) for k, v in qwen4_family.KV_CHOICES.items()}
+from strata_control import own_path_fit
+out["q36_kv"] = [v for v in ("fp32", "fp16", "fp8", "fp4") if own_path_fit.kv_format(v) == v]
 out["ling32_build"] = ling32_family.BUILD
 out["hy4_kv"] = list(hy4_gguf.KV_CHOICES)
 import hy4_family, inkling_family
@@ -195,6 +199,8 @@ def check_catalog(up, rows):
             assert default == FLASH_DEFAULTS.get(family, list(sizes)[0]), f"{family}: default {default}"
         elif engine == "qwen4":
             assert default == up["qwen4_default"], f"{family}: default {default}, setup's {up['qwen4_default']}"
+        elif engine == "nemochonk":
+            assert default == up["nemochonk"]["default"], f"{family}: default {default}"
         elif engine == "ling32":
             assert default == up["ling32_build"], f"{family}: default {default}, setup's {up['ling32_build']}"
         else:
@@ -216,9 +222,9 @@ def check_kv(source, tree, up, rows, help_kv):
     for fmt in ("int8", "q4_0", "k8v4"):
         assert f'"{fmt}"' in source, f"setup no longer names the {fmt} cache"
     # q36: the widths its engine takes, as far as --kv can name them.
-    m = re.search(r'kv = a\.kv if a\.kv in \(([^)]*)\) else None\s+# q36', source)
-    assert m, "install_own_path's --kv widths changed"
-    q36 = set(re.findall(r'"([a-z0-9_]+)"', m.group(1))) & set(help_kv)
+    own = function_source(source, tree, "install_own_path")
+    assert "own_path_fit.kv_format(a.kv)" in own, "install_own_path's --kv widths changed"
+    q36 = set(up["q36_kv"]) & set(help_kv)
     assert kv["q36"][0] == "auto" and set(kv["q36"][1:]) == q36, f"q36 {kv['q36']} != auto + {sorted(q36)}"
     # hy4: hy4_gguf.KV_CHOICES.
     assert kv["hy4"][0] == "auto" and set(kv["hy4"][1:]) == set(up["hy4_kv"]), f"hy4 {kv['hy4']} != {up['hy4_kv']}"
@@ -238,6 +244,9 @@ def check_kv(source, tree, up, rows, help_kv):
     assert len({frozenset(v) for v in q4.values()}) == 1, f"the Qwen4 builds take different formats: {q4}"
     assert kv["qwen4"][0] == "auto" and set(kv["qwen4"][1:]) == next(iter(q4.values())), \
         f"qwen4 {kv['qwen4']} != auto + {q4}"
+    # nemochonk: nemochonk_family.KV_FORMATS.
+    assert kv["nemochonk"][0] == "auto" and set(kv["nemochonk"][1:]) == set(up["nemochonk"]["kv"]), \
+        f"nemochonk {kv['nemochonk']} != auto + {up['nemochonk']['kv']}"
     ok("each family's KV formats are the ones its install path passes to its engine")
 
 
@@ -271,6 +280,8 @@ def check_drafters(repo, source, tree, up, rows, text):
         elif engine == "inkling":
             assert set(mine) == {"auto"} | (set(d["inkling"]) - {"off"}), f"inkling {mine} != auto + {d['inkling']}"
             assert "off" in d["inkling"], "Inkling can no longer turn its drafter off (STRATA_MTP=off)"
+        elif engine == "qwen4":
+            assert mine == ["auto", "dflash2"], f"{family} {mine} != auto dflash2"
         else:
             assert mine == ["auto"], f"{family} has one drafter (STRATA_MTP switches it): {mine}"
     assert {"on", "off"} <= set(d["ling32_mtp"]) and {"on", "off"} <= set(d["qwen4_mtp"]), \
@@ -297,6 +308,16 @@ def check_drafters(repo, source, tree, up, rows, text):
     assert "carry_over" in function_source(source, tree, "write_setup_config"), "setup no longer carries over run config keys"
     server = (repo / "terminal" / "strata_control" / "drafting.py").read_text(encoding="utf-8")
     assert 'normalize(cfg.get("drafting"))' in server, "the server no longer reads the run config's drafting"
+    # Qwen4's DFlash2: the server applies a named "drafting", the fetch knows its
+    # drafter, and its setup does not read --drafter (strata_drafter_args).
+    assert 'QWEN4_REPO = "RadixArk/Qwen4-35B-A3B-Dflash2"' in server, "Strata has no DFlash2 drafter for Qwen4 any more"
+    choice = server[server.index("def choice_of("):]
+    choice = choice[:choice.index("\ndef ")]
+    assert 'return "dflash2" if (ENGINE_SERVES_DFLASH2 and qwen4_arch_ok(' in choice, "a named DFlash2 no longer reaches Qwen4"
+    needed_by = (repo / "terminal" / "strata_control" / "drafting_fetch.py").read_text(encoding="utf-8")
+    assert "return ensure_qwen4(" in needed_by, "`strata drafting fetch` no longer fetches Qwen4's drafter"
+    for path in ("install_qwen4", "install_qwen4_gguf"):
+        assert '"drafter"' not in function_source(source, tree, path), f"{path} reads --drafter now: pass it (strata_drafter_args)"
     fetch = (repo / "terminal" / "strata_cli" / "drafting_cmd.py").read_text(encoding="utf-8")
     for needed in ('"fetch"', '"--config"', '"--mode"', '"--if-needed"'):
         assert needed in fetch, f"`strata drafting fetch` lost {needed}"
@@ -313,6 +334,13 @@ def check_dispatch(source, tree, up):
         assert re.search(rf"if family in {table}:[^\n]*\n\s+return {installer}\(a, family,", source), \
             f"setup no longer sends {table} to {installer}"
         body = function_source(source, tree, installer)
+        if installer == "install_qwen4":   # it hands each build to the path that writes the config
+            for part in ("install_qwen4_main", "install_qwen4_gguf"):
+                assert f"{part}(" in body, f"install_qwen4 no longer uses {part}"
+            body = "".join(function_source(source, tree, part) for part in ("install_qwen4_main", "install_qwen4_gguf"))
+        if installer == "install_nemochonk":   # it never starts the model itself
+            assert body.rstrip().endswith("return 0") and "return start(" not in body, "install_nemochonk starts the model now: does it honour --no-start?"
+            body += " a.no_start"
         for needed in ("a.no_start", "a.host", "a.api_key", "write_run_script("):
             assert needed in body or (needed == "write_run_script(" and "start script" in body), \
                 f"{installer} no longer uses {needed}"

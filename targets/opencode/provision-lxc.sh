@@ -27,7 +27,7 @@ OPENCODE_PORT, password-protected, admitted from OPENCODE_ACCESS_CIDR.
 OpenCode has no OpenAI-compatible endpoint of its own, so the CT also runs
 one (opencode-api, on OPENCODE_API_PORT, admitted from the router only), and
 it is added to Open WebUI as the model "opencode". That asks for an Open WebUI
-admin API key or session JWT unless OPENWEBUI_ADMIN_TOKEN is set (or
+admin API key unless OPENWEBUI_ADMIN_TOKEN is set (or
 OPENWEBUI=false).
 
 The router is given as ROUTER:
@@ -46,7 +46,7 @@ router CT ID or IP address.
 OpenCode: OPENCODE_MODEL=auto, OPENCODE_CONTEXT_LENGTH=auto (each model's window
           as its server serves it, from the router's discovery, applied on each
           run; or a number >=32768 the model's host must serve), OPENCODE_MAX_TOKENS=8192,
-          OPENCODE_VERSION=2.2.7 (exact @opencode/cli release, or latest),
+          OPENCODE_VERSION=2.6.6 (exact @opencode/cli release, or latest),
           OPENCODE_PORT=4096, OPENCODE_FREE_MODELS=false (true also offers
           OpenCode's free cloud models).
 Web UI:   OPENCODE_WEB=true (listen on the CT address; false: loopback only),
@@ -71,7 +71,7 @@ Honcho:   HONCHO_URL (the Honcho API, http://IP:8000; offered when a CT tagged
           HONCHO_CT_ID (detected from the address) this script has the Honcho
           CT issue this CT's key; HONCHO_API_KEY_FILE uses a key issued by
           hand. --reconfigure keeps it; HONCHO_URL= turns it off and revokes.
-          HONCHO_PLUGIN_VERSION=0.2.1.
+          HONCHO_PLUGIN_VERSION=0.3.1.
 Open Terminal: OPEN_TERMINAL_URL (the terminal CT's gateway, http://IP:port;
           offered when a CT tagged open-terminal is on this host) gives
           OpenCode its own workspace there, as MCP server open-terminal. With
@@ -96,7 +96,7 @@ USAGE
 
 # The OpenCode release this target was checked against; tools/upgrade-all.sh
 # offers to move CTs pinned to an older one here.
-DEFAULT_OPENCODE_VERSION=2.2.7
+DEFAULT_OPENCODE_VERSION=2.6.6
 
 # Provision helpers (sourced by test-provision.sh) -----------------------------
 ipv4() {
@@ -572,7 +572,7 @@ if [[ $mode != integrate ]]; then
     'Use auto, or a whole number of tokens, 32768 or more.'
   pve_ask OPENCODE_MAX_TOKENS 'Max reply tokens' "$(recorded_or OPENCODE_MAX_TOKENS 8192)" valid_tokens 'Use a whole number of tokens.'
   pve_ask OPENCODE_VERSION 'OpenCode release (exact, or latest)' "$(recorded_or OPENCODE_VERSION "$DEFAULT_OPENCODE_VERSION")" valid_version \
-    'Use an exact @opencode/cli release (2.x or newer, e.g. 2.2.7) or latest.'
+    'Use an exact @opencode/cli release (2.x or newer, e.g. 2.6.6) or latest.'
   if [[ $OPENCODE_VERSION != "$DEFAULT_OPENCODE_VERSION" && $OPENCODE_VERSION != latest ]]; then
     note "This target is checked with OpenCode $DEFAULT_OPENCODE_VERSION; answer $DEFAULT_OPENCODE_VERSION to move to it."
   fi
@@ -657,7 +657,11 @@ OPENCODE_FREE_MODELS=${OPENCODE_FREE_MODELS:-$(recorded_or OPENCODE_FREE_MODELS 
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCODE_API_PORT=${OPENCODE_API_PORT:-$(recorded_or OPENCODE_API_PORT 4097)}
 OPENCODE_API_PERMISSIONS=${OPENCODE_API_PERMISSIONS:-$(recorded_or OPENCODE_API_PERMISSIONS allow)}
-HONCHO_PLUGIN_VERSION=${HONCHO_PLUGIN_VERSION:-$(recorded_or HONCHO_PLUGIN_VERSION 0.2.1)}
+if [[ -z $HONCHO_PLUGIN_VERSION ]]; then
+    HONCHO_PLUGIN_VERSION=$(recorded_or HONCHO_PLUGIN_VERSION 0.3.1)
+    # 0.2.1 was this script's default: a CT set up with it follows the pin.
+    [[ $HONCHO_PLUGIN_VERSION != 0.2.1 ]] || HONCHO_PLUGIN_VERSION=0.3.1
+fi
 for name in CORES MEMORY_MB ROOTFS_GB; do positive "$name" "${!name}"; done
 valid_port "$OPENCODE_PORT" || die 'OPENCODE_PORT must be a port from 1 to 65535, not 8765 (the local dispatcher).'
 [[ $SWAP_MB =~ ^(0|[1-9][0-9]{0,8})$ ]] || die 'Invalid SWAP_MB.'
@@ -703,7 +707,7 @@ valid_context "$OPENCODE_CONTEXT_LENGTH" ||
   die 'OPENCODE_CONTEXT_LENGTH must be auto or at least 32768 (OpenCode needs room for its prompt, tools and history).'
 [[ $OPENCODE_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCODE_MAX_TOKENS >= 256 && OPENCODE_MAX_TOKENS * 2 <= $(context_floor) )) ||
   die 'OPENCODE_MAX_TOKENS must be at least 256 and at most half of OPENCODE_CONTEXT_LENGTH (of 32768 with auto).'
-valid_version "$OPENCODE_VERSION" || die 'OPENCODE_VERSION must be latest or an exact @opencode/cli release (2.x or newer) such as 2.2.7.'
+valid_version "$OPENCODE_VERSION" || die 'OPENCODE_VERSION must be latest or an exact @opencode/cli release (2.x or newer) such as 2.6.6.'
 if [[ $mode == create ]]; then
   [[ $TEMPLATE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/debian-(12|13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$ ]] ||
     die 'TEMPLATE must be a downloaded Debian 12/13 amd64 LXC template.'
@@ -903,8 +907,8 @@ if [[ -n $OPEN_TERMINAL_URL && -z ${OPEN_TERMINAL_CT_ID:-} && -z ${OPEN_TERMINAL
 fi
 OPEN_TERMINAL_CT_ID=${OPEN_TERMINAL_CT_ID:-}
 
-# webui_admin_token: check Open WebUI on the router and take the admin key or
-# JWT into a 0600 file in the stage (never argv), before anything is created.
+# webui_admin_token: check Open WebUI on the router and take the admin key
+# into a 0600 file in the stage (never argv), before anything is created.
 webui_admin_token() {
   local admin_token webui_version
   [[ $OPENWEBUI == true ]] && (( ! dry_run )) || return 0
@@ -914,12 +918,12 @@ webui_admin_token() {
   note "Verified Open WebUI ${webui_version} on ${router_label}."
   admin_token=$saved_admin_token
   if [[ -z $admin_token ]]; then
-    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use (or OPENWEBUI=false).'
+    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use (or OPENWEBUI=false).'
     printf '\n== Open WebUI ==\n' >&2
-    read -r -s -p '  Open WebUI admin API key or JWT (not shown): ' admin_token
+    read -r -s -p '  Open WebUI admin API key (not shown): ' admin_token
     printf '\n' >&2
   fi
-  [[ -n $admin_token ]] || die 'An Open WebUI admin API key or JWT is required.'
+  [[ -n $admin_token ]] || die 'An Open WebUI admin API key is required.'
   printf '%s\n' "$admin_token" > "$stage/admin-token"
 }
 # register_webui: add (or update) the chat endpoint as an OpenAI connection in

@@ -337,8 +337,7 @@ export function overlay(options) {
 `;
   if (options.honchoMcpUrl) {
     // The loader evaluates the !!js header when it activates the entry, from
-    // the service environment. (expandTemplates/${credential:...} is newer
-    // than the pinned dsh 0.2.1 and is sent literally there.)
+    // the service environment. (0.2.1 sent ${credential:...} literally.)
     text += `# Honcho memory through its MCP server (tools appear as mcp__honcho__*).
 - insert:
     - id: memory-honcho

@@ -44,8 +44,8 @@ Hermes its own workspace there as MCP server `open_terminal` (see
   (with the router firewall on, `API_ALLOW_CIDR` must include the Hermes CT).
 - **Model hosts admit the Hermes CT.** Its own firewall allows the discovered
   servers, but a model host's firewall may allow only the router.
-- **Open WebUI admin API key or JWT** (Settings → Account; enable API keys in
-  Admin Settings → Authentication), prompted without echo or from
+- **Open WebUI admin API key** (Settings → Account; enable API keys in
+  Admin Settings → Authentication; 0.14 no longer shows a JWT), prompted without echo or from
   `OPENWEBUI_ADMIN_TOKEN` (removed from the environment at once; temporary
   copies deleted). Not needed with `OPENWEBUI=false`.
 - **Tool-capable models with at least 64000 tokens of context.** Every model
@@ -129,7 +129,7 @@ connection by URL, keeping all others.
 | `HERMES_INSTALLER_SHA256` | — | Refuse another `install.sh`; every run prints its checksum |
 | `OPENWEBUI` | `true` | `false`: no Open WebUI connection or API server, no admin token |
 | `HERMES_DASHBOARD` | `true` | `false` stops the dashboard and closes TCP 9119 |
-| `TASK_MODEL` | `fast` | Open WebUI's Task Model (External) for titles, tags, follow-ups; set only when unset or pointing at Hermes; blank leaves it alone |
+| `TASK_MODEL` | `fast` | Open WebUI's external System Model (Task Model before 0.14) for titles, tags, follow-ups; set only when unset or pointing at Hermes; blank leaves it alone |
 | `HERMES_API_PORT` / `HERMES_API_MODEL_NAME` | `8642` / `hermes-agent` | API port (8644–8646 are reserved by Hermes) and model name in Open WebUI. Kept by `--reconfigure` and `--integrate-only`, like `HERMES_CHANNEL` |
 | `OPEN_TERMINAL_URL` | — | Open Terminal gateway (`http://IP:port`); offered when a CT tagged `open-terminal` is on this host. Kept by `--reconfigure`; `OPEN_TERMINAL_URL=` disconnects and revokes. `OPEN_TERMINAL_CT_ID` (detected from the address) or `OPEN_TERMINAL_KEY_FILE` |
 | `EGRESS` | `restricted` | See [Network](#network) |
@@ -281,4 +281,4 @@ tool-capable model with enough context.
 | Agent forgets instructions or tools mid-task | The host serves less than Hermes assumes: with a pinned `HERMES_CONTEXT_LENGTH`, raise it on the host or use `auto`; with `auto`, check `served_context_length` in `/routing/inventory` |
 | Hermes still uses 65536 after LM Studio was raised | The CT has a pinned number recorded: `provision-lxc.sh --reconfigure` with `HERMES_CONTEXT_LENGTH=auto`. With `auto`, the model must be loaded in LM Studio (a cold one reports no served window) |
 | Open WebUI lists no `hermes-agent` | `systemctl status hermes-gateway` in the CT, then `--integrate-only`; the router needs TCP 8642 through the firewall |
-| Chats are slow to get a title | The Task Model (External) must be a router model, not `hermes-agent` |
+| Chats are slow to get a title | The external System Model (Task Model before 0.14) must be a router model, not `hermes-agent` |

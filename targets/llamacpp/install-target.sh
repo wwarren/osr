@@ -36,11 +36,11 @@ umask 027
 
 # Official release reviewed for CUDA 13.0 (Debian 12) and 13.1 (Debian 13, whose
 # NVIDIA repository starts there) / SM 86, 89 and 120, and for Debian 13's
-# Vulkan 1.4 / glslc (shaderc 2025.2) on RDNA 3/4 and Arc A/B.
-# https://github.com/ggml-org/llama.cpp/releases/tag/v0.5.0
-# Release commit: 7fe450e19305b828c199d602c23a8337aaa1f03b
+# Vulkan 1.4 on RDNA 3/4 and Arc A/B.
+# https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0
+# Release commit: 7b923e60af99239b876f33c192b736623ab573cf
 # Keep this fixed until a newer release has been reviewed; never resolve "latest".
-readonly LLAMA_CPP_DEFAULT_REF=v0.5.0
+readonly LLAMA_CPP_DEFAULT_REF=v1.2.0
 LLAMA_CPP_REF=${LLAMA_CPP_REF:-$LLAMA_CPP_DEFAULT_REF}
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -73,9 +73,10 @@ Optional: LLAMA_CPP_REF=<release-tag-or-full-commit> ($LLAMA_CPP_DEFAULT_REF),
           CPU_TARGET=auto|native|portable (auto),
           LLAMA_MTP=auto|on|off (auto: speculative decoding with the GGUF's MTP
           layer when it has one; on requires a drafter; off: none, llama-server's
-          default), LLAMA_DRAFTER=auto|mtp|draft (mtp: the GGUF's MTP layer, or an
+          default), LLAMA_DRAFTER=auto|mtp|draft|dflash2 (mtp: the GGUF's MTP layer, or an
           MTP sidecar GGUF as LLAMA_DRAFT_MODEL; draft: LLAMA_DRAFT_MODEL, a smaller
-          model with the same tokenizer or a DFlash/DSpark draft GGUF),
+          model with the same tokenizer or a DFlash/DSpark draft GGUF; dflash2:
+          LLAMA_DRAFT_MODEL, a DFlash2 drafter GGUF, drafting its whole block),
           LLAMA_DRAFT_MODEL=<absolute .gguf path>, LLAMA_DRAFT_MODEL_URL=<Hugging
           Face GGUF URL, downloaded beside the model>. The installer reads the
           GGUFs' headers and writes the planned flags as LLAMA_SPEC_ARGS; the
@@ -406,7 +407,7 @@ download_draft_gguf() {
 resolve_draft_settings() {
     local name
     valid_llama_mtp "$LLAMA_MTP" || die 'LLAMA_MTP must be auto, on or off.'
-    valid_llama_drafter "$LLAMA_DRAFTER" || die 'LLAMA_DRAFTER must be auto, mtp or draft.'
+    valid_llama_drafter "$LLAMA_DRAFTER" || die 'LLAMA_DRAFTER must be auto, mtp, draft or dflash2.'
     [[ $LLAMA_MTP != off || $LLAMA_DRAFTER == auto ]] ||
         die "LLAMA_DRAFTER=$LLAMA_DRAFTER needs speculative decoding: LLAMA_MTP=off starts without a drafter. Set one of them back to auto."
     [[ $LLAMA_DRAFT_MODEL != none ]] || LLAMA_DRAFT_MODEL=''
@@ -665,7 +666,9 @@ require_backend_debian() {
         *) die 'This target runs on a Debian 12 or 13 guest.' ;;
     esac
 }
-# Mesa's Vulkan driver, the Vulkan loader and headers, glslc and SPIR-V headers.
+# Mesa's Vulkan driver, the Vulkan loader and headers. llama.cpp builds its own
+# Shaderc (fetched from GitHub with python3); releases up to v0.5.0 need glslc
+# and the SPIR-V headers, kept for LLAMA_CPP_REF.
 readonly VULKAN_PACKAGES='mesa-vulkan-drivers libvulkan1 libvulkan-dev glslc spirv-headers vulkan-tools'
 install_vulkan_packages() {
     # shellcheck disable=SC2086  # a list of package names

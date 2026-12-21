@@ -196,6 +196,13 @@ def main():
                   f"{model_id}: {switch} is the {MTP_SWITCH_FAMILY[switch]} engine's switch; the model runs on {entry.family}")
         check(not any("mtp" in path.lower() for path in entry.include) or switch,
               f"{model_id}: downloads an MTP head but has no COLIBRI_MODEL_MTP switch")
+        # COLIBRI_DRAFTER=dflash2: only on an engine that reads COLI_DFLASH, a
+        # repository its documentation names for it, at a commit.
+        drafter = fields.get("DRAFTER", "")
+        if drafter:
+            check(re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+@[0-9a-f]{40}", drafter), f"{model_id}: drafter {drafter}")
+            check(entry.family in ("qwen36", "qwen38"), f"{model_id}: {entry.family} does not read COLI_DFLASH")
+            check(drafter.split("@")[0] in show("docs/speculative.md"), f"{model_id}: colibri does not document {drafter}")
         post = ",".join(f"{tool}:{creates}" for tool, creates in entry.post_install)
         check(fields.get("POST", "") == post, f"{model_id}: post-download step {fields.get('POST')} != catalog {post}")
         # install-target.sh runs it as upstream's setup does: python3
@@ -211,6 +218,10 @@ def main():
     # warns about another engine's), unset is the engine's automatic choice, 0
     # turns drafting off and 1 asks for it.
     env_table = show("c/coli_env.h")
+    check(re.search(r'\{"COLI_DFLASH",\s*CE_STR\s*,\s*CE_QWEN \| CE_QWEN38\s*,', env_table),
+          "COLI_DFLASH is no longer the qwen36 and qwen38 engines' DFlash2 drafter folder")
+    df_load = show("c/dflash_cuda.h")
+    check('"%s/config.json", dir' in df_load and "st_init(&S, dir)" in df_load, "the DFlash2 drafter is no longer a folder with config.json")
     for name, engine in (("Q36_MTP", "CE_QWEN"), ("Q38_MTP", "CE_QWEN38"), ("DRAFT", "CE_COLIBRI")):
         row = re.search(rf'\{{"{name}",\s*CE_[A-Z]+\s*,\s*([A-Z0-9_| ]+?)\s*,', env_table)
         engines = [part.strip() for part in row.group(1).split("|")] if row else None

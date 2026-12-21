@@ -52,7 +52,7 @@ Optional: CT_HOSTNAME=llama-target, BRIDGE=vmbr0, GATEWAY, NAMESERVER, VLAN_TAG,
            CPU_TARGET=auto|native|portable (see install-target.sh --help),
            MODEL_DOWNLOAD_URL=<direct-public-Hugging-Face-GGUF-URL>,
            LLAMA_MTP=auto|on|off (speculative decoding with the GGUF's MTP
-           layer; auto: when it has one), LLAMA_DRAFTER=auto|mtp|draft,
+           layer; auto: when it has one), LLAMA_DRAFTER=auto|mtp|draft|dflash2,
            LLAMA_DRAFT_MODEL=<draft .gguf path>, LLAMA_DRAFT_MODEL_URL=<direct
            public Hugging Face GGUF URL> (see install-target.sh --help).
 
@@ -626,7 +626,7 @@ for name in BUILD_JOBS CONTEXT_SIZE PARALLEL_SLOTS THREADS; do positive_int "$na
 [[ $ONBOOT =~ ^[01]$ ]] || die 'ONBOOT must be 0 or 1.'
 # Speculative decoding: the guest reads the GGUFs and checks the rest.
 [[ $LLAMA_MTP =~ ^(auto|on|off)$ ]] || die 'LLAMA_MTP must be auto, on or off.'
-[[ $LLAMA_DRAFTER =~ ^(auto|mtp|draft)$ ]] || die 'LLAMA_DRAFTER must be auto, mtp or draft.'
+[[ $LLAMA_DRAFTER =~ ^(auto|mtp|draft|dflash2)$ ]] || die 'LLAMA_DRAFTER must be auto, mtp, draft or dflash2.'
 [[ $LLAMA_MTP != off || $LLAMA_DRAFTER == auto ]] || die "LLAMA_DRAFTER=$LLAMA_DRAFTER needs speculative decoding: LLAMA_MTP=off starts without a drafter."
 [[ -z $LLAMA_DRAFT_MODEL || $LLAMA_DRAFT_MODEL == none ||
    ( $LLAMA_DRAFT_MODEL =~ ^/[A-Za-z0-9_./-]+\.gguf$ && $LLAMA_DRAFT_MODEL != *'/../'* && $LLAMA_DRAFT_MODEL != *'/./'* ) ]] ||

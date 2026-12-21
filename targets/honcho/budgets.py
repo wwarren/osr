@@ -19,7 +19,7 @@ import os
 import sys
 
 # HONCHO_<name>: (Honcho setting(s), minimum, maximum, Honcho default).
-# Bounds follow Honcho v3.5.0's own validation, raised where a smaller value
+# Bounds follow Honcho v3.9.0's own validation, raised where a smaller value
 # cannot work (the deriver's batch target is 1024 tokens).
 INTEGERS = {
     "CONTEXT_TOKENS": ((), 8192, 1_048_576, None),

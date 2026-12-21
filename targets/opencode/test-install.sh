@@ -28,7 +28,7 @@ cp "$script" "$here/opencode.service" "$here/opencode-direct.service" "$here/ope
 cp "$here/../hermes/direct-dispatch.py" "$deploy_dry/"
 dry() { env "$@" bash "$deploy_dry/install-target.sh" --dry-run; }
 out=$(dry ROUTER_URL=http://192.168.11.80:8000) || fail 'dry run'
-[[ $out == *'resolve @opencode/cli@2.2.7 on https://registry.npmjs.org'*'check its sha512 integrity'* ]] ||
+[[ $out == *'resolve @opencode/cli@2.6.6 on https://registry.npmjs.org'*'check its sha512 integrity'* ]] ||
   fail "dry run omitted the pinned release or its integrity check: $out"
 [[ $out == *'@opencode/ai/providers/openai-compatible, baseURL http://127.0.0.1:8765/v1, apiKey <local placeholder>'* &&
    $out == *'model osr/auto'* ]] || fail 'dry run omitted the osr provider'
@@ -40,7 +40,7 @@ out=$(dry ROUTER_URL=http://r:8000 OPENCODE_WEB=false OPENCODE_VERSION=latest OP
   HONCHO_URL=http://192.0.2.85:8000 OPEN_TERMINAL_URL=http://192.0.2.70:8000) || fail 'dry run with integrations'
 [[ $out == *'server on 127.0.0.1:4096'* && $out == *'web UI on loopback only'* ]] || fail "loopback plan: $out"
 [[ $out == *'@opencode/cli@latest'* && $out != *'free cloud models'* ]] || fail 'latest or free models plan'
-[[ $out == *'plugin @honcho-ai/opencode-honcho@0.2.1'* && $out == *'MCP server open-terminal at http://192.0.2.70:8000/mcp'* ]] ||
+[[ $out == *'plugin @honcho-ai/opencode-honcho@0.3.1'* && $out == *'MCP server open-terminal at http://192.0.2.70:8000/mcp'* ]] ||
   fail "integration plan: $out"
 [[ $out == *'no OpenAI-compatible endpoint'* ]] || fail 'the chat endpoint is off by default in a guest run'
 out=$(dry ROUTER_URL=http://r:8000 OPENCODE_API=true OPENCODE_API_PORT=4200 OPENCODE_API_PERMISSIONS=reject) || fail 'dry run with the chat endpoint'
@@ -100,9 +100,9 @@ ENV_SET_OPENCODE_PASSWORD=abc ENV_SET_NEW='a=b c' ENV_UNSET_OTHER=1 env_file_upd
 [[ $(env_file_get "$envf" OPENCODE_PASSWORD) == abc && -z $(env_file_get "$envf" NONE) ]] || fail env_file_get
 pass 'the environment-file editor sets, removes and keeps lines'
 
-[[ $(printf '2.2.7\n' | version_of) == 2.2.7 && $(printf 'opencode 2.3.0-beta.1 (linux)\n' | version_of) == 2.3.0-beta.1 ]] ||
+[[ $(printf '2.6.6\n' | version_of) == 2.6.6 && $(printf 'opencode 2.3.0-beta.1 (linux)\n' | version_of) == 2.3.0-beta.1 ]] ||
   fail version_of
-exact_version 2.2.7 && exact_version 2.3.0-beta.1 || fail exact_version
+exact_version 2.6.6 && exact_version 2.3.0-beta.1 || fail exact_version
 if exact_version latest || exact_version 2.2; then fail 'exact_version accepted a tag or a short version'; fi
 printf 'flags\t: fpu sse4_2 avx avx2 bmi2\n' > "$tmp_root/cpu-avx2"
 printf 'flags\t: fpu sse4_2 avx\n' > "$tmp_root/cpu-old"
@@ -113,8 +113,8 @@ printf 'flags\t: fpu sse4_2 avx\n' > "$tmp_root/cpu-old"
 [[ $(platform_candidates aarch64 /dev/null) == @opencode/cli-linux-arm64 ]] || fail 'arm64 build'
 if platform_candidates riscv64 /dev/null >/dev/null; then fail 'an unknown machine got a build'; fi
 cat > "$tmp_root/cli.json" <<'JSON'
-{"name":"@opencode/cli","version":"2.2.7","optionalDependencies":{"@opencode/cli-linux-x64":"2.2.6",
- "@opencode/cli-linux-x64-baseline":"2.2.7","@opencode/cli-linux-arm64":"2.2.7"}}
+{"name":"@opencode/cli","version":"2.6.6","optionalDependencies":{"@opencode/cli-linux-x64":"2.6.5",
+ "@opencode/cli-linux-x64-baseline":"2.6.6","@opencode/cli-linux-arm64":"2.6.6"}}
 JSON
 [[ $(pick_platform "$tmp_root/cli.json" @opencode/cli-linux-x64 @opencode/cli-linux-x64-baseline) == @opencode/cli-linux-x64-baseline ]] ||
   fail 'a platform package of another version must not be picked'
@@ -124,11 +124,11 @@ blob_sri=$(python3 -c 'import base64,hashlib,sys; print("sha512-"+base64.b64enco
 integrity_ok "$tmp_root/blob" "$blob_sri" || fail 'integrity_ok refused a matching file'
 printf 'payloaD' > "$tmp_root/blob2"
 if integrity_ok "$tmp_root/blob2" "$blob_sri"; then fail 'integrity_ok accepted another file'; fi
-printf '{"version":"2.2.7","dist":{"tarball":"https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.7.tgz","integrity":"%s"}}' "$blob_sri" > "$tmp_root/plat.json"
-[[ $(manifest_field "$tmp_root/plat.json" version) == 2.2.7 && $(manifest_field "$tmp_root/plat.json" integrity) == "$blob_sri" &&
-   $(manifest_field "$tmp_root/plat.json" tarball) == https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.7.tgz ]] ||
+printf '{"version":"2.6.6","dist":{"tarball":"https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz","integrity":"%s"}}' "$blob_sri" > "$tmp_root/plat.json"
+[[ $(manifest_field "$tmp_root/plat.json" version) == 2.6.6 && $(manifest_field "$tmp_root/plat.json" integrity) == "$blob_sri" &&
+   $(manifest_field "$tmp_root/plat.json" tarball) == https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz ]] ||
   fail manifest_field
-printf '{"version":"2.2.7","dist":{"tarball":"https://evil.example/x.tgz","integrity":"sha1-abc"}}' > "$tmp_root/bad.json"
+printf '{"version":"2.6.6","dist":{"tarball":"https://evil.example/x.tgz","integrity":"sha1-abc"}}' > "$tmp_root/bad.json"
 if manifest_field "$tmp_root/bad.json" tarball >/dev/null || manifest_field "$tmp_root/bad.json" integrity >/dev/null; then
   fail 'a tarball outside the registry or a non-sha512 integrity was accepted'
 fi
@@ -191,7 +191,7 @@ cat > "$cfg" <<'JSON'
 JSON
 printf '{"osr":{"settings":{"baseURL":"b"}},"t1":{}}' > "$tmp_root/new.json"
 printf '{"osr":{},"gone-target":{}}' > "$tmp_root/old.json"
-OC_OT_URL=http://192.0.2.70:8000 OC_HONCHO_SPEC=@honcho-ai/opencode-honcho@0.2.1 \
+OC_OT_URL=http://192.0.2.70:8000 OC_HONCHO_SPEC=@honcho-ai/opencode-honcho@0.3.1 \
   opencode_config "$cfg" "$tmp_root/new.json" "$tmp_root/old.json" fast || fail 'opencode_config'
 python3 - "$cfg" <<'PY' || fail "merged config: $(cat "$cfg")"
 import json, sys
@@ -199,7 +199,7 @@ c = json.load(open(sys.argv[1]))
 assert c["theme"] == "mine" and c["model"] == "osr/fast" and c["update"] == "disable"
 assert c["$schema"] == "https://opencode.ai/config.json"
 assert sorted(c["providers"]) == ["mine", "osr", "t1"], c["providers"]
-assert c["plugins"] == ["opencode-acme", "@honcho-ai/opencode-honcho@0.2.1"], c["plugins"]
+assert c["plugins"] == ["opencode-acme", "@honcho-ai/opencode-honcho@0.3.1"], c["plugins"]
 s = c["mcp"]["servers"]
 assert sorted(s) == ["context7", "open-terminal"]
 assert s["open-terminal"] == {"type": "remote", "url": "http://192.0.2.70:8000/mcp", "oauth": False,
@@ -224,7 +224,7 @@ pass 'opencode.json: provider, model, update and integrations set; the operator'
 hcfg=$tmp_root/honcho.json
 printf '{"other": 1, "apiKey": "old", "hosts": {"opencode": {"apiKey": "host", "recallMode": "tools"}, "claude": {}}}' > "$hcfg"
 printf 'hch-key-123\n' > "$tmp_root/hkey"
-honcho_config "$hcfg" http://192.0.2.85:8000 "$tmp_root/hkey" opencode-284 || fail honcho_config
+honcho_config "$hcfg" http://192.0.2.85:8000 "$tmp_root/hkey" opencode-284 0.2.1 || fail honcho_config
 python3 - "$hcfg" <<'PY' || fail "Honcho config: $(cat "$hcfg")"
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -235,13 +235,28 @@ assert h["recallMode"] == "tools" and h["sessionStrategy"] == "per-directory"
 assert h["observationMode"] == "unified" and h["removeUserPrefix"] is True and "claude" in d["hosts"]
 PY
 [[ $(stat -c %a "$hcfg") == 600 ]] || fail 'the Honcho config is not private'
+# 0.3.x reads hosts.opencode alone: the 0.2.x settings go, and a rerun keeps the
+# operator's sessionStrategy and writes the key there again.
+printf 'hch-key-456\n' > "$tmp_root/hkey"
+honcho_config "$hcfg" http://192.0.2.85:8000 "$tmp_root/hkey" opencode-284 0.3.1 || fail 'honcho_config 0.3.1'
+python3 - "$hcfg" <<'PY' || fail "Honcho 0.3 config: $(cat "$hcfg")"
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); h = d["hosts"]["opencode"]
+assert h == {"apiKey": "hch-key-456", "baseUrl": "http://192.0.2.85:8000", "peerName": "user",
+             "workspace": "opencode-284", "aiPeer": "opencode", "schemaVersion": 2}, h
+assert d["other"] == 1 and "claude" in d["hosts"]
+h["sessionStrategy"] = "per-repo"; json.dump(d, open(p, "w"))
+PY
+honcho_config "$hcfg" http://192.0.2.85:8000 "$tmp_root/hkey" opencode-284 0.3.1 || fail 'honcho_config rerun'
+[[ $(jq_ "$hcfg" hosts.opencode.sessionStrategy 2>/dev/null) == '"per-repo"' || $(grep -c '"sessionStrategy": "per-repo"' "$hcfg") == 1 ]] ||
+  fail 'a rerun dropped the session strategy'
 pass 'the Honcho plugin config: this CT'"'"'s key, URL and workspace; a host key override dropped; other settings kept'
 
 # settings_record reads these globals.
 # shellcheck disable=SC2034
-ROUTER_URL=http://r:8000 OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=65536 OPENCODE_MAX_TOKENS=8192 OPENCODE_VERSION=2.2.7
+ROUTER_URL=http://r:8000 OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=65536 OPENCODE_MAX_TOKENS=8192 OPENCODE_VERSION=2.6.6
 # shellcheck disable=SC2034
-release_name=2.2.7-linux-x64 OPENCODE_PORT=4096 OPENCODE_WEB=true OPENCODE_FREE_MODELS=false HONCHO_PLUGIN_VERSION=0.2.1
+release_name=2.6.6-linux-x64 OPENCODE_PORT=4096 OPENCODE_WEB=true OPENCODE_FREE_MODELS=false HONCHO_PLUGIN_VERSION=0.3.1
 # shellcheck disable=SC2034
 backend_keys_sha256=none targets_sha256=none honcho_workspace=none providers_sha256=p unit_sha256=u HONCHO_URL='' honcho_key_sha256=none
 # shellcheck disable=SC2034
@@ -252,7 +267,7 @@ router_key_sha256=$(printf 'sk-secret-key' | sha256sum | cut -d' ' -f1)
 record=$(settings_record)
 [[ $record == *"ROUTER_KEY_SHA256=$router_key_sha256"* && $record != *sk-secret-key* ]] ||
   fail 'the settings record must hold the key hash, never the key'
-[[ $record == *$'\nOPENCODE_CONTEXT_LENGTH=65536\n'* && $record == *$'\nOPENCODE_RELEASE=2.2.7-linux-x64\n'* ]] ||
+[[ $record == *$'\nOPENCODE_CONTEXT_LENGTH=65536\n'* && $record == *$'\nOPENCODE_RELEASE=2.6.6-linux-x64\n'* ]] ||
   fail 'the dispatcher and provisioner read these from the record'
 [[ $record == *$'\nOPENCODE_API=true\nOPENCODE_API_PORT=4097\nOPENCODE_API_PERMISSIONS=allow\n'* &&
    $record == *"API_KEY_SHA256=$api_key_sha256"* && $record != *api-secret* ]] ||
@@ -400,7 +415,7 @@ if url and url.startswith(reg):
     rest = url[len(reg):]
     if rest.startswith("@opencode%2fcli/"):
         spec = rest.split("/", 1)[1]
-        version = os.environ.get("FAKE_LATEST", "2.2.8") if spec == "latest" else spec
+        version = os.environ.get("FAKE_LATEST", "2.6.7") if spec == "latest" else spec
         lag = os.environ.get("FAKE_PLATFORM_LAG", "")
         deps = {f"@opencode/cli-{p}": (lag if lag and p == "linux-x64" else version) for p in platforms}
         reply(200, {"name": "@opencode/cli", "version": version, "optionalDependencies": deps})
@@ -547,13 +562,13 @@ pass 'a platform tarball that does not match the registry'"'"'s sha512 integrity
 # 2. A fresh install with the web UI.
 reset_tree; push_key
 out=$(guest) || fail "fresh install: $out"
-grep -q '^curl .*https://registry.npmjs.org/@opencode%2fcli/2.2.7 ' "$log" || fail 'the pinned release was not resolved'
-grep -q '^curl .*https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.7.tgz ' "$log" ||
+grep -q '^curl .*https://registry.npmjs.org/@opencode%2fcli/2.6.6 ' "$log" || fail 'the pinned release was not resolved'
+grep -q '^curl .*https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz ' "$log" ||
   fail 'the AVX2 platform tarball was not downloaded from the registry'
-[[ $(readlink "$opt/current") == "$opt/releases/2.2.7-linux-x64" && $(readlink "$tmp_root/usr/local/bin/opencode") == "$opt/current/opencode" ]] ||
+[[ $(readlink "$opt/current") == "$opt/releases/2.6.6-linux-x64" && $(readlink "$tmp_root/usr/local/bin/opencode") == "$opt/current/opencode" ]] ||
   fail 'the release and binary links'
-[[ $(stat -c %a "$opt/releases/2.2.7-linux-x64/opencode") == 755 ]] || fail 'the binary is not world-executable and root-writable only'
-grep -q '^@opencode/cli-linux-x64@2.2.7$' "$opt/releases/2.2.7-linux-x64/SOURCE" || fail 'the release does not record its source'
+[[ $(stat -c %a "$opt/releases/2.6.6-linux-x64/opencode") == 755 ]] || fail 'the binary is not world-executable and root-writable only'
+grep -q '^@opencode/cli-linux-x64@2.6.6$' "$opt/releases/2.6.6-linux-x64/SOURCE" || fail 'the release does not record its source'
 python3 - "$config" <<'PY' || fail "config: $(cat "$config")"
 import json, sys
 c = json.load(open(sys.argv[1]))
@@ -576,7 +591,7 @@ grep -q 'chown opencode:opencode .*/opencode.json' "$log" || fail 'the agent doe
 [[ -f $units/opencode.service && -f $units/opencode-direct.service && -e $state/active && -e $state/direct-active ]] ||
   fail 'server or dispatcher not started'
 cmp -s "$tmp_root/opencode-direct.py" "$here/../hermes/direct-dispatch.py" || fail "the Hermes target's dispatcher was not installed"
-grep -q '^OPENCODE_CONTEXT_LENGTH=auto$' "$etc/settings" && grep -q '^OPENCODE_RELEASE=2.2.7-linux-x64$' "$etc/settings" ||
+grep -q '^OPENCODE_CONTEXT_LENGTH=auto$' "$etc/settings" && grep -q '^OPENCODE_RELEASE=2.6.6-linux-x64$' "$etc/settings" ||
   fail 'the settings record'
 grep -q '^PROVIDERS_SHA256=pending$' "$etc/settings" && fail 'the final settings record was not written'
 grep -q "$router_key" "$etc/settings" && fail 'the settings record holds the router key'
@@ -621,7 +636,7 @@ pass 'a key the router rejects, or no key at all, stops the run before anything 
 reset_tree; push_key
 out=$(guest FAKE_CHAT_STATUS=400 FAKE_CHAT_ERROR='gemma3:12b does not support tools') && fail 'a failed tool probe was accepted'
 [[ $out == *'Direct model-server chat probe failed'*'does not support tools'* ]] || fail "probe message: $out"
-[[ ! -e $etc/settings && ! -e $state/direct-active && ! -e $opt/current && ! -d $opt/releases/2.2.7-linux-x64 ]] ||
+[[ ! -e $etc/settings && ! -e $state/direct-active && ! -e $opt/current && ! -d $opt/releases/2.6.6-linux-x64 ]] ||
   fail 'settings, dispatcher or the new release kept after a failed probe'
 [[ -e $deploy/router-api-key ]] || fail 'the key file must stay for a retry'
 rm -f "$state/probe.json"
@@ -646,18 +661,18 @@ pass 'an unadvertised model, an unreachable router or registry, or a model the d
 reset_tree; push_key
 guest >/dev/null || fail 'setup for the upgrade'
 prev_config=$(< "$config")
-out=$(guest OPENCODE_VERSION=2.2.8) || fail "upgrade: $out"
-[[ $(readlink "$opt/current") == "$opt/releases/2.2.8-linux-x64" && -d $opt/releases/2.2.7-linux-x64 ]] ||
-  fail 'the upgrade did not switch to 2.2.8 and keep 2.2.7'
-grep -q '^OPENCODE_RELEASE=2.2.8-linux-x64$' "$etc/settings" || fail 'the new release is not recorded'
+out=$(guest OPENCODE_VERSION=2.6.7) || fail "upgrade: $out"
+[[ $(readlink "$opt/current") == "$opt/releases/2.6.7-linux-x64" && -d $opt/releases/2.6.6-linux-x64 ]] ||
+  fail 'the upgrade did not switch to 2.6.7 and keep 2.6.6'
+grep -q '^OPENCODE_RELEASE=2.6.7-linux-x64$' "$etc/settings" || fail 'the new release is not recorded'
 prev_config=$(< "$config"); prev_settings=$(< "$etc/settings")
 out=$(guest OPENCODE_VERSION=2.2.9 FAKE_BROKEN_RELEASE=2.2.9-linux-x64) && fail 'a release that does not start was accepted'
 [[ $out == *'did not answer on port 4096'*'running again'* ]] || fail "upgrade rollback message: $out"
-[[ $(readlink "$opt/current") == "$opt/releases/2.2.8-linux-x64" && ! -e $opt/releases/2.2.9-linux-x64 ]] ||
-  fail 'the rollback did not switch back to 2.2.8 and remove 2.2.9'
+[[ $(readlink "$opt/current") == "$opt/releases/2.6.7-linux-x64" && ! -e $opt/releases/2.2.9-linux-x64 ]] ||
+  fail 'the rollback did not switch back to 2.6.7 and remove 2.2.9'
 [[ $(< "$config") == "$prev_config" && $(< "$etc/settings") == "$prev_settings" ]] || fail 'rollback did not restore the config and settings'
 out=$(guest OPENCODE_VERSION=2.2.10) || fail "second upgrade: $out"
-[[ -d $opt/releases/2.2.8-linux-x64 && ! -e $opt/releases/2.2.7-linux-x64 ]] || fail 'only the running and the previous release are kept'
+[[ -d $opt/releases/2.6.7-linux-x64 && ! -e $opt/releases/2.6.6-linux-x64 ]] || fail 'only the running and the previous release are kept'
 pass 'an upgrade installs the new release beside the old; one that does not start is rolled back and running again; two releases are kept'
 
 # 9. The previous server fails too: every server call is refused.
@@ -691,10 +706,10 @@ out=$(guest OPENCODE_VERSION=latest FAKE_LATEST=2.3.1 CPUINFO="$tmp_root/cpu-old
 [[ $(readlink "$opt/current") == "$opt/releases/2.3.1-linux-x64-baseline" ]] || fail 'a moved latest was not followed'
 reset_tree; push_key
 out=$(guest FAKE_PLATFORM_LAG=2.2.6 CPUINFO="$tmp_root/cpu-avx2") || fail "platform lag: $out"
-[[ $(readlink "$opt/current") == "$opt/releases/2.2.7-linux-x64-baseline" ]] || fail 'a platform package of another version was used'
+[[ $(readlink "$opt/current") == "$opt/releases/2.6.6-linux-x64-baseline" ]] || fail 'a platform package of another version was used'
 reset_tree; push_key
 out=$(guest FAKE_BIN_VERSION=2.2.6) && fail 'a binary reporting another version was accepted'
-[[ $out == *'does not run or does not report 2.2.7'* ]] || fail "binary version message: $out"
+[[ $out == *'does not run or does not report 2.6.6'* ]] || fail "binary version message: $out"
 pass 'latest is recorded as its exact release and followed; no AVX2 or a lagging platform package selects the baseline; the binary must report its release'
 
 # 11. A JSONC config written by hand is refused, and everything is restored.
@@ -771,7 +786,7 @@ pass 'a second concurrent run is refused'
 reset_tree; push_key
 printf 'honcho-key-A\n' > "$deploy/honcho-api-key"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000/) || fail "Honcho on: $out"
-[[ $(jq_ "$config" plugins) == '["@honcho-ai/opencode-honcho@0.2.1"]' ]] || fail "plugin entry: $(jq_ "$config" plugins)"
+[[ $(jq_ "$config" plugins) == '["@honcho-ai/opencode-honcho@0.3.1"]' ]] || fail "plugin entry: $(jq_ "$config" plugins)"
 honcho_cfg=$home/.honcho/config.json
 python3 - "$honcho_cfg" <<'PY' || fail "Honcho config: $(cat "$honcho_cfg")"
 import json, sys

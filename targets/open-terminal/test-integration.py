@@ -31,6 +31,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     list_override = None
     gateway = True
     client = "openwebui"
+    machines = False   # Open WebUI 0.14: terminals are machines
 
     def log_message(self, *_args):
         pass
@@ -53,24 +54,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {"client": self.client, "user": None, "workspace": None})
             return
         self.assert_authorized()
-        if self.path == "/api/v1/configs/terminal_servers":
+        if self.path == "/api/v1/configs/machines" and not self.machines:
+            self.send_response(200)   # an unknown address answers with the page's HTML
+            self.end_headers()
+            self.wfile.write(b"<!doctype html>")
+        elif self.path == self.api()[0]:
             value = self.list_override if self.list_override is not None else self.connections
-            self.reply(200, {"TERMINAL_SERVER_CONNECTIONS": value})
+            self.reply(200, {self.api()[1]: value})
         else:
             self.reply(404, {})
 
     def do_POST(self):
         self.assert_authorized()
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path.endswith("/verify"):
+        if self.path == self.api()[0] + "/verify":
             self.reply(200 if self.verify_ok else 400,
                        {"status": self.verify_ok, "type": "terminal"})
-        elif self.path == "/api/v1/configs/terminal_servers":
+        elif self.path == self.api()[0]:
             type(self).posts += 1
-            type(self).connections = body["TERMINAL_SERVER_CONNECTIONS"]
+            type(self).connections = body[self.api()[1]]
             self.reply(200, body)
         else:
             self.reply(404, {})
+
+    def api(self):
+        if self.machines:
+            return "/api/v1/configs/machines", "MACHINE_CONNECTIONS"
+        return "/api/v1/configs/terminal_servers", "TERMINAL_SERVER_CONNECTIONS"
 
     def assert_authorized(self):
         if self.headers.get("Authorization") != "Bearer admin-secret":
@@ -87,6 +97,7 @@ class IntegrationTests(unittest.TestCase):
         Handler.list_override = None
         Handler.gateway = True
         Handler.client = "openwebui"
+        Handler.machines = False
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -184,6 +195,12 @@ class IntegrationTests(unittest.TestCase):
         self.access_only()
         self.assertEqual([item["id"] for item in Handler.connections], ["other"])
         self.assertEqual(Handler.posts, 0)
+
+    def test_the_machines_of_0_14_are_used(self):
+        Handler.machines = True
+        self.invoke()
+        self.assertEqual(len(Handler.connections), 2)
+        self.assertEqual(Handler.posts, 1)
 
     def test_failed_verify_does_not_write(self):
         Handler.verify_ok = False

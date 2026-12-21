@@ -144,8 +144,8 @@ compatibility because the build targets the card's own architecture).
 
 ## 3. Install in the CT
 
-The installer builds the official **llama.cpp v0.5.0** release (commit
-`7fe450e19305b828c199d602c23a8337aaa1f03b`), reviewed for Debian 12/CUDA 13.0,
+The installer builds the official **llama.cpp v1.2.0** release (commit
+`7b923e60af99239b876f33c192b736623ab573cf`), reviewed for Debian 12/CUDA 13.0,
 Debian 13/CUDA 13.1 and the bridge's API, with OpenSSL and without the web UI
 build. `LLAMA_CPP_REF` selects another tag or full commit; nothing ever
 follows `latest`. The ref, commit and Python package versions are recorded.
@@ -219,7 +219,7 @@ default is no drafting; three settings in `llama-server.env` turn it on:
 | Setting | Values | What it does |
 | --- | --- | --- |
 | `LLAMA_MTP` | `auto`, `on`, `off` | `auto` drafts when there is something to draft with: the GGUF's own MTP layer (a `nextn` tensor in its last block), else `LLAMA_DRAFT_MODEL`. `on` refuses to install without one. `off` drafts nothing |
-| `LLAMA_DRAFTER` | `auto`, `mtp`, `draft` | `mtp`: the GGUF's MTP layer (`--spec-type draft-mtp`), or an MTP sidecar GGUF given as the draft model. `draft`: the draft model (`--spec-draft-model`; llama-server infers an MTP, DFlash or DSpark draft's type, and a plain smaller model of the same family gets `--spec-type draft-simple`) |
+| `LLAMA_DRAFTER` | `auto`, `mtp`, `draft`, `dflash2` | `mtp`: the GGUF's MTP layer (`--spec-type draft-mtp`), or an MTP sidecar GGUF given as the draft model. `draft`: the draft model (`--spec-draft-model`; llama-server infers an MTP, DFlash or DSpark draft's type, and a plain smaller model of the same family gets `--spec-type draft-simple`). `dflash2`: the draft model is a DFlash2 drafter and drafts its whole trained block ([below](#dflash2)) |
 | `LLAMA_DRAFT_MODEL` / `LLAMA_DRAFT_MODEL_URL` | absolute `.gguf` path / Hugging Face GGUF URL | The draft GGUF. A URL without a path downloads beside the model; `LLAMA_DRAFT_MODEL=none` removes it on a reconfigure. It must differ from `MODEL_PATH` |
 
 The installer reads the GGUF headers (split parts too) and records the planned
@@ -238,6 +238,28 @@ pct exec <id> -- env LLAMA_MTP=auto bash /root/llama-target-deploy/install-targe
 pct exec <id> -- env LLAMA_DRAFTER=draft LLAMA_DRAFT_MODEL_URL=https://huggingface.co/<repo>/resolve/main/<draft>.gguf \
   bash /root/llama-target-deploy/install-target.sh --reconfigure
 ```
+
+#### DFlash2
+
+A [DFlash2](https://github.com/z-lab/dflash) drafter proposes a block of tokens
+in one pass. It is trained for one model, so use the GGUF made for the model
+you serve, for example
+[z-lab/Qwen3.8-27B-DFlash2-GGUF](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF)
+with any Qwen3.8-27B GGUF:
+
+```bash
+pct exec <id> -- env LLAMA_MTP=auto LLAMA_DRAFTER=dflash2 \
+  LLAMA_DRAFT_MODEL_URL=https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2-GGUF/resolve/main/Qwen3.8-27B-DFlash2-Q4_K_M.gguf \
+  bash /root/llama-target-deploy/install-target.sh --reconfigure
+```
+
+This passes `--spec-type draft-dflash --spec-draft-n-max <block size - 1>`: 7
+for that drafter. `LLAMA_DRAFTER=draft` runs a DFlash2 GGUF too, but with
+llama-server's default of 3 tokens a pass. Another value in `LLAMA_EXTRA_ARGS`
+wins. A GGUF that is not a DFlash2 drafter is refused. It is used in place of
+the model's own MTP layer. The `qwen4exp` models (Qwen3.8-Flash-Next,
+Qwen4-35B-A3B) need a llama.cpp newer than v0.5.0, which the default is; the
+installer warns when `LLAMA_CPP_REF` names an older release.
 
 `provision-lxc.sh` passes all four to the CT on install and `--reconfigure`;
 it does not ask for them. A draft model needs its own VRAM: leave room for it

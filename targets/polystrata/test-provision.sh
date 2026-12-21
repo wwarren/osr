@@ -133,6 +133,8 @@ has 'POLYSTRATA_MODEL=UD-Q8_K_XL'; has 'POLYSTRATA_KV=fp16'
 reject 'does not fit the qwen4 family' POLYSTRATA_FAMILY=qwen4 POLYSTRATA_KV=q8_0
 plan POLYSTRATA_FAMILY=qwen4-gsq
 has 'POLYSTRATA_FAMILY=qwen4-gsq'; has 'POLYSTRATA_MODEL=IQ3_XXS'
+plan POLYSTRATA_FAMILY=qwen4-gsq-swift POLYSTRATA_DRAFTER=dflash2
+has 'POLYSTRATA_FAMILY=qwen4-gsq-swift'; has 'POLYSTRATA_MODEL=IQ3_XXS'
 # Inkling's new size and its q8_0 and fp8 caches.
 plan POLYSTRATA_FAMILY=inkling POLYSTRATA_MODEL=IQ3_S POLYSTRATA_KV=fp8
 has 'POLYSTRATA_MODEL=IQ3_S'; has 'POLYSTRATA_KV=fp8'
@@ -141,11 +143,11 @@ has 'POLYSTRATA_KV=q8_0'
 reject 'does not fit the inkling family' POLYSTRATA_FAMILY=inkling POLYSTRATA_KV=int8
 # The family menu offers every family families.sh lists, the new ones included.
 menu=$(bash -c 'source "$1/families.sh"; polystrata_menu_families' _ "$here")
-for family in hy4-flash qwen4 qwen4-gsq inkling glm qwen; do
+for family in hy4-flash qwen4 qwen4-gsq qwen4-gsq-swift inkling glm qwen; do
     grep -q "^$family|" <<< "$menu" || { printf 'FAIL the family menu lacks %s\n%s\n' "$family" "$menu" >&2; exit 1; }
 done
 grep -q '^hy4-flash|.*its own engine' <<< "$menu" || { echo 'FAIL hy4-flash is not marked as its own engine' >&2; exit 1; }
-[[ $(wc -l <<< "$menu") == 23 ]] || { printf 'FAIL the family menu has %s families, not 23\n' "$(wc -l <<< "$menu")" >&2; exit 1; }
+[[ $(wc -l <<< "$menu") == 24 ]] || { printf 'FAIL the family menu has %s families, not 24\n' "$(wc -l <<< "$menu")" >&2; exit 1; }
 reject 'Unsloth Q8_0 downloads about 188 GB' POLYSTRATA_FAMILY=unsloth POLYSTRATA_MODEL=Q8_0
 plan POLYSTRATA_FAMILY=unsloth POLYSTRATA_MODEL=Q8_0 ROOTFS_GB=200
 has 'Warning: unsloth Q8_0 wants about 136 GB of RAM'

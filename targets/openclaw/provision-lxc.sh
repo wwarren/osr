@@ -22,7 +22,7 @@ Creates a dedicated unprivileged Debian 12/13 LXC, installs OpenClaw (nvm,
 Node through nvm, npm install -g openclaw), configures a CT-local dispatcher
 to discover models from the router and call their servers directly, and adds
 OpenClaw to Open WebUI as the model "openclaw". It asks for an Open WebUI
-admin API key or session JWT unless OPENWEBUI_ADMIN_TOKEN is set (or
+admin API key unless OPENWEBUI_ADMIN_TOKEN is set (or
 OPENWEBUI=false).
 
 The router is given as ROUTER:
@@ -42,7 +42,7 @@ OpenClaw: OPENCLAW_MODEL=auto, OPENCLAW_CONTEXT_LENGTH=auto (each model's window
           as its server serves it, from the router's discovery, applied on each
           run; or a number >=32768 the model's host must serve), OPENCLAW_MAX_TOKENS=8192,
           OPENCLAW_VERSION=latest (npm version or dist-tag),
-          OPENCLAW_NODE_VERSION=24, NVM_VERSION=v0.40.4, NVM_INSTALLER_SHA256,
+          OPENCLAW_NODE_VERSION=24, NVM_VERSION=v0.42.0, NVM_INSTALLER_SHA256,
           OPENCLAW_PORT=18789.
 Dashboard: OPENCLAW_DASHBOARD=true (Control UI on all CT IPv4 addresses, on
            OPENCLAW_PORT); false disables it.
@@ -424,7 +424,7 @@ OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-}
 OPENCLAW_VERSION=${OPENCLAW_VERSION:-latest}
 OPENCLAW_NODE_VERSION=${OPENCLAW_NODE_VERSION:-24}
-NVM_VERSION=${NVM_VERSION:-v0.40.4}
+NVM_VERSION=${NVM_VERSION:-v0.42.0}
 nvm_sha_set=${NVM_INSTALLER_SHA256+set}
 NVM_INSTALLER_SHA256=${NVM_INSTALLER_SHA256-}
 OPENCLAW_PORT=${OPENCLAW_PORT:-18789}
@@ -619,7 +619,7 @@ valid_context "$OPENCLAW_CONTEXT_LENGTH" ||
   die 'OPENCLAW_VERSION must be an npm dist-tag (latest, beta) or an exact version such as 2026.10.9.'
 [[ $OPENCLAW_NODE_VERSION =~ ^(24|26)(\.[0-9]+\.[0-9]+)?$ ]] ||
   die 'OPENCLAW_NODE_VERSION must be 24 or 26, or an exact 24.x.y or 26.x.y.'
-[[ $NVM_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'NVM_VERSION must be an nvm release tag such as v0.40.4.'
+[[ $NVM_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'NVM_VERSION must be an nvm release tag such as v0.42.0.'
 [[ -z $NVM_INSTALLER_SHA256 || $NVM_INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]] ||
   die 'NVM_INSTALLER_SHA256 must be 64 lowercase hex digits.'
 if [[ $mode == create ]]; then
@@ -928,12 +928,12 @@ if [[ $OPENWEBUI == true ]] && (( ! dry_run )); then
   note "Verified Open WebUI ${webui_version} on ${router_label}."
   admin_token=$saved_admin_token
   if [[ -z $admin_token ]]; then
-    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use (or OPENWEBUI=false).'
+    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use (or OPENWEBUI=false).'
     printf '\n== Open WebUI ==\n' >&2
-    read -r -s -p '  Open WebUI admin API key or JWT (not shown): ' admin_token
+    read -r -s -p '  Open WebUI admin API key (not shown): ' admin_token
     printf '\n'
   fi
-  [[ -n $admin_token ]] || die 'An Open WebUI admin API key or JWT is required.'
+  [[ -n $admin_token ]] || die 'An Open WebUI admin API key is required.'
   printf '%s\n' "$admin_token" > "$stage/admin-token"
 fi
 unset admin_token saved_admin_token
@@ -1019,7 +1019,7 @@ if [[ $mode != integrate ]]; then
     "OPENCLAW_VERSION=$OPENCLAW_VERSION" "OPENCLAW_NODE_VERSION=$OPENCLAW_NODE_VERSION"
     "NVM_VERSION=$NVM_VERSION" "OPENCLAW_API=$OPENWEBUI" "OPENCLAW_PORT=$OPENCLAW_PORT"
     "OPENCLAW_DASHBOARD=$OPENCLAW_DASHBOARD")
-  # Unset, the guest pins the known SHA-256 of nvm v0.40.4; set (even empty), it is passed on.
+  # Unset, the guest pins the known SHA-256 of nvm v0.42.0; set (even empty), it is passed on.
   [[ $nvm_sha_set != set ]] || guest_env+=("NVM_INSTALLER_SHA256=$NVM_INSTALLER_SHA256")
   # Empty turns off a Honcho memory set up earlier.
   guest_env+=("HONCHO_URL=${HONCHO_URL:-}")

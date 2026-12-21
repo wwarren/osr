@@ -5,8 +5,8 @@
 # amdgpu driver serves /dev/kfd and the card's render node, which
 # provision-lxc.sh passes through. Only for AVALON_BACKEND=rocm.
 #
-# Upstream builds and measures Avalon with ROCm 7.2.4 on gfx1100 (RX 7900 XT);
-# its install.sh accepts ROCm 7.x only. AMD supports ROCm on Radeon cards on
+# Upstream tests Avalon with ROCm 7.2.4 and 10.2 on gfx1100 (RX 7900 XT);
+# this script installs 7.x only. AMD supports ROCm on Radeon cards on
 # Ubuntu 24.04 and 22.04 (not Debian), and its 7.2.4 repository has noble and
 # jammy only.
 #
@@ -35,7 +35,7 @@ esac
 
 ROCM_VERSION=${ROCM_VERSION:-7.2.4}
 [[ $ROCM_VERSION =~ ^7\.[0-9]+(\.[0-9]+)?$ ]] ||
-    die "ROCM_VERSION must be a ROCm 7.x release such as 7.2.4 (Avalon's install.sh accepts 7.x only), not '$ROCM_VERSION'."
+    die "ROCM_VERSION must be a ROCm 7.x release such as 7.2.4 (this target installs 7.x only), not '$ROCM_VERSION'."
 ROCM_REPO=${ROCM_REPO:-https://repo.radeon.com/rocm/apt}
 ROCM_KEY_URL=${ROCM_KEY_URL:-https://repo.radeon.com/rocm/rocm.gpg.key}
 # "AMD MLSE DevOps <dl.MLSE.DevOps@amd.com>", the key that signs repo.radeon.com.

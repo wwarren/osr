@@ -113,7 +113,7 @@ has 'osr-monitoring@pve!prometheus with role PVEAuditor'
 has 'Found 5 CTs to watch:'; has 'CT 310 ct310 (ollama, 192.0.2.110): ollama'; has 'skipped CT 275'
 has 'CT 310 firewall needs probe rules for TCP (none: remove ours)'
 has 'scrape: service probes (4 endpoints)'
-has 'install Prometheus 3.16.0'
+has 'install Prometheus 3.17.0'
 pass 'a dry run shows the plan, the discovered CTs and the guest steps'
 
 plan ROUTER_CT_ID=none PVE_EXPORTER=false TEMPERATURE=false MONITORING_PROBE_FIREWALL=false NTFY_PORT=8090 MONITORING_ACCESS_CIDR=10.0.0.0/8

@@ -45,11 +45,14 @@ make_gguf() {
     "$real_python" - "$@" <<'PY'
 import struct, sys
 path, arch, blocks, *tensors = sys.argv[1:]
+block_size = [int(t[6:]) for t in tensors if t.startswith("block=")]
+tensors = [t for t in tensors if not t.startswith("block=")]
 def s(x):
     b = x.encode()
     return struct.pack("<Q", len(b)) + b
 kv = [("general.architecture", 8, s(arch)), (f"{arch}.block_count", 4, struct.pack("<I", int(blocks))),
       ("general.tags", 9, struct.pack("<IQ", 8, 2) + s("a") + s("b")), ("x.scale", 6, struct.pack("<f", 1.0))]
+kv += [("dflash.block_size", 4, struct.pack("<I", n)) for n in block_size]
 out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
 for key, kind, value in kv:
     out += s(key) + struct.pack("<I", kind) + value
@@ -63,6 +66,9 @@ make_gguf "$spec/mtp.gguf" glm4moe 4 blk.0.attn_q.weight blk.3.nextn.eh_proj.wei
 make_gguf "$spec/plain.gguf" llama 4 blk.0.attn_q.weight
 make_gguf "$spec/small.gguf" llama 2 blk.0.attn_q.weight
 make_gguf "$spec/dflash.gguf" dflash 2 fc.weight
+make_gguf "$spec/dflash2.gguf" dflash 5 block=8 fc.weight selector_hidden.weight
+make_gguf "$spec/dspark.gguf" dflash 5 block=7 selector_hidden.weight markov_w1.weight
+make_gguf "$spec/q4exp.gguf" qwen4exp 4 blk.0.attn_q.weight
 make_gguf "$spec/early.gguf" glm4moe 4 blk.1.nextn.eh_proj.weight
 make_gguf "$spec/big-00001-of-00002.gguf" qwen3next 4 blk.0.attn_q.weight
 make_gguf "$spec/big-00002-of-00002.gguf" qwen3next 4 blk.3.nextn.eh_proj.weight
@@ -87,6 +93,17 @@ spec_case off auto "$spec/mtp.gguf" '' ''
 spec_case off auto "$spec/plain.gguf" "$spec/small.gguf" ''
 spec_case auto auto "$spec/plain.gguf" "$spec/small.gguf" "--spec-draft-model $spec/small.gguf --spec-type draft-simple"
 spec_case auto draft "$spec/mtp.gguf" "$spec/dflash.gguf" "--spec-draft-model $spec/dflash.gguf"
+spec_case auto draft "$spec/plain.gguf" "$spec/dflash2.gguf" "--spec-draft-model $spec/dflash2.gguf"
+df2_args="--spec-draft-model $spec/dflash2.gguf --spec-type draft-dflash --spec-draft-n-max 7"
+spec_case auto dflash2 "$spec/mtp.gguf" "$spec/dflash2.gguf" "$df2_args"
+spec_case on dflash2 "$spec/missing.gguf" "$spec/dflash2.gguf" "$df2_args"
+spec_case auto dflash2 "$spec/q4exp.gguf" "$spec/dflash2.gguf" "$df2_args"
+for other in dflash dspark small mtp junk missing; do spec_case auto dflash2 "$spec/plain.gguf" "$spec/$other.gguf" FAIL; done
+spec_case auto dflash2 "$spec/plain.gguf" '' FAIL
+out=$(LLAMA_CPP_REF=v0.5.0 LLAMA_MTP=auto LLAMA_DRAFTER=dflash2 MODEL_PATH=$spec/q4exp.gguf LLAMA_DRAFT_MODEL=$spec/dflash2.gguf llama_spec_args 2>&1 >/dev/null)
+[[ $out == *'newer than v0.5.0'* ]] || die "qwen4exp warning: $out"
+out=$(LLAMA_CPP_REF=v1.2.0 LLAMA_MTP=auto LLAMA_DRAFTER=dflash2 MODEL_PATH=$spec/q4exp.gguf LLAMA_DRAFT_MODEL=$spec/dflash2.gguf llama_spec_args 2>&1 >/dev/null)
+[[ -z $out ]] || die "qwen4exp warning for a current release: $out"
 spec_case auto mtp "$spec/plain.gguf" "$spec/mtp.gguf" "--spec-draft-model $spec/mtp.gguf"
 spec_case on auto "$spec/plain.gguf" '' FAIL
 spec_case auto mtp "$spec/plain.gguf" '' FAIL
@@ -99,7 +116,7 @@ spec_case auto mtp "$spec/missing.gguf" '' FAIL
 out=$(LLAMA_MTP=auto LLAMA_DRAFTER=auto MODEL_PATH=$spec/missing.gguf LLAMA_DRAFT_MODEL='' llama_spec_args 2>&1)
 [[ $out == *'is not there yet, so its MTP layer was not checked'* && $out == *'checks it when started'* ]] || die "missing GGUF note: $out"
 valid_llama_mtp auto && valid_llama_mtp off && ! valid_llama_mtp yes || die 'LLAMA_MTP validation'
-valid_llama_drafter draft && ! valid_llama_drafter dflash2 || die 'LLAMA_DRAFTER validation'
+valid_llama_drafter draft && valid_llama_drafter dflash2 && ! valid_llama_drafter dflash || die 'LLAMA_DRAFTER validation'
 unset GGUF_PYTHON
 pass 'speculative decoding: GGUF MTP layers (also split), draft models, and every refusal'
 

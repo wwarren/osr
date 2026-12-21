@@ -1,1 +1,1 @@
-open-webui==0.13.4
+open-webui==0.14.3

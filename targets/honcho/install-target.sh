@@ -47,15 +47,15 @@ if [[ -f $etc/settings.env ]]; then
   done < "$etc/settings.env"
 fi
 
-ref=${HONCHO_REF:-v3.5.0}
+ref=${HONCHO_REF:-v3.9.0}
 model=${HONCHO_MODEL:-fast}
 router_url=${ROUTER_URL:-}
 # Honcho's embeddings come from this CT: llama.cpp's llama-server on the CPU
 # with Qwen3-Embedding-0.6B (Q8_0, 1024 dimensions), on loopback only.
 # llama.cpp release reviewed for CPU embeddings (the llama.cpp target's pin).
-# https://github.com/ggml-org/llama.cpp/releases/tag/v0.5.0
-llama_ref=v0.5.0
-llama_commit=7fe450e19305b828c199d602c23a8337aaa1f03b
+# https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0
+llama_ref=v1.2.0
+llama_commit=7b923e60af99239b876f33c192b736623ab573cf
 # The model file, fixed to one revision of Qwen's repository and its SHA-256.
 # (The tests point the URL and checksum at a local file.)
 embedding_file=Qwen3-Embedding-0.6B-Q8_0.gguf
@@ -482,7 +482,7 @@ llm_timeout=$((KINDI_READ_TIMEOUT_SECONDS * 2))
   # (5 minutes; an hour for Kindi, which reads a long prompt slowly and serves
   # one request at a time), so Honcho waits for the proxy instead of sending a
   # retry that would queue behind the request Kindi is still reading.
-  # provider_params.timeout is Honcho's per-request client timeout (v3.5.0).
+  # provider_params.timeout is Honcho's per-request client timeout (v3.9.0).
   for prefix in DERIVER SUMMARY DREAM_DEDUCTION DREAM_INDUCTION; do
     printf '%s_MODEL_CONFIG__MODEL=%s\n' "$prefix" "$model"
     printf '%s_MODEL_CONFIG__OVERRIDES__BASE_URL=%s/v1\n' "$prefix" "$proxy_url"

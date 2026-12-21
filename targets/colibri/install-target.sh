@@ -134,6 +134,12 @@ Environment:
                                  bonsai-27b, qwen38-27b-iq2, the three
                                  qwen38-flash-next and glm-5.2. Another model
                                  takes auto; one placed by hand is not switched)
+  COLIBRI_DRAFTER=auto          (dflash2: draft with the DFlash2 drafter made for
+                                 the served model instead of its MTP head. CUDA
+                                 only, for qwen38-27b, qwen38-27b-iq2, the two
+                                 qwen4-35b and the three qwen38-flash-next; it is
+                                 downloaded (0.8 to 3.9 GB) and takes that much
+                                 less VRAM from the model. Not with COLIBRI_MTP=off)
   COLIBRI_READY_TIMEOUT=900     (seconds; a model load is long)
   COLIBRI_OS_RELEASE=/etc/os-release (override used only to pick the CUDA distro)
 USAGE
@@ -232,6 +238,9 @@ validate_settings() {
     valid_allowed_hosts "$COLIBRI_ALLOWED_HOST" || die 'Invalid COLIBRI_ALLOWED_HOST.'
     [[ $COLIBRI_DASHBOARD == true || $COLIBRI_DASHBOARD == false ]] || die 'COLIBRI_DASHBOARD must be true or false.'
     [[ $COLIBRI_MTP =~ ^(auto|on|off)$ ]] || die 'COLIBRI_MTP must be auto, on or off.'
+    [[ $COLIBRI_DRAFTER =~ ^(auto|dflash2)$ ]] || die 'COLIBRI_DRAFTER must be auto or dflash2.'
+    [[ $COLIBRI_DRAFTER == auto || $COLIBRI_MTP != off ]] ||
+        die 'COLIBRI_DRAFTER=dflash2 needs drafting on: COLIBRI_MTP=off starts without any drafter. Set COLIBRI_MTP=auto.'
 }
 
 # valid_allowed_hosts LIST: comma-separated Host names for coli serve's
@@ -279,6 +288,7 @@ settings_fingerprint() {
     [[ ${COLIBRI_DASHBOARD:-false} != true ]] || printf 'dashboard=true\n'
     # Likewise only when not auto, the drafting switch.
     [[ ${COLIBRI_MTP:-auto} == auto ]] || printf 'mtp=%s\n' "$COLIBRI_MTP"
+    [[ ${COLIBRI_DRAFTER:-auto} == auto ]] || printf 'drafter=%s\n' "$COLIBRI_DRAFTER"
 }
 
 # The settings that decide how Colibri is built and launched. save_settings
@@ -286,10 +296,10 @@ settings_fingerprint() {
 # roll back to what last worked rather than relaunching with the settings that
 # failed (including another model). COLIBRI_READY_TIMEOUT and the CUDA distro
 # override are deliberately not here: they change no artefact.
-SETTING_KEYS=(COLIBRI_MODEL_DIR COLIBRI_BACKEND COLIBRI_HOST COLIBRI_PORT COLIBRI_ALLOWED_HOST COLIBRI_DASHBOARD COLIBRI_MTP)
+SETTING_KEYS=(COLIBRI_MODEL_DIR COLIBRI_BACKEND COLIBRI_HOST COLIBRI_PORT COLIBRI_ALLOWED_HOST COLIBRI_DASHBOARD COLIBRI_MTP COLIBRI_DRAFTER)
 # Settings added after records existed, with the value those installs ran with.
 # A record without one of them is still complete.
-declare -gA SETTING_LEGACY_DEFAULTS=([COLIBRI_DASHBOARD]=false [COLIBRI_MTP]=auto)
+declare -gA SETTING_LEGACY_DEFAULTS=([COLIBRI_DASHBOARD]=false [COLIBRI_MTP]=auto [COLIBRI_DRAFTER]=auto)
 
 # required_setting_keys: the settings every record must hold.
 required_setting_keys() {
@@ -339,6 +349,70 @@ start_env() {
     printf '# Written by install-target.sh for this Colibri checkout; do not edit.\n'
     printf 'COLIBRI_RUN_SCRIPT=%s\n' "$run_script"
     mtp_env
+    drafter_env
+}
+
+# drafter_dir ID: where the DFlash2 drafter of catalog model ID is kept, or
+# nothing (status 1) when the catalog has none for it. The commit is in the
+# name, so a new pin is a new download.
+drafter_dir() {
+    local source
+    source=$(colibri_model_details "$1" >/dev/null 2>&1 && printf '%s' "${COLIBRI_MODEL_DRAFTER:-}") && [[ -n $source ]] || return 1
+    source=${source#*/}
+    printf '%s/drafters/%s-%s\n' "$COLIBRI_DATA_DIR" "${source%@*}" "${source##*@}"
+}
+
+# drafter_wanted ID: does COLIBRI_DRAFTER=dflash2 reach catalog model ID here?
+# The engines run the drafter on the CUDA chain's device only.
+drafter_wanted() {
+    [[ ${COLIBRI_DRAFTER:-auto} == dflash2 && ${colibri_backend:-} == cuda ]] && drafter_dir "$1" >/dev/null
+}
+
+# drafter_env: COLI_DFLASH=<drafter> for the served model, once it is here. It
+# drafts in the MTP head's place, so mtp_env then writes no switch.
+drafter_env() {
+    local id dir
+    [[ ${COLIBRI_DRAFTER:-auto} == dflash2 ]] || return 0
+    id=$(current_model_id 2>/dev/null) || return 0
+    drafter_wanted "$id" || return 0
+    dir=$(drafter_dir "$id")
+    [[ -f $dir/config.json && -f $dir/model.safetensors ]] || return 0
+    printf 'COLI_DFLASH=%s\n' "$dir"
+}
+
+# ensure_drafter ID: download the DFlash2 drafter of catalog model ID when
+# COLIBRI_DRAFTER asks for it, resuming an interrupted one. Always before the
+# service is stopped or the model swapped, so a failure changes nothing.
+ensure_drafter() {
+    local dir source
+    drafter_wanted "$1" || return 0
+    dir=$(drafter_dir "$1")
+    source=$(colibri_model_details "$1" && printf '%s' "$COLIBRI_MODEL_DRAFTER")
+    if (( dry_run )); then
+        printf '+ (as %s) download the DFlash2 drafter %s into %s with colibri'"'"'s setup_download.py\n' "$SERVICE_USER" "$source" "$dir"
+        return 0
+    fi
+    [[ ! -f $dir/config.json || ! -f $dir/model.safetensors ]] || return 0
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0750 "${dir%/*}" "$dir.partial"
+    note "Downloading the DFlash2 drafter $source into $dir."
+    hub_fetch "${source%@*}" "${source##*@}" "$dir.partial" '' 'config.json model.safetensors' &&
+        [[ -f $dir.partial/config.json && -f $dir.partial/model.safetensors ]] ||
+        die "The DFlash2 drafter did not download; the served model was not changed. Rerun to resume it, or set COLIBRI_DRAFTER=auto."
+    rm -rf -- "$dir"
+    mv -T -- "$dir.partial" "$dir"
+}
+
+# cleanup_drafters: after the service is up, delete the drafters (downloads
+# only) of other models or pins, and all of them once DFlash2 is off.
+cleanup_drafters() {
+    local entry keep=''
+    [[ -d $COLIBRI_DATA_DIR/drafters ]] || return 0
+    if drafter_wanted "$(current_model_id)"; then keep=$(drafter_dir "$(current_model_id)"); fi
+    for entry in "$COLIBRI_DATA_DIR"/drafters/*; do
+        [[ -d $entry && $entry != "$keep" ]] || continue
+        rm -rf -- "$entry"
+        note "Removed the unused DFlash2 drafter ${entry##*/}."
+    done
 }
 
 # mtp_env: COLIBRI_MTP=on|off as the served model's engine switch (the catalog's
@@ -350,15 +424,27 @@ mtp_env() {
     local id switch
     [[ ${COLIBRI_MTP:-auto} != auto ]] || return 0
     id=$(current_model_id 2>/dev/null) || return 0
+    ! drafter_wanted "$id" || return 0
     # In a subshell: the caller's COLIBRI_MODEL_* details stay as they were.
     switch=$(colibri_model_details "$id" >/dev/null 2>&1 && printf '%s' "${COLIBRI_MODEL_MTP:-}") || return 0
     [[ $switch =~ ^[A-Z][A-Z0-9_]*$ ]] || return 0
     printf '%s=%s\n' "$switch" "$( [[ $COLIBRI_MTP == on ]] && echo 1 || echo 0 )"
 }
 
-# mtp_note: say once when COLIBRI_MTP=on|off does not reach the served model.
+# mtp_note: say once when COLIBRI_MTP=on|off or COLIBRI_DRAFTER=dflash2 does
+# not reach the served model.
 mtp_note() {
     local id label
+    if [[ ${COLIBRI_DRAFTER:-auto} == dflash2 ]] && model_placed; then
+        id=$(current_model_id)
+        if drafter_wanted "$id"; then return 0; fi
+        label=$(colibri_model_label "$id" 2>/dev/null) || label=$id
+        if [[ ${colibri_backend:-} != cuda ]] && drafter_dir "$id" >/dev/null; then
+            note "COLIBRI_DRAFTER=dflash2 is not used: colibri runs the drafter on CUDA only, and this build is ${colibri_backend:-cpu}."
+        else
+            note "COLIBRI_DRAFTER=dflash2 does not reach $label: colibri has no DFlash2 drafter for it (see COLIBRI_DRAFTER in --help); it drafts as its engine decides."
+        fi
+    fi
     [[ ${COLIBRI_MTP:-auto} != auto ]] && model_placed || return 0
     [[ -z $(mtp_env) ]] || return 0
     id=$(current_model_id)
@@ -393,7 +479,8 @@ fingerprint_env() {
         -e 's/^port=/COLIBRI_PORT=/p' \
         -e 's/^allowed_host=/COLIBRI_ALLOWED_HOST=/p' \
         -e 's/^dashboard=/COLIBRI_DASHBOARD=/p' \
-        -e 's/^mtp=/COLIBRI_MTP=/p' "$1"
+        -e 's/^mtp=/COLIBRI_MTP=/p' \
+        -e 's/^drafter=/COLIBRI_DRAFTER=/p' "$1"
 }
 
 # saved_settings: an existing installation keeps its settings on every rerun,
@@ -1286,24 +1373,12 @@ settle_unmarked_model_swap() {
     die "The earlier model switch did not start; the previous model is back, and its download is kept in $root/$source."
 }
 
-# download_model_stage ID: fetch the catalog model ID into its stage (resuming
-# what is there) and run its post-download step. Sets MODEL_STAGE_KEY. colibri's
-# own downloader (setup_download.py, installed by make install) does the
-# transfer as the service account: standard library only, resumable (.part
-# files), every file checked against the pinned commit's SHA-256 listing, the
-# model's free space checked first, and a manifest that says when it is complete.
-download_model_stage() {
-    local stage libexec tool creates
-    colibri_model_details "$1" || die "Unknown Colibri model: $1"
-    MODEL_STAGE_KEY="$1-$COLIBRI_MODEL_REVISION"
-    stage="$(model_stage_root)/$MODEL_STAGE_KEY"
-    libexec="$COLIBRI_DIR/libexec/colibri"
-    [[ -r $libexec/setup_download.py ]] ||
-        die "colibri's downloader is missing ($libexec/setup_download.py); rerun this script to rebuild Colibri first."
-    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0750 "$COLIBRI_MODEL_DIR" "$(model_stage_root)" "$stage"
-    note "Downloading $COLIBRI_MODEL_NAME ($COLIBRI_MODEL_GB GB, $COLIBRI_MODEL_REPO@$COLIBRI_MODEL_REVISION) into $stage; rerun with COLIBRI_MODEL_ID=$1 to resume if it is interrupted."
-    as_service python3 -I - "$libexec" "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" "$stage" "$COLIBRI_MODEL_EXCLUDE" \
-        "$COLIBRI_MODEL_INCLUDE" <<'PY' ||
+# hub_fetch REPO REVISION DIR EXCLUDE INCLUDE: those files of a Hugging Face
+# commit into DIR, with colibri's own downloader (see download_model_stage).
+hub_fetch() {
+    [[ -r $COLIBRI_DIR/libexec/colibri/setup_download.py ]] ||
+        { note "colibri's downloader is missing ($COLIBRI_DIR/libexec/colibri/setup_download.py)."; return 1; }
+    as_service python3 -I - "$COLIBRI_DIR/libexec/colibri" "$@" <<'PY'
 import shutil
 import sys
 
@@ -1343,6 +1418,25 @@ except hub.DownloadError as error:
     print(f"Model download failed: {error}", file=sys.stderr)
     sys.exit(1)
 PY
+}
+
+# download_model_stage ID: fetch the catalog model ID into its stage (resuming
+# what is there) and run its post-download step. Sets MODEL_STAGE_KEY. colibri's
+# own downloader (setup_download.py, installed by make install) does the
+# transfer as the service account: standard library only, resumable (.part
+# files), every file checked against the pinned commit's SHA-256 listing, the
+# model's free space checked first, and a manifest that says when it is complete.
+download_model_stage() {
+    local stage libexec tool creates
+    colibri_model_details "$1" || die "Unknown Colibri model: $1"
+    MODEL_STAGE_KEY="$1-$COLIBRI_MODEL_REVISION"
+    stage="$(model_stage_root)/$MODEL_STAGE_KEY"
+    libexec="$COLIBRI_DIR/libexec/colibri"
+    [[ -r $libexec/setup_download.py ]] ||
+        die "colibri's downloader is missing ($libexec/setup_download.py); rerun this script to rebuild Colibri first."
+    install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0750 "$COLIBRI_MODEL_DIR" "$(model_stage_root)" "$stage"
+    note "Downloading $COLIBRI_MODEL_NAME ($COLIBRI_MODEL_GB GB, $COLIBRI_MODEL_REPO@$COLIBRI_MODEL_REVISION) into $stage; rerun with COLIBRI_MODEL_ID=$1 to resume if it is interrupted."
+    hub_fetch "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" "$stage" "$COLIBRI_MODEL_EXCLUDE" "$COLIBRI_MODEL_INCLUDE" ||
         die "The download of $COLIBRI_MODEL_NAME did not finish; nothing was published. Rerun with COLIBRI_MODEL_ID=$1 to resume it."
     if [[ -n $COLIBRI_MODEL_POST ]]; then
         tool=${COLIBRI_MODEL_POST%%:*} creates=${COLIBRI_MODEL_POST#*:}
@@ -1365,6 +1459,7 @@ download_into_empty() {
         printf '+ (as %s) download %s (%s GB) from %s@%s with colibri'"'"'s setup_download.py into %s/%s-%s, checking free space and every file'"'"'s SHA-256, then publish it in %s (only when no model is served there)\n' \
             "$SERVICE_USER" "$COLIBRI_MODEL_NAME" "$COLIBRI_MODEL_GB" "$COLIBRI_MODEL_REPO" "$COLIBRI_MODEL_REVISION" \
             "$(model_stage_root)" "$COLIBRI_MODEL_ID" "$COLIBRI_MODEL_REVISION" "$COLIBRI_MODEL_DIR"
+        ensure_drafter "$COLIBRI_MODEL_ID"
         return 0
     fi
     if model_placed; then
@@ -1373,6 +1468,7 @@ download_into_empty() {
     fi
     cleanup_model_staging before-download "$COLIBRI_MODEL_ID-$COLIBRI_MODEL_REVISION"
     download_model_stage "$COLIBRI_MODEL_ID"
+    ensure_drafter "$COLIBRI_MODEL_ID"
     swap_model "$MODEL_STAGE_KEY" -
     model_placed || die "Publishing $COLIBRI_MODEL_NAME in $COLIBRI_MODEL_DIR failed."
     note "Published $COLIBRI_MODEL_NAME in $COLIBRI_MODEL_DIR."
@@ -1469,12 +1565,14 @@ do_model() {
     colibri_model_details "$COLIBRI_MODEL_ID"
     cleanup_model_staging before-download "$COLIBRI_MODEL_ID-$COLIBRI_MODEL_REVISION"
     download_model_stage "$COLIBRI_MODEL_ID"
+    ensure_drafter "$COLIBRI_MODEL_ID"
     aside=-
     if [[ -n $(model_live_entries -print -quit) ]]; then aside="retired-$(date +%s)"; fi
     systemctl stop colibri.service
     swap_model "$MODEL_STAGE_KEY" "$aside"
     systemctl restart colibri.service
     settle_model_publication
+    cleanup_drafters
     note "Colibri now serves $label."
 }
 
@@ -1504,7 +1602,7 @@ do_install() {
             "$( [[ $colibri_backend == cuda ]] && printf ' --gpu auto (not for an image model: no CUDA lane)' )$( [[ $colibri_backend == vulkan ]] && printf ' (with COLI_VULKAN=1)' )"
         printf '+ %s\n' "$( [[ -n $COLIBRI_MODEL_DIR ]] && printf 'serve the model in %s (parked while it is empty)' "$COLIBRI_MODEL_DIR" || printf 'no model configured (no COLIBRI_MODEL_DIR): the launcher logs where to put a model and exits 0 (no model is ever downloaded; they are 18GB-500GB+), and the unit parks inactive')"
         prepare_model_dir
-        printf '+ write %s/colibri.env (COLIBRI_RUN_SCRIPT, and with COLIBRI_MTP=on|off the served model'"'"'s drafting switch), %s/secrets.env (0600: COLI_API_KEY) and %s/colibri.service\n' "$COLIBRI_ETC_DIR" "$COLIBRI_ETC_DIR" "$UNIT_DIR"
+        printf '+ write %s/colibri.env (COLIBRI_RUN_SCRIPT, and with COLIBRI_MTP=on|off or COLIBRI_DRAFTER=dflash2 the served model'"'"'s drafting), %s/secrets.env (0600: COLI_API_KEY) and %s/colibri.service\n' "$COLIBRI_ETC_DIR" "$COLIBRI_ETC_DIR" "$UNIT_DIR"
         run systemctl enable colibri.service
         run systemctl restart colibri.service
         printf '+ wait for GET http://%s:%s/v1/models to answer 200 with the bearer key, up to %ss; a parked install (no model yet) is ready once the launcher has exited 0\n' \
@@ -1536,6 +1634,7 @@ do_install() {
     probe_build_env
     run_setup
     prepare_model_dir
+    ensure_drafter "$(current_model_id)"
     write_unit
     systemctl enable colibri.service
     systemctl restart colibri.service
@@ -1638,6 +1737,8 @@ do_upgrade() {
         settle_model_publication
     fi
     settle_unmarked_model_swap
+    # Before anything is stopped, like the source.
+    ensure_drafter "$(current_model_id)"
     local previous target rc
     previous=$(git_root rev-parse HEAD)
     # Keep the running commit reachable so rollback never needs the network.
@@ -1692,6 +1793,7 @@ do_upgrade() {
     if (( rc == 0 )); then
         save_settings
         clear_snapshot
+        cleanup_drafters
         printf 'Colibri is running %s.\n' "$(git_root rev-parse HEAD)"
         upgrade_guard off
         return 0
@@ -1756,6 +1858,7 @@ COLIBRI_MODEL_DIR=${COLIBRI_MODEL_DIR:-$COLIBRI_DATA_DIR/model}
 COLIBRI_BACKEND=${COLIBRI_BACKEND:-auto}
 COLIBRI_DASHBOARD=${COLIBRI_DASHBOARD:-true}
 COLIBRI_MTP=${COLIBRI_MTP:-auto}
+COLIBRI_DRAFTER=${COLIBRI_DRAFTER:-auto}
 COLIBRI_HOST=${COLIBRI_HOST:-0.0.0.0}
 COLIBRI_PORT=${COLIBRI_PORT:-8080}
 # Colibri's DNS-rebinding guard accepts loopback, the bind address and these

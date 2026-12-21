@@ -132,8 +132,8 @@ the router. Because it is slow:
 
 ## Dependencies and tests
 
-`requirements.txt` pins airllm 4.0.0, transformers 5.17.0 (within airllm's
-`>=4.49,<6`), torch 2.14.0 and the llama.cpp bridge's HTTP stack;
+`requirements.txt` pins airllm 4.0.1, transformers 5.27.1 (within airllm's
+`>=4.49,<6`), torch 2.16.0 and the llama.cpp bridge's HTTP stack;
 `requirements.lock` is generated from it (command in its header) for Python
 3.11+. The API tests pass against it with stubs, but CI never loads real
 weights, so watch the first load after changing a pin.

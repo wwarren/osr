@@ -23,6 +23,8 @@
 #           ling32   Ling-3.2-Air's own engine (strata-ling32): no --kv
 #           qwen4    the Qwen4-35B-A3B engine (strata-q4-lite): int8, k8v4,
 #                    q4_0, fp8 or fp16
+#           nemochonk  Mistral 5 Nano NemoChonk's own engine
+#                    (strata-nemochonk): bf16, q8_0 or q4_0
 # auto passes no --kv: setup's own choice for the engine (for qwen4, int8
 # stepped down to k8v4 and q4_0 while the context does not fit).
 # Drafting (speculative decoding: a small draft layer or model guesses the next
@@ -36,7 +38,8 @@
 #                   DFlash2 drafter (Qwen3.8-Flash-Next qwen, gyro, unsloth and
 #                   the Coder by name: strata_control/drafting.py
 #                   SUPPORTED_FAMILIES and NAMED_ONLY_FAMILIES; Inkling's only
-#                   drafter); dfly2 Hy4-Flash's own drafter (hy4_family.DRAFTERS).
+#                   drafter; Qwen4-35B-A3B by name, on NVIDIA sm_75 and newer:
+#                   drafting.py QWEN4_REPO, qwen4_arch_ok); dfly2 Hy4-Flash's own drafter (hy4_family.DRAFTERS).
 #                   Families with one drafter list auto only.
 # hy4-flash lists dfly2 and mtp: strata_drafter_choices gives its SQ sizes
 # dfly2 and its *_MTP_* GGUF sizes mtp (the only ones with that layer).
@@ -53,7 +56,8 @@ ornith|q36|Q4_K_M|Ornith 1.5 35B-A3B|Q4_K_M:22 Q5_K_M:26 Q6_K:30 Q8_0:38|auto fp
 hy4-flash|hy4|SQ-64|Tencent Hy4-Flash 220B-A12B|SQ-64:62 SQ-96:90 SQ-128:114 Q4_K_M_MTP_Q8_0:128 Q4_K_M_MTP_Q8_0_Prune25:96|auto int8 fp16|auto dfly2 mtp
 inkling-2-mini|inkling|SQ-20|Inkling 2 Mini|SQ-20:20 SQ-15:15 SQ-10:11 GSQ-RCO-IQ3_S:12 UD-Q4_K_XL:18|auto fp16 fp8 k8v8 k8v4|auto dflash2
 ling-3.2-air|ling32|SQ-96|inclusionAI Ling-3.2-Air|SQ-96:16|auto|auto
-qwen4-35b-a3b|qwen4|Compact|Qwen4-35B-A3B|Compact:24 Balanced:35 Ultra:40 UD-Q4_K_XL:37 UD-IQ4_XS:33 UD-IQ3_XXS:29 UD-Q5_K_XL:44 UD-Q6_K_XL:53 UD-Q8_K_XL:63 GSQ-RCO-IQ2_S:36 GSQ-RCO-Q2_K_XL:37 GSQ-RCO-IQ3_XXS:38 GSQ-RCO-IQ3_S:39|auto int8 k8v4 q4_0 fp8 fp16|auto
+qwen4-35b-a3b|qwen4|Compact|Qwen4-35B-A3B|Compact:27 Balanced:37 Ultra:40 UD-Q4_K_XL:37 UD-IQ4_XS:33 UD-IQ3_XXS:29 UD-Q5_K_XL:44 UD-Q6_K_XL:53 UD-Q8_K_XL:63 UD-Q4_K_M:36 GSQ-RCO-IQ2_S:36 GSQ-RCO-Q2_K_XL:37 GSQ-RCO-IQ3_XXS:38 GSQ-RCO-IQ3_S:39 GSQ-RCO-IQ3_XXS-abliterated:38 GSQ-RCO-IQ2_S-abliterated:36 UkisAI-GSQ-RCO-IQ2_S:36 UkisAI-GSQ-RCO-Q2_K_XL:37 UkisAI-GSQ-RCO-IQ3_XXS:38 UkisAI-GSQ-RCO-IQ3_S:39 GSQ-RCO-Q3_K_XXS:37 GSQ-RCO-Q3_K:39 GSQ-RCO-Q3_K_XL:41 GSQ-RCO-Q4_K_S:43|auto int8 k8v4 q4_0 fp8 fp16|auto dflash2
+nemochonk|nemochonk|Ultra|Mistral 5 Nano NemoChonk-Nano-95B-A7B|Ultra:16 Compact:16|auto bf16 q8_0 q4_0|auto
 CATALOG
 }
 
@@ -61,7 +65,7 @@ CATALOG
 # does not list (one a newer pin adds) takes any of them, int8 first: its
 # default, as for every family before this file (setup.sh --help and setup
 # itself judge the rest).
-strata_all_kv() { printf 'int8 auto k8v4 q4_0 fp16 fp8 k8v8\n'; }
+strata_all_kv() { printf 'int8 auto k8v4 q4_0 fp16 fp8 k8v8 bf16 q8_0\n'; }
 
 # strata_family_field FAMILY N: field N (1-based) of FAMILY's row; fails for a
 # family the catalog does not list.

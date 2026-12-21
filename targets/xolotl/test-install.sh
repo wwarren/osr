@@ -480,6 +480,9 @@ printf '1111111111111111111111111111111111111111\n' > "$tree/opt/xolotl/third_pa
 FAKE_INACTIVE=3 XOLOTL_COMMIT=$commit run_target > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'stale llama.cpp rerun'; }
 contains 'not the pinned 3cf03257f219afbe7334045ff7c6a06ac68c627d; fetching it again' "$tmp_root/out"
 [[ $(< "$tree/opt/xolotl/third_party/llama.cpp/HEAD-llama") == 3cf03257f219afbe7334045ff7c6a06ac68c627d ]] || fail 'llama.cpp not refetched'
+# An abbreviated pin matches the full commit of the tree it names.
+( pin=$(sed -n 's/^PIN=\([0-9a-f]\{7,40\}\)$/\1/p' <<< 'PIN=6050b467'); [[ $pin == 6050b467 && 6050b46711111111111111111111111111111111 == "$pin"* ]] ) ||
+    fail 'an abbreviated llama.cpp pin was not read'
 pass 'a llama.cpp tree at another commit than the checkout pins is fetched again'
 
 : > "$log"

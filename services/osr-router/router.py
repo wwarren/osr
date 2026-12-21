@@ -134,6 +134,9 @@ def _number(value) -> str:
 # optional subscription gateway.
 LITELLM_BASE = os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000").rstrip("/")
 LITELLM_URL = os.getenv("LITELLM_URL", f"{LITELLM_BASE}/v1/chat/completions")
+# LiteLLM refuses to start without a master key. manage-model-servers makes one
+# in secrets.env, which both units load; only the router needs it.
+LITELLM_KEY = os.getenv("LITELLM_MASTER_KEY", "").strip()
 
 # Optional newer LiteLLM gateway for per-client subscription logins. The
 # built-in pinned LiteLLM remains the local/API-key path.
@@ -371,6 +374,8 @@ _DEFAULTS = {
         "hy4-flash-sq-64": "220B",
         "hy4-flash-sq-96": "220B",
         "hy4-flash-sq-128": "220B",
+        "nemochonk-ultra": "95B",
+        "nemochonk-compact": "95B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -2147,6 +2152,16 @@ def _forward_headers(request: Request, drop_auth: bool = False) -> dict:
     return headers
 
 
+def _litellm_headers(request: Request) -> dict:
+    """Request headers for the local LiteLLM: its own key in place of the
+    caller's, also where LiteLLM would prefer a key header of its own."""
+    headers = {k: v for k, v in _forward_headers(request, drop_auth=True).items()
+               if k.lower() != "x-litellm-api-key"}
+    if LITELLM_KEY:
+        headers["Authorization"] = f"Bearer {LITELLM_KEY}"
+    return headers
+
+
 async def _proxy_subscription(request: Request) -> Response:
     if not SUBSCRIPTION_GATEWAY_BASE:
         return _error(503, "Subscription gateway is not configured.",
@@ -2659,7 +2674,7 @@ async def route_chat_completion(request: Request):
     if requested in CLOUD_MODELS:
         log.info("route explicit cloud model=%s", requested)
         return await _stream_upstream(
-            "POST", LITELLM_URL, _forward_headers(request, drop_auth=True),
+            "POST", LITELLM_URL, _litellm_headers(request),
             json_body=body,
             extra_headers={"X-Router-Mode": "cloud", "X-Router-Model": requested},
         )
@@ -2743,10 +2758,10 @@ async def route_chat_completion(request: Request):
     tier = _CLASS_TO_TIER[need["class"]]
     body["model"] = globals()[tier]
     log.info("route class=%s -> LiteLLM %s", need["class"], body["model"])
-    headers = _forward_headers(request, drop_auth=True)
+    headers = _litellm_headers(request)
     if tier_has_kindi(need["class"]):
-        # Kindi asks for one retry at most. LiteLLM 1.75 does not read the
-        # policy's InternalServerErrorRetries, so this request header caps the
+        # Kindi asks for one retry at most. The policy names two errors only
+        # (LiteLLM 1.75 ignored the others), so this request header caps the
         # retries of every error but a timeout (the policy's 0) at one. A
         # client's own retry or timeout header is dropped; the timeout comes
         # from each deployment (Kindi's follows router.ini), and a request-wide
@@ -2835,7 +2850,7 @@ async def list_models(request: Request):
         # /model/info gives the mode for image deployments with arbitrary
         # public names (for example an admin's "art" alias). Both are asked at
         # once, so a slow LiteLLM costs one DISCOVERY_TIMEOUT, not two.
-        forward = _forward_headers(request, drop_auth=True)
+        forward = _litellm_headers(request)
         response, details = await asyncio.gather(
             http_client().get(f"{LITELLM_BASE}/v1/models", headers=forward, timeout=DISCOVERY_TIMEOUT),
             http_client().get(f"{LITELLM_BASE}/model/info", headers=forward, timeout=DISCOVERY_TIMEOUT),
@@ -3097,7 +3112,7 @@ async def route_image_generation(request: Request):
         # Cloud models only when named; any other name is LiteLLM's to answer.
         mode = "cloud" if requested in CLOUD_MODELS else "litellm"
         return await _stream_upstream(
-            "POST", f"{LITELLM_BASE}/v1/images/generations", _forward_headers(request, drop_auth=True),
+            "POST", f"{LITELLM_BASE}/v1/images/generations", _litellm_headers(request),
             content=raw, read_timeout=IMAGE_READ_TIMEOUT,
             extra_headers={"X-Router-Mode": mode, **({"X-Router-Model": requested} if mode == "cloud" else {})})
     prompt = body.get("prompt")
@@ -3174,7 +3189,7 @@ async def proxy_openai(path: str, request: Request):
         url = f"{url}?{request.url.query}"
     raw = await request.body()
     return await _stream_upstream(
-        request.method, url, _forward_headers(request, drop_auth=True),
+        request.method, url, _litellm_headers(request),
         content=raw or None
     )
 

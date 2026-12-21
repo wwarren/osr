@@ -123,6 +123,20 @@ def save_connection(webui, admin, opencode, key, model):
     return index, bool(matches)
 
 
+def task_settings(webui, admin):
+    """Open WebUI's settings for titles and tags: (their URL, the external
+    model's field, the settings). 0.14 renamed the Task Model to System Model;
+    a release without the page asked for answers with its HTML."""
+    try:
+        url, field = f"{webui}/api/v1/system_model/config", "SYSTEM_MODEL_EXTERNAL"
+        return url, field, request(url, admin)
+    except RuntimeError as exc:
+        if "is not JSON" not in str(exc) and "HTTP 404" not in str(exc):
+            raise
+    url, field = f"{webui}/api/v1/tasks/config", "TASK_MODEL_EXTERNAL"
+    return url, field, request(url, admin)
+
+
 def set_task_model(webui, admin, task_model):
     """Point the external task model at a router model. Returns a message.
 
@@ -130,22 +144,22 @@ def set_task_model(webui, admin, task_model):
     which would run the agent for every title and tag. Problems here are
     reported, never fatal: the connection is already saved."""
     try:
-        config = request(f"{webui}/api/v1/tasks/config", admin)
-        current = config.get("TASK_MODEL_EXTERNAL") or ""
+        url, field, config = task_settings(webui, admin)
+        current = config.get(field) or ""
         if current and not is_opencode(current):
             return f"Task model (external) is already {current!r}; left unchanged."
         available = model_ids(request(f"{webui}/api/models", admin))
         if task_model not in available:
             return (f"WARNING: router model {task_model!r} is not in Open WebUI's model list; "
-                    "set Admin Settings > Interface > Task Model (External) to a router model by hand.")
-        config["TASK_MODEL_EXTERNAL"] = task_model
-        saved = request(f"{webui}/api/v1/tasks/config/update", admin, config)
-        if saved.get("TASK_MODEL_EXTERNAL") != task_model:
+                    "set Admin Settings > System Model (External) to a router model by hand.")
+        config[field] = task_model
+        saved = request(f"{url}/update", admin, config)
+        if saved.get(field) != task_model:
             raise RuntimeError("the setting was not retained")
         return f"Task model (external) set to {task_model!r}, so titles and tags do not run the agent."
     except (RuntimeError, urllib.error.URLError, OSError, ValueError) as exc:
-        return (f"WARNING: could not set the task model ({exc}); set Admin Settings > Interface > "
-                "Task Model (External) to a router model by hand.")
+        return (f"WARNING: could not set the task model ({exc}); set Admin Settings > "
+                "System Model (External) to a router model by hand.")
 
 
 def main():

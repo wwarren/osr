@@ -40,7 +40,8 @@ renames a family or a size fails there.
 | `hy4-flash` | Tencent Hy4-Flash 220B-A12B | strata-hy4 | SQ-64 62, SQ-96 90, SQ-128 114, Q4_K_M_MTP_Q8_0 128, Q4_K_M_MTP_Q8_0_Prune25 96 | SQ-64 |
 | `inkling-2-mini` | Inkling 2 Mini | strata-inkling | SQ-20 20, SQ-15 15, SQ-10 11, GSQ-RCO-IQ3_S 12, UD-Q4_K_XL 18 | SQ-20 |
 | `ling-3.2-air` | inclusionAI Ling-3.2-Air | strata-ling32 | SQ-96 16 | SQ-96 |
-| `qwen4-35b-a3b` | Qwen4-35B-A3B | strata-q4-lite | Compact 24, Balanced 35, Ultra 40, UD-IQ3_XXS 29, UD-IQ4_XS 33, UD-Q4_K_XL 37, UD-Q5_K_XL 44, UD-Q6_K_XL 53, UD-Q8_K_XL 63, GSQ-RCO-IQ2_S 36, GSQ-RCO-Q2_K_XL 37, GSQ-RCO-IQ3_XXS 38, GSQ-RCO-IQ3_S 39 | Compact |
+| `qwen4-35b-a3b` | Qwen4-35B-A3B | strata-q4-lite | Compact 27, Balanced 37, Ultra 40, UD-Q4_K_XL 37, UD-IQ4_XS 33, UD-IQ3_XXS 29, UD-Q5_K_XL 44, UD-Q6_K_XL 53, UD-Q8_K_XL 63, UD-Q4_K_M 36, GSQ-RCO-IQ2_S 36, GSQ-RCO-Q2_K_XL 37, GSQ-RCO-IQ3_XXS 38, GSQ-RCO-IQ3_S 39, GSQ-RCO-IQ3_XXS-abliterated 38, GSQ-RCO-IQ2_S-abliterated 36, UkisAI-GSQ-RCO-IQ2_S 36, UkisAI-GSQ-RCO-Q2_K_XL 37, UkisAI-GSQ-RCO-IQ3_XXS 38, UkisAI-GSQ-RCO-IQ3_S 39, GSQ-RCO-Q3_K_XXS 37, GSQ-RCO-Q3_K 39, GSQ-RCO-Q3_K_XL 41, GSQ-RCO-Q4_K_S 43 | Compact |
+| `nemochonk` | Mistral 5 Nano NemoChonk-Nano-95B-A7B | strata-nemochonk | Ultra 16, Compact 16 (downloads of 47 and 36 GiB: experts that do not fit in RAM are read from the SSD) | Ultra |
 
 The Flash-Next defaults are the ones this target has always used. For the
 other families the default is setup's own (`Compact`, Ling's one build) or the
@@ -60,7 +61,7 @@ defaults.
 ## Source and setup options
 
 Runs fetch the tested commit
-[`7db50583baa0cb355bcb156cd51651260c771546`](https://github.com/Niko1221/Strata/commit/7db50583baa0cb355bcb156cd51651260c771546),
+[`69332f62ec804194c8c32070e49c8bf4610a96a8`](https://github.com/Niko1221/Strata/commit/69332f62ec804194c8c32070e49c8bf4610a96a8),
 which the launcher regression test checks. `STRATA_COMMIT=<sha>` selects
 another commit; `STRATA_REF=<name>` (with `STRATA_COMMIT` unset) follows a
 branch or tag, and `STRATA_COMMIT=` follows `main`. Check a moving ref with
@@ -75,7 +76,7 @@ checkout's `setup.sh --help` and:
   or `--host` is missing (without `--host` the API binds to 127.0.0.1);
 - refuses a checkout without `--api-key` unless `STRATA_ALLOW_NO_KEY=true`;
 - checks `STRATA_FAMILY`, `STRATA_MODEL`, `STRATA_KV` and `STRATA_VISION`
-  against the choices `setup.sh` lists (the twelve families of
+  against the choices `setup.sh` lists (the thirteen families of
   [Models](#models) at the pin), and refuses a `STRATA_KV` other than `int8`
   or `auto` without `--kv`.
 
@@ -97,6 +98,7 @@ formats depend on the family's engine:
 | strata-inkling (`inkling-2-mini`) | `auto`, `fp16`, `fp8`, `k8v8`, `k8v4` | `auto` |
 | strata-ling32 (`ling-3.2-air`) | `auto` (setup takes no `--kv` for it) | `auto` |
 | strata-q4-lite (`qwen4-35b-a3b`) | `auto`, `int8`, `k8v4`, `q4_0`, `fp8`, `fp16` | `auto` (int8, stepped down to k8v4 and q4_0 while the context does not fit) |
+| strata-nemochonk (`nemochonk`) | `auto`, `bf16`, `q8_0`, `q4_0` | `auto` |
 
 `auto` passes no `--kv`: setup's own choice for the engine. For a family of
 another engine the prompts list its formats with `auto` as the default, and
@@ -179,12 +181,13 @@ Each family takes the drafters `families.sh` lists for it:
 | swift, nvfp4 | `auto`, `mtp` |
 | hy4-flash | `auto`, `dfly2` (SQ sizes) or `mtp` (`*_MTP_*` GGUF sizes) |
 | inkling-2-mini | `auto`, `dflash2` |
-| qwen36, ornith, ling-3.2-air, qwen4-35b-a3b | `auto` |
+| qwen4-35b-a3b | `auto` (the draft layer), `dflash2` (NVIDIA RTX 20 and newer) |
+| qwen36, ornith, ling-3.2-air, nemochonk | `auto` |
 
-The installer passes `--mtp` and `--drafter` to setup, and for the Flash and
-Hy4 engines writes the choice to the run config's `"drafting"` key, which the
+The installer passes `--mtp` and `--drafter` to setup (Qwen4's setup has no use
+for `--drafter`, so not there), and for the Flash, Hy4 and Qwen4 engines writes the choice to the run config's `"drafting"` key, which the
 server reads at every start. Setup does not download a named DFlash2 drafter
-for the Flash engine, so the installer then runs Strata's
+for the Flash and Qwen4 engines, so the installer then runs Strata's
 `strata drafting fetch --config <run config> --mode dflash2 --if-needed` as the
 `strata` account. Going back to `auto` removes only the `"drafting"` value the
 installer wrote; a value set in Strata itself stays. A failed fetch fails the
@@ -363,7 +366,7 @@ the engine afresh, in `terminal/engine/`.
 bash targets/strata/test-provision.sh       # dry-run plans, validation
 bash targets/strata/test-install.sh         # end-to-end cases need root
 git init /tmp/strata-src && git -C /tmp/strata-src fetch --depth 1 \
-    https://github.com/Niko1221/Strata.git 7db50583baa0cb355bcb156cd51651260c771546
+    https://github.com/Niko1221/Strata.git 69332f62ec804194c8c32070e49c8bf4610a96a8
 git -C /tmp/strata-src checkout -q FETCH_HEAD
 python3 targets/strata/test-pinned-run-script.py /tmp/strata-src
 ```

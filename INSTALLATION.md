@@ -148,15 +148,16 @@ a card it cannot read yet. It then asks about Strata's message cache
 message of a long conversation, for agents that rewrite it. A Strata window of
 8192 or less keeps a 16-bit cache, so neither is asked.
 
-**Drafting.** Strata, PolyStrata, llama.cpp, Basalt, Basalt-Ada and Colibri can draft a
+**Drafting.** Strata, PolyStrata, llama.cpp, Basalt, Basalt-Ada, Colibri and Avalon can draft a
 few tokens ahead with a model's MTP layer or a drafter. The installer does
 not ask: each defaults to `auto` (the engine's own choice). Preset
 `STRATA_MTP`/`STRATA_DRAFTER`, `POLYSTRATA_MTP`/`POLYSTRATA_DRAFTER`,
 `LLAMA_MTP`/`LLAMA_DRAFTER`/`LLAMA_DRAFT_MODEL`/`LLAMA_DRAFT_MODEL_URL`,
-`BASALT_MTP`/`BASALT_DRAFTER`, `BASALT_ADA_MTP`/`BASALT_ADA_DRAFTER` or
-`COLIBRI_MTP` in the environment and they
-reach that target's provisioner only; each target's README has a drafting
-section with the values its models take.
+`BASALT_MTP`/`BASALT_DRAFTER`, `BASALT_ADA_MTP`/`BASALT_ADA_DRAFTER`,
+`COLIBRI_MTP`/`COLIBRI_DRAFTER` or `AVALON_MTP`/`AVALON_DRAFTER` in the
+environment (Maya: `MAYA_DRAFT`) and they reach that target's provisioner only; each target's README has a drafting
+section with the values its models take. Which of them run DFlash2 is in
+[INFERENCE_TARGETS.md](INFERENCE_TARGETS.md#dflash2-drafting).
 
 **Host drivers.** Before creating CTs, the installer checks for a working
 driver for each chosen card and once for the NVIDIA-only targets. If one is
@@ -227,7 +228,7 @@ half-built CT. A service CT that failed setup is kept for `--reconfigure`.
 |---|---|
 | CT | `CT_ID` (next free), `CT_NAME`, `IP_CIDR`, `GATEWAY`, `BRIDGE`, `NAMESERVER`, `STORAGE`, `TEMPLATE_REF`, `TEMPLATE_STORAGE`, `TEMPLATE_MIN_GIB` (2), `CORES` (2), `MEMORY` (4096), `SWAP` (1024), `ROOTFS_GB` (32; ~16 with CPU-only torch) |
 | Firewall | `FIREWALL`, `API_ALLOW_CIDR` (set it with the firewall, or 8000/8080 may be dropped) |
-| Open WebUI | `OPENWEBUI_VERSION` (0.13.4; `latest` for the newest release), `OPENWEBUI_PORT` (8080), `OPENWEBUI_PY_VERSION` (3.12), `OPENWEBUI_PY_DIR` (`/opt/python`), `TORCH_CPU_ONLY` (true) |
+| Open WebUI | `OPENWEBUI_VERSION` (0.14.3; `latest` for the newest release), `OPENWEBUI_PORT` (8080), `OPENWEBUI_PY_VERSION` (3.12), `OPENWEBUI_PY_DIR` (`/opt/python`), `TORCH_CPU_ONLY` (true) |
 | Model servers | `MODEL_SERVER_COUNT`, `MODEL_SERVER_<n>`, `OLLAMA_PORT` (11434), `MODEL_SERVER_MIN`/`_MAX` (1/20) |
 | Tiers | `TIER_FAST_SERVERS` … `TIER_XLARGE_SERVERS` (e.g. `1,3`), `MODEL_FAST` … `MODEL_XLARGE`, `OLLAMA_KEEP_ALIVE` |
 | Gitea | `GITEA_SERVER_URL`, `GITEA_ADMIN_USER`, `GITEA_DEPLOY_TOKEN`, `GITEA_REPO_NAME` (`open-smart-router`), `GITEA_REPO_LEGACY_NAME` (`ollama-smart-router`, used when the default name finds no repository), `GITEA_REPO_OWNER` (auto), `GITEA_REPO_PRIVATE`, `GITEA_VERIFY_TLS` (false) |

@@ -1,11 +1,11 @@
 # Direct runtime dependencies for the AirLLM target (exact pins; the hash lock
 # in requirements.lock is generated from this file and is what gets installed).
-airllm==4.0.0
-transformers==5.17.0
-torch==2.14.0
-accelerate==1.15.0
+airllm==4.0.1
+transformers==5.27.1
+torch==2.16.0
+accelerate==1.16.0
 safetensors==0.8.0
-sentencepiece==0.2.2
-bitsandbytes==0.50.2
-fastapi==0.141.1
-uvicorn==0.53.0
+sentencepiece==0.2.3
+bitsandbytes==0.51.0
+fastapi==0.168.4
+uvicorn==0.58.0

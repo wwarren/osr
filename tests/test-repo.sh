@@ -283,7 +283,7 @@ assert_ok "every weight URL names a commit of its repository" \
 assert_ok "every weight has a hash" \
   awk '!/^#/ && NF && $4 !~ /^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40})$/ { exit 1 }' "${avalon}/avalon-weights.txt"
 assert_eq "one revision for every weight" 1 \
-  "$(grep -v '^#' "${avalon}/avalon-weights.txt" | grep -oE '/resolve/[0-9a-f]{40}/' | sort -u | wc -l | tr -d ' ')"
+  "$(grep -vE '^(#|dflash2 )' "${avalon}/avalon-weights.txt" | grep -oE '/resolve/[0-9a-f]{40}/' | sort -u | wc -l | tr -d ' ')"
 assert_fail "the unit carries no key" grep -qi 'api.key' <(grep -v '^#' "${avalon}/avalon.service")
 assert_ok "the key reaches llama-server as a file" grep -q -- '--api-key-file "\$(key_file)"' "${avalon}/install-target.sh"
 assert_fail "and never as --api-key" grep -qE -- '--api-key[^-]' "${avalon}/install-target.sh"

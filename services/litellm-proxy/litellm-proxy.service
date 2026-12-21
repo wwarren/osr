@@ -23,7 +23,7 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 # Needs no writable path: verified serving with a read-only install tree and
-# an unwritable HOME (litellm[proxy] 1.75.5.post1, no database configured).
+# an unwritable HOME (litellm[proxy] 1.114.2, no database configured).
 RestrictSUIDSGID=true
 LockPersonality=true
 CapabilityBoundingSet=

@@ -47,7 +47,7 @@ has '--hostname freellmapi --cores 2 --memory 1024 --swap 0 --onboot 1'
 lacks 'nesting'; lacks 'keyctl'; lacks '--ostype'
 has 'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3001 -log nolog # open-smart-router freellmapi-web'
 has 'policy_in: DROP'; has 'policy_out: ACCEPT'; lacks 'freellmapi-router'
-has '+ pct set 280 --entrypoint sleep\ infinity'
+has '+ pct set 280 --entrypoint sleep\ 2147483647'
 has 'No digest is pinned for this release'
 has 'a password generated in the CT'; has 'not registered'
 has "wait up to 120s for http://127.0.0.1:3001/api/ping"
@@ -81,8 +81,8 @@ refuse 'CT_ID' CT_ID=12
 refuse 'Set IP_CIDR for unattended provisioning' IP_CIDR=
 pass 'create: bad settings are refused before anything is planned'
 
-plan --reconfigure FREELLMAPI_VERSION=v0.99.1 OSR_DRY_RUN_OLD_VERSION=v0.16.31
-has 'v0.16.31 -> v0.99.1'; has 'vzdump 280 --mode stop --compress zstd --dumpdir /var/lib/osr-freellmapi/280 --tmpdir /var/tmp'
+plan --reconfigure FREELLMAPI_VERSION=v0.99.1 OSR_DRY_RUN_OLD_VERSION=v0.16.80
+has 'v0.16.80 -> v0.99.1'; has 'vzdump 280 --mode stop --compress zstd --dumpdir /var/lib/osr-freellmapi/280 --tmpdir /var/tmp'
 has '+ pct destroy 280'; has '+ pct create 280 local:vztmpl/freellmapi_v0.99.1.tar'
 has 'restore the data directory into the new CT'; has 'pct restore 280 '
 has 'are not carried over'
@@ -252,7 +252,7 @@ host CT_ID=280 FREELLMAPI_RATE_LIMIT_RPM=0 --reconfigure; ok 'a settings change'
 [[ $(env_file) != *FREEAPI_CONFIG_PATH* ]] || fail 'the bootstrap came back'
 pass '--reconfigure with a new setting restarts the same image and keeps the key and added lines'
 
-sed -i 's/^entrypoint: .*/entrypoint: sleep infinity/' "$PVE_ETC/lxc/280.conf"
+sed -i 's/^entrypoint: .*/entrypoint: sleep 2147483647/' "$PVE_ETC/lxc/280.conf"
 host CT_ID=280 --reconfigure; bad 'an interrupted CT'; has 'A run was interrupted'
 sed -i "s|^entrypoint: .*|entrypoint: $image_entrypoint|" "$PVE_ETC/lxc/280.conf"
 pass 'a CT left with the waiting entrypoint is named, not changed'

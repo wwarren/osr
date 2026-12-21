@@ -213,9 +213,9 @@ has 'policy_out: DROP'
 has '/root/opencode-deploy/router-api-key --perms 0600'
 has '/hermes/direct-dispatch.py /root/opencode-deploy/direct-dispatch.py'
 has 'OPENCODE_WEB=true'
-has 'OPENCODE_VERSION=2.2.7'
+has 'OPENCODE_VERSION=2.6.6'
 has 'OPENCODE_FREE_MODELS=false'
-has 'HONCHO_PLUGIN_VERSION=0.2.1'
+has 'HONCHO_PLUGIN_VERSION=0.3.1'
 has 'ROUTER_URL=http://\<router-source-ip\>:8000'
 has 'IN ACCEPT -source <router-source-ip>/32 -p tcp -dport 4097 -log nolog # open-smart-router opencode-api'
 has 'OPENCODE_API=true'; has 'OPENCODE_API_PORT=4097'; has 'OPENCODE_API_PERMISSIONS=allow'
@@ -466,7 +466,7 @@ cmp -s "$fake/pushed-284-direct-dispatch.py" "$here/../hermes/direct-dispatch.py
 [[ -z $(secrets_in_argv) ]] || fail "a secret appeared in a command line: $(secrets_in_argv)"
 guest_env=$(< "$fake/guest-env")
 for want in ROUTER_URL=http://192.0.2.80:8000 OPENCODE_WEB=true OPENCODE_PORT=4096 KINDI_READ_TIMEOUT_SECONDS=5400 \
-            OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=auto OPENCODE_VERSION=2.2.7 HONCHO_URL= OPEN_TERMINAL_URL=; do
+            OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=auto OPENCODE_VERSION=2.6.6 HONCHO_URL= OPEN_TERMINAL_URL=; do
   [[ " $guest_env " == *" $want "* ]] || fail "guest installer not given $want: $guest_env"
 done
 grep -qx 'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 4096 -log nolog # open-smart-router opencode-web' "$fwfile" || fail "firewall: $(cat "$fwfile")"

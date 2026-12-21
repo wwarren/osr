@@ -25,7 +25,7 @@ assert_eq "an earlier embedding setting does not stop a run" 0 "$rc"
 assert_contains "it is named as no longer used" "HONCHO_EMBEDDING_MODEL is no longer used" "$out"
 assert_not_contains "and does not reach the CT" "nomic-embed-text" "$(grep -v 'no longer used' <<< "$out")"
 assert_fail "Debian 12 lacks the packaged pgvector target" env "${common[@]}" TEMPLATE=local:vztmpl/debian-12-standard_12.0-1_amd64.tar.zst bash "$provision" --dry-run
-assert_contains "a release is pinned by default" "with v3.5.0" "$plan"
+assert_contains "a release is pinned by default" "with v3.9.0" "$plan"
 assert_fail "a moving branch other than main is refused" env "${common[@]}" HONCHO_REF=develop bash "$provision" --dry-run
 assert_fail "--rotate-keys needs an existing CT" env "${common[@]}" bash "$provision" --dry-run --rotate-keys
 plan=$(env "${common[@]}" bash "$provision" --dry-run --reconfigure --rotate-keys)
@@ -412,7 +412,7 @@ spec = importlib.util.spec_from_file_location("b", sys.argv[1]); b = importlib.u
 print("\n".join(sorted(b.NAMES)))' "$here/budgets.py" | tr -d '\r')
 assert_eq "the provisioner forwards exactly the settings budgets.py knows" "$helper_names" "$provision_names"
 plan=$(env "${common[@]}" HONCHO_MODEL=auto HONCHO_STRUCTURED_OUTPUT_MODE= bash "$provision" --dry-run --reconfigure)
-assert_contains "a reconfigure without HONCHO_REF keeps the CT's release" "with its recorded release (v3.5.0 if none)" "$plan"
+assert_contains "a reconfigure without HONCHO_REF keeps the CT's release" "with its recorded release (v3.9.0 if none)" "$plan"
 assert_contains "set kept settings are passed on" "HONCHO_MODEL=auto" "$plan"
 assert_contains "an empty one too, to clear it" "HONCHO_STRUCTURED_OUTPUT_MODE=" "$plan"
 assert_not_contains "unset ones are not" "HONCHO_REF=" "$plan"
@@ -426,7 +426,7 @@ assert_ok "the vendored direct dispatcher matches Hermes" cmp -s "$here/direct_d
 
 describe honcho_guest_files
 install=$here/install-target.sh
-assert_contains "the guest pins a release too" 'ref=${HONCHO_REF:-v3.5.0}' "$(cat "$install")"
+assert_contains "the guest pins a release too" 'ref=${HONCHO_REF:-v3.9.0}' "$(cat "$install")"
 assert_contains "Bun comes from a checksum-pinned release zip" 'sha256sum -c --quiet' "$(cat "$install")"
 assert_not_contains "and never from a piped install script" 'bun.sh/install' "$(cat "$install")"
 assert_not_contains "clients get no Honcho key" 'generate_key --workspace' "$(cat "$install")"

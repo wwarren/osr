@@ -220,7 +220,7 @@ declare -A GUEST_FILES=(
     [colibri]='install-target.sh colibri.service model-select.sh'
     [polystrata]='install-target.sh polystrata.service families.sh'
     [airllm]='install-target.sh server.py requirements.txt requirements.lock airllm.env.example airllm-ollama-api.service README.md'
-    [llamacpp]='install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example bridge.env.example dashboard.py monitor.html llama-dashboard.service'
+    [llamacpp]='install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example speculative.sh llama-server-launch.sh bridge.env.example dashboard.py monitor.html llama-dashboard.service'
     [ollama]='install-target.sh ollama.env.example ollama-target.conf README.md'
     [comfyui]='install-target.sh comfyui-target.conf comfyui.env.example README.md klein-weights.txt'
     [open-terminal]='install-target.sh open-terminal-gateway.service open-terminal-spawner.service open-terminal-ws@.service gateway.py spawner.py open-terminal-clients requirements.in requirements.lock'
@@ -1996,7 +1996,7 @@ read_token() {
     note "enabling Open Terminal's connection for all users (it is upgraded either way)."
     while (( tries < 3 )); do
         drop_typeahead "$fd"
-        printf 'Open WebUI admin API key or session JWT (not shown; Enter: %s): ' "$enter" >&2
+        printf 'Open WebUI admin API key (not shown; Enter: %s): ' "$enter" >&2
         if ! IFS= read -rs -u "$fd" token; then printf '\n' >&2; break; fi
         printf '\n' >&2
         token=$(clean_token "$token")
@@ -2012,7 +2012,7 @@ read_token() {
             0) note 'Open WebUI accepted it as an administrator.'; kept=$token; break ;;
             2) note 'Could not check it against Open WebUI now; each provisioner checks it.'; kept=$token; break ;;
         esac
-        note "Open WebUI refused it (HTTP ${WEBUI_CHECK_CODE:-?}: not an admin key or JWT, or expired)."
+        note "Open WebUI refused it (HTTP ${WEBUI_CHECK_CODE:-?}: not an admin API key, or expired)."
         tries=$((tries + 1))
     done
     if [[ -z $kept ]]; then

@@ -97,7 +97,9 @@ gfx1102, from the card's PCI ID), AVALON_CUDA_VERSION=12.9,
 AVALON_CUDA_ARCH=auto (the GPU's compute capability, 75 or newer),
 AVALON_PORT=8080, AVALON_CONTEXT=65536 (auto: 262144 tokens with 19 GB of
 VRAM or more, else 65536), AVALON_MTP=true (speculative decoding with the 1.4 GB MTP
-draft head), AVALON_PARALLEL=1 (concurrent slots),
+draft head), AVALON_DRAFTER=mtp (dflash2: draft with the 0.7 GB DFlash2 drafter
+instead of the MTP head; experimental, not measured by upstream at this pin),
+AVALON_PARALLEL=1 (concurrent slots),
 AVALON_MODEL_NAME=qwen3.8-flash-next-avalon (the API's model id),
 AVALON_READY_TIMEOUT=1800 (seconds).
 USAGE
@@ -107,9 +109,9 @@ USAGE
 
 # The files a checkout must carry, and the llama-server options the unit uses.
 REQUIRED_FILES=(CMakeLists.txt common/arg.cpp tools/server/server.cpp ggml/src/ggml-hip/CMakeLists.txt
-    ggml/src/ggml-cuda/moe-cache.cu)
+    ggml/src/ggml-cuda/moe-cache.cu data/draft-vocab/en-fr.bin)
 REQUIRED_SERVER_FLAGS=(-m --alias -c -b -ub -fa -ctk -ctv --jinja --parallel -md --spec-type
-    --spec-draft-n-max -ubd -ctkd -ctvd --host --port --api-key-file --no-webui)
+    --spec-draft-n-max --spec-draft-vocab -ubd -ctkd -ctvd --host --port --api-key-file --no-webui)
 REQUIRED_CMAKE_OPTIONS=(GGML_HIP GGML_CUDA LLAMA_BUILD_UI LLAMA_USE_PREBUILT_UI LLAMA_OPENSSL)
 
 # validate_checkout DIR: refuse a checkout this installer does not know how to
@@ -129,6 +131,13 @@ validate_checkout() {
         grep -qF -- "\"$flag\"" "$dir/common/arg.cpp" || missing+=("$flag")
     done
     grep -qF -- '"draft-mtp"' "$dir/common/arg.cpp" "$dir"/common/speculative.cpp 2>/dev/null || missing+=('--spec-type draft-mtp')
+    # DFlash2 is trained on the mean of Qwen3.8-Flash-Next's residual streams.
+    if [[ ${AVALON_DRAFTER:-mtp} == dflash2 ]]; then
+        grep -qF -- '"draft-dflash"' "$dir/common/speculative.cpp" 2>/dev/null &&
+            grep -qF 'selector_hidden.weight' "$dir/src/models/dflash.cpp" 2>/dev/null &&
+            grep -qE 't_layer_inp\[il\] = hc_stream_mean\(' "$dir/src/models/qwen4exp.cpp" 2>/dev/null ||
+            missing+=('--spec-type draft-dflash with DFlash2 for this model')
+    fi
     (( ${#missing[@]} == 0 )) ||
         { note "This Avalon checkout's build or server does not accept: ${missing[*]}. Pin a compatible AVALON_COMMIT."; return 1; }
 }
@@ -219,22 +228,24 @@ context_for_vram() {
 # Paths of the installed weights (see avalon-weights.txt).
 model_path() { printf '%s/models/%s\n' "$AVALON_DATA_DIR" "$1"; }
 MODEL_FILE=Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf
-MTP_FILE=MTP/mtp-Qwen3.8-Flash-Next-shared-IQ3K-IQ4NL-FR65k.gguf
+MTP_FILE=MTP/mtp-Qwen3.8-Flash-Next-shared-IQ3K-IQ4NL-nohead.gguf
+DFLASH2_FILE=DFlash2/Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf
 
 # weight_rows FILE: the rows this install needs, checked, as
-# "path size hash url" lines (mtp rows only with AVALON_MTP=true).
+# "path size hash url" lines (mtp or dflash2 rows only with AVALON_MTP=true,
+# whichever AVALON_DRAFTER names).
 weight_rows() {
     local group path size hash url extra found=0
     while read -r group path size hash url extra; do
         [[ -n $group && $group != \#* ]] || continue
-        if [[ ! $group =~ ^(model|mtp)$ ||
+        if [[ ! $group =~ ^(model|mtp|dflash2)$ ||
               ! $path =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ || $path == *..* ||
               ! $size =~ ^[1-9][0-9]{0,14}$ || ! $hash =~ ^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40})$ || -n $extra ||
               ! $url =~ ^https://huggingface\.co/[^[:space:]\'\"\`\$\\]+$ ]]; then
             printf 'Error: malformed row in %s: %s %s\n' "$1" "$group" "$path" >&2
             return 1
         fi
-        [[ $group != mtp || $AVALON_MTP == true ]] || continue
+        [[ $group == model || ( $AVALON_MTP == true && $group == "${AVALON_DRAFTER:-mtp}" ) ]] || continue
         printf '%s %s %s %s\n' "$path" "$size" "$hash" "$url"
         found=1
     done < "$1"
@@ -245,7 +256,7 @@ weight_rows() {
 # records them after every successful install or upgrade, so a failed upgrade
 # can roll back to what last worked.
 SETTING_KEYS=(AVALON_BACKEND AVALON_ROCM_VERSION AVALON_GPU_TARGET AVALON_CUDA_VERSION AVALON_NVCC
-    AVALON_CUDA_ARCH AVALON_PORT AVALON_CONTEXT AVALON_PARALLEL AVALON_MTP AVALON_MODEL_NAME)
+    AVALON_CUDA_ARCH AVALON_PORT AVALON_CONTEXT AVALON_PARALLEL AVALON_MTP AVALON_DRAFTER AVALON_MODEL_NAME)
 
 # validate_settings: die unless every setting has a value this script accepts.
 validate_settings() {
@@ -262,6 +273,9 @@ validate_settings() {
        $AVALON_CONTEXT -le 262144 ) ]] || die 'AVALON_CONTEXT must be auto or 4096..262144 tokens.'
     [[ $AVALON_PARALLEL =~ ^[1-9][0-9]{0,2}$ ]] || die 'AVALON_PARALLEL must be a positive slot count.'
     [[ $AVALON_MTP =~ ^(true|false)$ ]] || die 'AVALON_MTP must be true or false.'
+    [[ $AVALON_DRAFTER =~ ^(mtp|dflash2)$ ]] || die 'AVALON_DRAFTER must be mtp or dflash2.'
+    [[ $AVALON_MTP == true || $AVALON_DRAFTER == mtp ]] ||
+        die 'AVALON_DRAFTER=dflash2 needs speculative decoding: AVALON_MTP=false starts without a drafter.'
     [[ $AVALON_MODEL_NAME =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || die 'Invalid AVALON_MODEL_NAME (lowercase letters, digits, ., _ and -).'
 }
 
@@ -284,6 +298,7 @@ load_settings() {
         found[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
     done < "$file"
     [[ -v found[AVALON_PARALLEL] ]] || found[AVALON_PARALLEL]=1
+    [[ -v found[AVALON_DRAFTER] ]] || found[AVALON_DRAFTER]=mtp
     for key in "${SETTING_KEYS[@]}"; do [[ -v found[$key] ]] || return 1; done
     # Validate in a subshell first: validate_settings dies on a bad value.
     (
@@ -306,6 +321,7 @@ fingerprint_env() {
         -e 's/^context=/AVALON_CONTEXT=/p' \
         -e 's/^parallel=/AVALON_PARALLEL=/p' \
         -e 's/^mtp=/AVALON_MTP=/p' \
+        -e 's/^drafter=/AVALON_DRAFTER=/p' \
         -e 's/^model_name=/AVALON_MODEL_NAME=/p' "$1"
 }
 
@@ -368,10 +384,18 @@ saved_settings() {
 # alias, context, address and key file. The key itself is never an argument.
 server_args() {
     printf '%s\n' -m "$(model_path "$MODEL_FILE")" --alias "$AVALON_MODEL_NAME" -c "$AVALON_CONTEXT" \
-        -b 9536 -ub 9536 -fa on -ctk q8_0 -ctv q4_0 --jinja --parallel "$AVALON_PARALLEL"
-    if [[ $AVALON_MTP == true ]]; then
-        printf '%s\n' -md "$(model_path "$MTP_FILE")" --spec-type draft-mtp --spec-draft-n-max 2 \
-            -ubd 256 -ctkd q8_0 -ctvd q8_0
+        -b 32768 -ub 32768 -fa on -ctk q8_0 -ctv q4_0 --jinja --parallel "$AVALON_PARALLEL"
+    if [[ $AVALON_MTP == true && $AVALON_DRAFTER == dflash2 ]]; then
+        # 3 drafts: every verified row of this MoE brings its own experts, and 3
+        # is what colibri measured for this drafter and model. -ubd as for MTP.
+        printf '%s\n' -md "$(model_path "$DFLASH2_FILE")" --spec-type draft-dflash --spec-draft-n-max 3 -ubd 256
+    elif [[ $AVALON_MTP == true ]]; then
+        # The draft length is the engine's own (variable, up to 4). The MTP head
+        # has no LM head: it takes the model's, cut at load to the vocabulary
+        # upstream's launcher picks without a locale (English, code, French).
+        # A token outside the list is never drafted, only computed normally.
+        printf '%s\n' -md "$(model_path "$MTP_FILE")" --spec-type ngram-simple,draft-mtp -ubd 256 \
+            --spec-draft-vocab "$AVALON_DIR/data/draft-vocab/en-fr.bin" -ctkd q8_0 -ctvd q8_0
     fi
     printf '%s\n' --host 0.0.0.0 --port "$AVALON_PORT" --api-key-file "$(key_file)" --no-webui
 }
@@ -390,12 +414,18 @@ settings_fingerprint() {
     local env_hash toolkit_hash weights_hash
     env_hash=$(start_env | sha256sum | cut -d' ' -f1) || return 1
     toolkit_hash=$(cat "$source_dir/rocm-toolkit.sh" "$source_dir/cuda-toolkit.sh" | sha256sum | cut -d' ' -f1) || return 1
-    weights_hash=$(sha256sum "$source_dir/avalon-weights.txt" | cut -d' ' -f1) || return 1
+    # The dflash2 lines count only when used: adding them restarted nothing.
+    if [[ $AVALON_MTP == true && $AVALON_DRAFTER == dflash2 ]]; then
+        weights_hash=$(sha256sum "$source_dir/avalon-weights.txt" | cut -d' ' -f1) || return 1
+    else
+        weights_hash=$(sed -e '/^dflash2 /d' -e '/^# dflash2:/d' "$source_dir/avalon-weights.txt" | sha256sum | cut -d' ' -f1) || return 1
+    fi
     printf 'backend=%s\nrocm=%s\ngpu_target=%s\ncuda=%s\nnvcc=%s\narch=%s\nport=%s\ncontext=%s\nmtp=%s\nmodel_name=%s\ntoolkit_sha256=%s\nweights_sha256=%s\nargs_sha256=%s\n' \
         "$AVALON_BACKEND" "$AVALON_ROCM_VERSION" "$AVALON_GPU_TARGET" "$AVALON_CUDA_VERSION" "$AVALON_NVCC" \
         "$AVALON_CUDA_ARCH" "$AVALON_PORT" "$AVALON_CONTEXT" "$AVALON_MTP" "$AVALON_MODEL_NAME" \
         "$toolkit_hash" "$weights_hash" "$env_hash"
     if [[ $AVALON_PARALLEL != 1 ]]; then printf 'parallel=%s\n' "$AVALON_PARALLEL"; fi
+    if [[ $AVALON_DRAFTER != mtp ]]; then printf 'drafter=%s\n' "$AVALON_DRAFTER"; fi
 }
 
 # End install helpers. ----------------------------------------------------------
@@ -1047,6 +1077,7 @@ AVALON_PORT=${AVALON_PORT:-8080}
 AVALON_CONTEXT=${AVALON_CONTEXT:-65536}
 AVALON_PARALLEL=${AVALON_PARALLEL:-1}
 AVALON_MTP=${AVALON_MTP:-true}
+AVALON_DRAFTER=${AVALON_DRAFTER:-mtp}
 AVALON_MODEL_NAME=${AVALON_MODEL_NAME:-qwen3.8-flash-next-avalon}
 AVALON_READY_TIMEOUT=${AVALON_READY_TIMEOUT:-1800}
 [[ $AVALON_REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $AVALON_REF != HEAD && $AVALON_REF != *..* ]] || die 'Invalid AVALON_REF.'

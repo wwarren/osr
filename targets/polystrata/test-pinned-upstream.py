@@ -34,7 +34,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-PIN = "a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b"
+PIN = "e61f1179faf003a65ed836edb4b111686cdbfe57"
 HERE = Path(__file__).resolve().parent
 
 # Families upstream lists that families.sh leaves out on purpose:

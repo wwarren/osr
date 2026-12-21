@@ -214,15 +214,16 @@ asyncio's loop and the h11 parser.
 
 ### 4.2 LiteLLM proxy (`litellm-proxy.service`)
 
-On `127.0.0.1:4000` only (no master key; the loopback binding is its access
-control), in its own hash-locked venv because `litellm[proxy]` pins
+On `127.0.0.1:4000` only, with a key of its own (`LITELLM_MASTER_KEY` in
+`secrets.env`, made by the installer or the first `apply`; LiteLLM does not
+start without one), which only the router sends. It runs in its own hash-locked venv because `litellm[proxy]` pins
 fastapi/uvicorn versions that conflict with the router's. It is the fallback
 dispatch path and serves the non-chat passthrough. `manage-model-servers`
 generates `litellm_config.yaml` with one deployment per (tier, host, model), each
 kind's provider (`ollama/`, `lm_studio/`, `openai/`) and token reference,
 `latency-based-routing` and cross-tier fallbacks. `router_settings` is passed
 to `litellm.Router` as keyword arguments (checked against the pinned
-1.75.5.post1).
+1.114.2).
 
 **Cloud API models.** `openai/<id>`, `anthropic/<id>` and `gemini/<id>` are
 served through LiteLLM when their IDs (`CLOUD_*_MODELS` in `env/router.env`)
@@ -357,7 +358,7 @@ timeout) applies to Kindi hosts, and to the LiteLLM hop when the tier contains
 Kindi. Kindi deployments in `litellm_config.yaml` get that `timeout` (kept in
 step by regeneration and `apply`; others keep 600) and Kindi tiers a
 `model_group_retry_policy` (no retry after a timeout, one after a 429); because
-LiteLLM 1.75 ignores `InternalServerErrorRetries`, the router sends
+that policy names no other error, the router sends
 `x-litellm-num-retries: 1` for them. A Kindi tier is a fallback only for
 another Kindi tier on other servers. A Kindi request sent but unanswered within
 the budget is never replayed: the router and the Hermes, OpenClaw and Honcho
@@ -475,8 +476,8 @@ Seeded at `install/manage-model-servers.sh` and symlinked to
   is kept.
 * **`apply` validates, snapshots, applies, health-checks and restores on
   failure**, restarting only services whose inputs changed and syncing the
-  LiteLLM and Open WebUI venvs with their requirements (backing up `webui.db`). The
-  LiteLLM venv itself is not rolled back.
+  LiteLLM and Open WebUI venvs with their requirements (backing up `webui.db` and keeping
+  the previous LiteLLM venv for the rollback).
 * `commit` pushes with the deploy token through a temporary 0600 credential
   file in the remote's URL scheme (git will not match `https://` credentials to
   `http://`), with prompting disabled so a bad token fails at once.
@@ -649,6 +650,7 @@ unchanged. No agent coordination API is added to the router.
 | Secret | At rest | Notes |
 |---|---|---|
 | Gitea deploy token, Mattermost webhook | `/app/router/secrets.env` (0640 root:osr-router) | Never committed; moved out of `env/router.env` by `commit`/`apply` |
+| `LITELLM_MASTER_KEY` | `secrets.env` | Generated; the router's key for the local LiteLLM, never sent elsewhere |
 | `ROUTER_API_KEY` (= Open WebUI `OPENAI_API_KEYS`) | `secrets.env` | Generated on new installs; `set-api-key` |
 | `LMSTUDIO_API_TOKEN`, `STRATA_API_KEY`, `BASALT_API_KEY`, `MAYA_API_KEY`, `XOLOTL_API_KEY`, `AVALON_API_KEY`, `KINDI_API_KEY`, `COLIBRI_API_KEY`, `POLYSTRATA_API_KEY` | `secrets.env` | `set-<kind>-token`; sent only to that kind; LiteLLM reads `os.environ/...` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | `secrets.env` | `set-cloud-key`; never forwarded to clients |
@@ -679,7 +681,7 @@ unchanged. No agent coordination API is added to the router.
 | Backend traffic is plain HTTP | Keep targets on a trusted segment; restrict their ports |
 | A Strata-family key is also its admin key (Maya's dashboard) | Restrict the target port to the router CT |
 | Gitea tokens cannot be limited to one repository | Dedicated non-admin account with access only to the config repository |
-| LiteLLM has no master key | Loopback only; add a master key before exposing it |
+| LiteLLM listens without TLS | Loopback only, with a master key the router holds |
 | Every router-key holder can spend cloud credit; Open WebUI lists cloud IDs | Opt-in per ID, never chosen by `auto`; restrict their visibility in Open WebUI |
 | The gated 9B weights have no reviewed hash | Checked against Hugging Face's authenticated hash and the pinned size; `COMFYUI_KLEIN_9B_SHA256` pins it |
 | ComfyUI has no authentication | Firewall allows only the router and `UI_ALLOW_CIDR`; unprivileged service that cannot write its code or venv (§17.3) |
@@ -1031,7 +1033,7 @@ WebUI, `/v1/chat/completions` (token auth; model `openclaw`). Its provider
 8765, run as `openclaw-direct` with this target's files; model lists (with the
 configured context window) are written from the dispatcher's `/v1/models` on
 each install run. OpenClaw is installed as the brax.me script does (nvm
-v0.40.4, Node 24, `npm install -g openclaw`) without its Ollama step, with the
+v0.42.0, Node 24, `npm install -g openclaw`) without its Ollama step, with the
 nvm installer's hash and a Node security floor checked. Firewall and egress
 follow Hermes; the Control UI port is open to the LAN when enabled.
 
@@ -1045,7 +1047,7 @@ checksum-pinned Bun. Its chat model is a router tier or model
 (`honcho-proxy`, 127.0.0.1:8765) that picks a model reporting tools and enough
 context and probes tool calls and JSON-schema output before anything changes.
 Embeddings stay in the CT: `honcho-embedding.service` runs the llama.cpp
-target's pinned v0.5.0 `llama-server`, built for the CPU's instruction sets,
+target's pinned v1.2.0 `llama-server`, built for the CPU's instruction sets,
 with Qwen3-Embedding-0.6B Q8_0 (pinned revision and SHA-256; 1024 dimensions)
 on 127.0.0.1:8766. Because llama.cpp scores the whole vocabulary per embedded
 token (~1.2 GB per 1000 tokens), the batch is 2048 tokens and Honcho's chunks
@@ -1087,7 +1089,7 @@ connection if a later step fails.
 ### 17.6 DeepSeek Harness (`targets/deepseek-harness/`)
 
 [DeepSeek Harness](targets/deepseek-harness/README.md) (`dsh`, npm
-`@deepseek-ai/dsh`, pinned to 0.2.1-rc.5) is a third agent with its own Web UI
+`@deepseek-ai/dsh`, pinned to 0.3.0-rc.4) is a third agent with its own Web UI
 (3080). Harness has no OpenAI-compatible endpoint, so with Open WebUI on the
 target adds one (`openai-proxy.py` as `deepseek-harness-api.service`, 3081,
 its own account, standard library only), registered in Open WebUI as
@@ -1191,7 +1193,7 @@ files on every TLS broker reconfigure.
 ### 17.8 OpenCode (`targets/opencode/`)
 
 [OpenCode](targets/opencode/README.md) (`anomalyco/opencode`, npm
-`@opencode/cli`, pinned to 2.2.7) is a coding agent with its own web UI and
+`@opencode/cli`, pinned to 2.6.6) is a coding agent with its own web UI and
 HTTP API (`opencode serve`, 4096, HTTP Basic auth as `opencode` with a
 generated `OPENCODE_PASSWORD`). It has no OpenAI-compatible endpoint of its
 own, so the target adds one (`openai-proxy.py` as `opencode-api.service`, 4097,

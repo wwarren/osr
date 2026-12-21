@@ -163,7 +163,7 @@ if [[ -n $dir && $dir == "$FAKE_OPT" && -e $dir/.git/FAKE_HEAD && $safe != "$dir
   echo "fatal: detected dubious ownership in repository at $dir" >&2; exit 128
 fi
 if [[ $1 == checkout && ${@: -1} == FETCH_HEAD ]]; then
-  printf "%s\n" "${FAKE_LLAMA_COMMIT:-7fe450e19305b828c199d602c23a8337aaa1f03b}" > "$dir/.git/FAKE_HEAD"; exit
+  printf "%s\n" "${FAKE_LLAMA_COMMIT:-7b923e60af99239b876f33c192b736623ab573cf}" > "$dir/.git/FAKE_HEAD"; exit
 fi
 case $1 in
   init) mkdir -p "${@: -1}/.git" ;;
@@ -173,7 +173,7 @@ case $1 in
     if [[ $2 == HEAD ]]; then cat "$dir/.git/FAKE_HEAD"; exit; fi
     ref=${3%^\{commit\}}
     case $ref in
-      v3.5.0) printf "a%.0s" {1..40} ;; v3.6.0) printf "b%.0s" {1..40} ;; v3.7.0) printf "d%.0s" {1..40} ;;
+      v3.9.0) printf "a%.0s" {1..40} ;; v3.10.0) printf "b%.0s" {1..40} ;; v3.11.0) printf "d%.0s" {1..40} ;;
       origin/main) printf "c%.0s" {1..40} ;;
       *) [[ $ref =~ ^[0-9a-f]{40}$ ]] || exit 128; printf %s "$ref" ;;
     esac; echo ;;
@@ -336,7 +336,7 @@ assert_contains "the API listens on loopback only" "--host 127.0.0.1 --port 8010
 assert_contains "and so does MCP" "Environment=HOST=127.0.0.1" "$(<"$tmp/ct/units/honcho-mcp.service")"
 file_mode "the router key is limited to the proxy group" 640 "$etc/router-api-key"
 file_mode "the backend keys are limited to the proxy group" 640 "$etc/backend-keys"
-assert_contains "llama.cpp is fetched by its release tag" "fetch -q --depth 1 origin refs/tags/v0.5.0" "$(calls)"
+assert_contains "llama.cpp is fetched by its release tag" "fetch -q --depth 1 origin refs/tags/v1.2.0" "$(calls)"
 assert_contains "and built for the CPU's instruction sets, not natively" "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_F16C=OFF -DGGML_FMA=OFF -DGGML_AVX2=ON -DGGML_BMI2=OFF" "$(calls)"
 assert_contains "without the web UI download" "-DLLAMA_USE_PREBUILT_UI=OFF" "$(calls)"
 assert_ok "llama-server is installed" test -x "$tmp/ct/llama/bin/llama-server"
@@ -429,7 +429,7 @@ assert_eq "and client list" "$before_clients" "$(<"$etc/clients.json")"
 assert_ok "with the gateway running again" test -e "$fake/active-honcho-gateway"
 
 describe honcho_upgrade
-out=$(guest HONCHO_REF=v3.6.0) && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.10.0) && rc=0 || rc=$?
 assert_eq "an upgrade succeeds" 0 "$rc"
 assert_contains "it says what it does" "the database is dumped first" "$out"
 log=$(calls)
@@ -441,7 +441,7 @@ assert_fail "and the dump is deleted after success" test -e "$tmp/ct/state/rollb
 
 describe honcho_upgrade_rollback
 before_env=$(<"$etc/honcho.env")
-out=$(guest HONCHO_REF=v3.7.0 FAKE_UNHEALTHY_COMMIT="$(printf 'd%.0s' {1..40})" HONCHO_MODEL=auto) && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.11.0 FAKE_UNHEALTHY_COMMIT="$(printf 'd%.0s' {1..40})" HONCHO_MODEL=auto) && rc=0 || rc=$?
 assert_ne "an upgrade that does not come up fails" 0 "$rc"
 assert_contains "and puts the previous release back" "The previous Honcho (bbbbbbbbbbbb) is running again." "$out"
 assert_eq "at its commit" "$(printf 'b%.0s' {1..40})" "$(cat "$tmp/ct/opt/.git/FAKE_HEAD")"
@@ -450,7 +450,7 @@ assert_eq "rollback also installs from the mcp package" 2 "$(grep -Fc "bun insta
 assert_eq "as it was" "migrated $(printf 'b%.0s' {1..40})" "$(cat "$fake/db-data")"
 assert_eq "and its env file" "$before_env" "$(<"$etc/honcho.env")"
 assert_ok "running again" test -e "$fake/active-honcho-api"
-out=$(guest HONCHO_REF=v3.7.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.11.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a failed migration fails the run" 0 "$rc"
 assert_eq "and the half-migrated database is replaced by the dump" "migrated $(printf 'b%.0s' {1..40})" "$(cat "$fake/db-data")"
 assert_fail "nothing set aside remains after a clean rollback" test -e "$tmp/ct/state/rollback"
@@ -464,7 +464,7 @@ guest_prefix=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!"' --)
 for signal in TERM INT HUP; do
   rm -f -- "$fake/migrating"
   # The background subshell execs the installer, so $! is the installer.
-  ( guest_exec=1 guest HONCHO_REF=v3.7.0 FAKE_SLOW_MIGRATE_COMMIT="$(printf 'd%.0s' {1..40})" \
+  ( guest_exec=1 guest HONCHO_REF=v3.11.0 FAKE_SLOW_MIGRATE_COMMIT="$(printf 'd%.0s' {1..40})" \
       OSR_INTERRUPT_LOG="$fake/interrupt.log" > "$fake/signal-out" ) &
   pid=$!
   for _ in {1..100}; do [[ -e $fake/migrating ]] && break; /bin/sleep 0.1; done
@@ -483,7 +483,7 @@ guest_prefix=()
 
 describe honcho_rotate_keys
 secret=$(<"$etc/jwt-secret")
-out=$(guest HONCHO_REF=v3.6.0 HONCHO_ROTATE_KEYS=true FAKE_UNHEALTHY_COMMIT="$(printf 'b%.0s' {1..40})") && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.10.0 HONCHO_ROTATE_KEYS=true FAKE_UNHEALTHY_COMMIT="$(printf 'b%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a rotation whose restart fails is undone" 0 "$rc"
 assert_eq "the old secret is back" "$secret" "$(<"$etc/jwt-secret")"
 assert_eq "and the old Open WebUI key" "$client_key" "$(<"$etc/openwebui-key")"
@@ -492,7 +492,7 @@ assert_eq "and client list" "$clients_json" "$(<"$etc/clients.json")"
 # bring Honcho back: it keeps its copies, and the next run waits for them.
 assert_contains "a rollback that cannot come back keeps its copies" "the set-aside copies are in $tmp/ct/state/rollback" "$out"
 assert_ok "with the dump" test -s "$tmp/ct/state/rollback/honcho.dump"
-out=$(guest HONCHO_REF=v3.6.0 HONCHO_ROTATE_KEYS=true) && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.10.0 HONCHO_ROTATE_KEYS=true) && rc=0 || rc=$?
 assert_ne "the next run refuses while they remain" 0 "$rc"
 assert_contains "and names them" "Previous rollback data remains in $tmp/ct/state/rollback" "$out"
 assert_contains "and how to continue" "rm -r -- $tmp/ct/state/rollback" "$out"
@@ -500,7 +500,7 @@ assert_contains "pointing at the README" "When a rollback does not complete" "$o
 assert_not_contains "before stopping or dumping anything" "pg_dump" "$(calls)"
 assert_eq "the secret is untouched" "$secret" "$(<"$etc/jwt-secret")"
 rm -rf -- "$tmp/ct/state/rollback"
-out=$(guest HONCHO_REF=v3.6.0 HONCHO_ROTATE_KEYS=true) && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.10.0 HONCHO_ROTATE_KEYS=true) && rc=0 || rc=$?
 assert_eq "a rotation succeeds" 0 "$rc"
 assert_ne "with a new JWT secret" "$secret" "$(<"$etc/jwt-secret")"
 assert_ne "a new admin key" "$admin_key" "$(<"$etc/api-key")"
@@ -547,9 +547,9 @@ assert_eq "keeps Honcho's defaults (the 65536 default is for a first install onl
 
 describe honcho_kept_settings
 head_now() { cat "$tmp/ct/opt/.git/FAKE_HEAD"; }
-out=$(guest HONCHO_REF=v3.6.0 HONCHO_MODEL=auto HONCHO_STRUCTURED_OUTPUT_MODE=json_object) && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.10.0 HONCHO_MODEL=auto HONCHO_STRUCTURED_OUTPUT_MODE=json_object) && rc=0 || rc=$?
 assert_eq "a run that sets the release, model and output mode succeeds" 0 "$rc"
-assert_eq "it records them" "$(printf 'HONCHO_REF=v3.6.0\nHONCHO_MODEL=auto\nHONCHO_STRUCTURED_OUTPUT_MODE=json_object')" "$(<"$etc/settings.env")"
+assert_eq "it records them" "$(printf 'HONCHO_REF=v3.10.0\nHONCHO_MODEL=auto\nHONCHO_STRUCTURED_OUTPUT_MODE=json_object')" "$(<"$etc/settings.env")"
 file_mode "root-only" 600 "$etc/settings.env"
 out=$(guest) && rc=0 || rc=$?
 assert_eq "a plain rerun succeeds" 0 "$rc"
@@ -557,17 +557,17 @@ assert_eq "and stays on the recorded release instead of the default" "$(printf '
 assert_contains "with the recorded model" "DERIVER_MODEL_CONFIG__MODEL=auto" "$(<"$etc/honcho.env")"
 assert_contains "and output mode" "DERIVER_MODEL_CONFIG__STRUCTURED_OUTPUT_MODE=json_object" "$(<"$etc/honcho.env")"
 assert_contains "the probe used the recorded mode" '"type": "json_object"' "$(cat "$fake/probe.json")"
-assert_contains "and says what it kept" "Kept from the last run: HONCHO_REF=v3.6.0 HONCHO_MODEL=auto" "$out"
+assert_contains "and says what it kept" "Kept from the last run: HONCHO_REF=v3.10.0 HONCHO_MODEL=auto" "$out"
 out=$(guest HONCHO_STRUCTURED_OUTPUT_MODE= HONCHO_MODEL=) && rc=0 || rc=$?
 assert_eq "empty values succeed" 0 "$rc"
 assert_not_contains "and return the output mode to the default" "STRUCTURED_OUTPUT_MODE" "$(<"$etc/honcho.env")"
 assert_contains "and the model" "DERIVER_MODEL_CONFIG__MODEL=fast" "$(<"$etc/honcho.env")"
-assert_eq "only the release stays recorded" "HONCHO_REF=v3.6.0" "$(<"$etc/settings.env")"
+assert_eq "only the release stays recorded" "HONCHO_REF=v3.10.0" "$(<"$etc/settings.env")"
 before=$(<"$etc/settings.env")
-out=$(guest HONCHO_REF=v3.7.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.11.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a failed upgrade" 0 "$rc"
 assert_eq "keeps the previous record" "$before" "$(<"$etc/settings.env")"
-printf 'HONCHO_REF=v3.6.0\nPATH=/nowhere\nHONCHO_ROTATE_KEYS=true\n' > "$etc/settings.env"
+printf 'HONCHO_REF=v3.10.0\nPATH=/nowhere\nHONCHO_ROTATE_KEYS=true\n' > "$etc/settings.env"
 out=$(guest) && rc=0 || rc=$?
 assert_eq "unknown names in the record are ignored" 0 "$rc"
 assert_not_contains "it does not rotate the keys" "Rotating the JWT secret" "$out"
@@ -643,7 +643,7 @@ assert_not_contains "before Honcho is set up" "createdb" "$(calls)"
 rm -rf -- "$tmp/ct/llama"   # built by the run above, before its download
 out=$(guest FAKE_LLAMA_COMMIT="$(printf 'e%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a llama.cpp tag that is not the reviewed commit is refused" 0 "$rc"
-assert_contains "naming both" "llama.cpp v0.5.0 is not commit 7fe450e19305b828c199d602c23a8337aaa1f03b" "$out"
+assert_contains "naming both" "llama.cpp v1.2.0 is not commit 7b923e60af99239b876f33c192b736623ab573cf" "$out"
 assert_not_contains "and not built" "cmake --build" "$(calls)"
 out=$(guest) && rc=0 || rc=$?
 assert_eq "the pinned commit and model install" 0 "$rc"
@@ -657,7 +657,7 @@ out=$(guest) && rc=0 || rc=$?
 assert_eq "another CPU (a migrated CT) gets llama.cpp built for it" 0 "$rc"
 assert_contains "with its instruction sets" "-DGGML_FMA=ON -DGGML_AVX2=ON -DGGML_BMI2=ON" "$(calls)"
 before=$(<"$tmp/ct/llama/build-info")
-out=$(guest HONCHO_REF=v3.7.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
+out=$(guest HONCHO_REF=v3.11.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a failed run after the embedding step" 0 "$rc"
 assert_contains "rolls back" "is running again" "$out"
 assert_ok "with the local model's unit" test -f "$tmp/ct/units/honcho-embedding.service"

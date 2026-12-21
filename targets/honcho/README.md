@@ -168,7 +168,7 @@ least `HONCHO_CONTEXT_TOKENS`, probes the model at install and records it in
 fails. Reconfigure to pick a different model after the inventory changes, and
 after a router or backend key rotation.
 
-The release is `HONCHO_REF=v3.5.0` (a tag, full commit or `main`; kept by later
+The release is `HONCHO_REF=v3.9.0` (a tag, full commit or `main`; kept by later
 reconfigures). The MCP server runs on Bun 1.4.4 from its release zip, checked
 against a pinned SHA-256 (the baseline build on CPUs without AVX2); another
 `HONCHO_BUN_VERSION` needs `HONCHO_BUN_SHA256` (`bun-linux-x64.zip`) or
@@ -181,8 +181,8 @@ error names. Services run `uv run --frozen` with the locked dependencies.
 Honcho is its only client, directly, not via proxy or router) with
 Qwen3-Embedding-0.6B Q8_0, 1024 dimensions, last-token pooling.
 
-- **llama.cpp** is the llama.cpp target's `v0.5.0`, refused unless commit
-  `7fe450e19305b828c199d602c23a8337aaa1f03b`, built in the CT as a static
+- **llama.cpp** is the llama.cpp target's `v1.2.0`, refused unless commit
+  `7b923e60af99239b876f33c192b736623ab573cf`, built in the CT as a static
   `llama-server` without web UI or HTTPS, for the instruction sets this CPU
   has (AVX, F16C, FMA, AVX2, BMI2) rather than `native` (which has died with
   SIGILL on older CPUs). The first build takes minutes; it is reused until the

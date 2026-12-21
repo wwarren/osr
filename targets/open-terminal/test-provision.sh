@@ -163,7 +163,7 @@ has '--memory 4096'
 lacks 'open-terminal.service'
 lacks 'OPEN_TERMINAL_IDLE_MINUTES='   # unset settings keep the guest's recorded values
 has '/etc/open-terminal/api-key --perms 0600'
-has 'OPEN_TERMINAL_VERSION=v0.17.21 OPEN_TERMINAL_COMMIT= bash /root/open-terminal-deploy/install-target.sh'
+has 'OPEN_TERMINAL_VERSION=v0.19.4 OPEN_TERMINAL_COMMIT= bash /root/open-terminal-deploy/install-target.sh'
 has 'integrate-webui.py --webui-url http://127.0.0.1:\<router-webui-port\> --terminal-url http://192.0.2.81:8000'
 has '--id open-terminal-lxc-281'
 # Enabled for every Open WebUI user by default, and the choice is recorded.
@@ -173,7 +173,7 @@ has '+ verify Open WebUI install, open-webui.service, /health and /api/version o
 [[ $output == *'before pct create'*'+ pct create 281'* ]] || { printf 'FAIL WebUI verification does not precede CT creation\n' >&2; exit 1; }
 lacks 'Setup stopped'
 # The plan neither prompts for nor stores an admin token.
-lacks 'admin API key or JWT:'
+lacks 'admin API key:'
 
 plan OPEN_TERMINAL_PORT=8100 ROUTER_IP=192.0.2.80 OPENWEBUI_PORT=3000 VLAN_TAG=20 NAMESERVER=192.0.2.53 \
     OPEN_TERMINAL_IDLE_MINUTES=30 OPEN_TERMINAL_WS_MEMORY=2G

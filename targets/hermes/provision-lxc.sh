@@ -21,7 +21,7 @@ Usage: bash provision-lxc.sh [--dry-run] [--reconfigure | --integrate-only]
 Creates a dedicated unprivileged Debian 12/13 LXC, installs Hermes Agent with
 its official installer, configures a CT-local dispatcher to discover models
 from the router and call their servers directly, and adds Hermes to Open WebUI as the
-model "hermes-agent". It asks for an Open WebUI admin API key or session JWT
+model "hermes-agent". It asks for an Open WebUI admin API key
 unless OPENWEBUI_ADMIN_TOKEN is set (or OPENWEBUI=false).
 
 The router is given as ROUTER:
@@ -996,12 +996,12 @@ if [[ $OPENWEBUI == true ]] && (( ! dry_run )); then
   note "Verified Open WebUI ${webui_version} on ${router_label}."
   admin_token=$saved_admin_token
   if [[ -z $admin_token ]]; then
-    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use (or OPENWEBUI=false).'
+    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use (or OPENWEBUI=false).'
     printf '\n== Open WebUI ==\n' >&2
-    read -r -s -p '  Open WebUI admin API key or JWT (not shown): ' admin_token
+    read -r -s -p '  Open WebUI admin API key (not shown): ' admin_token
     printf '\n'
   fi
-  [[ -n $admin_token ]] || die 'An Open WebUI admin API key or JWT is required.'
+  [[ -n $admin_token ]] || die 'An Open WebUI admin API key is required.'
   printf '%s\n' "$admin_token" > "$stage/admin-token"
 fi
 unset admin_token saved_admin_token

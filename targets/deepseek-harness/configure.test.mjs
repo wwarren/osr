@@ -124,7 +124,7 @@ test('Honcho adds one MCP entry whose key comes from the environment', () => {
   assert.match(yaml, /url: "http:\/\/192\.0\.2\.85:3000\/mcp"/);
   assert.match(yaml, /Authorization: !!js '`Bearer \$\{process\.env\.HONCHO_API_KEY\}`'/);
   assert.match(yaml, /X-Honcho-Workspace-ID: "osr"/);
-  assert.doesNotMatch(yaml, /expandTemplates|credential:/, 'dsh 0.2.1 sends ${credential:...} literally');
+  assert.doesNotMatch(yaml, /expandTemplates|credential:/, 'the overlay stays readable by dsh 0.2.1, which sends ${credential:...} literally');
   assert.doesNotMatch(overlay(parseArgs(['--router-url', 'http://192.0.2.50:8000', '--model', 'm', '--output', 'x'])), /honcho/);
   assert.throws(() => parseArgs(['--router-url', 'http://r:1', '--model', 'm', '--output', 'x', '--honcho-mcp-url', 'http://h:3000/mcp?k=1']), /query/);
   assert.throws(() => parseArgs(['--router-url', 'http://r:1', '--model', 'm', '--output', 'x', '--honcho-peer', 'bad peer']), /honchoPeer/);

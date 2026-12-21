@@ -208,7 +208,7 @@ calls() { cat "$FAKE_LOG"; }
 
 describe install_dry_run
 plan=$(env "${base_env[@]}" bash "$script" --dry-run 2>&1)
-assert_contains "the dry run names the pinned release" "@deepseek-ai/dsh@0.2.1-rc.5" "$plan"
+assert_contains "the dry run names the pinned release" "@deepseek-ai/dsh@0.3.0-rc.4" "$plan"
 assert_contains "and says Honcho is off" "no Honcho memory" "$plan"
 plan=$(env "${base_env[@]}" DSH_HONCHO_MCP_URL=http://192.0.2.85:3000/mcp bash "$script" --dry-run 2>&1)
 assert_contains "Honcho is planned with its workspace and peers" "its own workspace, peers user and deepseek-harness" "$plan"
@@ -222,7 +222,7 @@ describe install_fresh
 push_deploy
 assert_ok "a first install succeeds" install_run
 printf '%s\n' "$out" | tail -n 3
-assert_eq "the current link points at a release of the pinned version" 0.2.1-rc.5 "$(link | sed 's/_.*//')"
+assert_eq "the current link points at a release of the pinned version" 0.3.0-rc.4 "$(link | sed 's/_.*//')"
 assert_file_contains "the overlay names the OSR provider" 'baseURL: "http://127.0.0.1:'"$port"'/v1"' "$DSH_ETC_DIR/osr.patch.yml"
 assert_file_contains "and the model" 'model: "code-model"' "$DSH_ETC_DIR/osr.patch.yml"
 assert_ok "the overlay never holds the key" bash -c "! grep -q router-secret '$DSH_ETC_DIR/osr.patch.yml'"
@@ -230,7 +230,7 @@ assert_file_contains "the service gets the key from its env file" 'OSR_API_KEY=r
 assert_file_mode "which is root-only" 600 "$DSH_ETC_DIR/service.env"
 assert_ok "no Honcho key without Honcho" bash -c "! grep -q HONCHO_API_KEY '$DSH_ETC_DIR/service.env'"
 assert_file_contains "the unit runs the current release" '/opt/deepseek-harness/current/node_modules/@deepseek-ai/dsh/lib/bin.js' "$DSH_UNIT_DIR/deepseek-harness.service"
-assert_file_contains "a settings record is written" 'DSH_VERSION=0.2.1-rc.5' "$DSH_ETC_DIR/settings"
+assert_file_contains "a settings record is written" 'DSH_VERSION=0.3.0-rc.4' "$DSH_ETC_DIR/settings"
 assert_file_contains "with the model a reconfigure keeps" 'DSH_MODEL=code-model' "$DSH_ETC_DIR/settings"
 assert_ok "the record holds a key hash, not the key" bash -c "! grep -q router-secret '$DSH_ETC_DIR/settings'"
 assert_contains "the service was restarted" "systemctl restart deepseek-harness.service" "$(calls)"
@@ -254,7 +254,7 @@ assert_not_contains "or a restart" "systemctl restart" "$(calls)"
 describe install_reconfigure
 push_deploy
 assert_ok "a model change succeeds" install_run DSH_MODEL=auto
-assert_contains "and keeps the installed release" "Keeping the installed @deepseek-ai/dsh@0.2.1-rc.5" "$out"
+assert_contains "and keeps the installed release" "Keeping the installed @deepseek-ai/dsh@0.3.0-rc.4" "$out"
 assert_eq "the same release still runs" "$first_release" "$(link)"
 assert_file_contains "the overlay has the new model" 'model: "auto"' "$DSH_ETC_DIR/osr.patch.yml"
 assert_contains "an alias is flagged for checking" "Selected OSR alias" "$out"
@@ -309,15 +309,15 @@ assert_ok "and the record has no served window" bash -c "! grep -q DSH_SERVED_CO
 
 describe install_upgrade_rollback
 push_deploy
-echo 0.2.2 > "$fake/bad"
-run_fails "an upgrade to a release that never answers fails" DSH_VERSION=0.2.2
-assert_contains "and rolls back" "Rolling back to 0.2.1-rc.5" "$out"
-assert_contains "to the previous release, running again" "DeepSeek Harness 0.2.1-rc.5 is running again" "$out"
+echo 0.3.1 > "$fake/bad"
+run_fails "an upgrade to a release that never answers fails" DSH_VERSION=0.3.1
+assert_contains "and rolls back" "Rolling back to 0.3.0-rc.4" "$out"
+assert_contains "to the previous release, running again" "DeepSeek Harness 0.3.0-rc.4 is running again" "$out"
 assert_eq "the current link is back" "$first_release" "$(link)"
 assert_eq "the failed release is removed" 1 "$(find "$DSH_OPT_DIR/releases" -mindepth 1 -maxdepth 1 | wc -l)"
-assert_file_contains "the settings record is the old one" 'DSH_VERSION=0.2.1-rc.5' "$DSH_ETC_DIR/settings"
+assert_file_contains "the settings record is the old one" 'DSH_VERSION=0.3.0-rc.4' "$DSH_ETC_DIR/settings"
 assert_ok "and the snapshot is cleared" test ! -e "$DSH_ROLLBACK_DIR"
-assert_eq "the service runs the old release" 0.2.1-rc.5 "$(cat "$fake/active")"
+assert_eq "the service runs the old release" 0.3.0-rc.4 "$(cat "$fake/active")"
 
 describe install_signal_rollback
 # A signal while the new release restarts (Ctrl-C, a closed SSH session, kill)
@@ -326,19 +326,19 @@ describe install_signal_rollback
 # restores SIGINT, which a background job otherwise starts with ignored.
 for signal in TERM INT HUP; do
   push_deploy
-  echo 0.2.2 > "$fake/slow-restart"; : > "$fake/restarts"; : > "$FAKE_LOG"
+  echo 0.3.1 > "$fake/slow-restart"; : > "$fake/restarts"; : > "$FAKE_LOG"
   perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!"' -- \
-    env "${base_env[@]}" DSH_VERSION=0.2.2 OSR_INTERRUPT_LOG="$fake/interrupt.log" \
+    env "${base_env[@]}" DSH_VERSION=0.3.1 OSR_INTERRUPT_LOG="$fake/interrupt.log" \
     bash "$deploy/install-target.sh" > "$fake/signal-out" 2>&1 &
   pid=$!
-  for _ in $(seq 100); do grep -qx 0.2.2 "$fake/restarts" && break; /bin/sleep 0.1; done
+  for _ in $(seq 100); do grep -qx 0.3.1 "$fake/restarts" && break; /bin/sleep 0.1; done
   kill -"$signal" "$pid"
   status=0; wait "$pid" || status=$?
   rm -f -- "$fake/slow-restart"
   out=$(cat "$fake/signal-out" "$fake/interrupt.log" 2>/dev/null || true)
   assert_ok "SIG$signal during the restart fails the run" test "$status" -ne 0
-  assert_contains "and rolls back" "Rolling back to 0.2.1-rc.5" "$out"
-  assert_contains "to the previous release, running again" "DeepSeek Harness 0.2.1-rc.5 is running again" "$out"
+  assert_contains "and rolls back" "Rolling back to 0.3.0-rc.4" "$out"
+  assert_contains "to the previous release, running again" "DeepSeek Harness 0.3.0-rc.4 is running again" "$out"
   assert_eq "the current link is back" "$first_release" "$(link)"
   assert_ok "the snapshot is cleared" test ! -e "$DSH_ROLLBACK_DIR"
   if [[ $signal == HUP ]]; then
@@ -349,19 +349,19 @@ done
 
 describe install_rollback_fails
 push_deploy
-printf '0.2.2\n0.2.1-rc.5\n' > "$fake/bad"
-run_fails "when the previous release does not come back either" DSH_VERSION=0.2.2
+printf '0.3.1\n0.3.0-rc.4\n' > "$fake/bad"
+run_fails "when the previous release does not come back either" DSH_VERSION=0.3.1
 assert_contains "the run says the rollback failed too" "did not become healthy either" "$out"
 assert_ok "and keeps the snapshot" test -d "$DSH_ROLLBACK_DIR"
 push_deploy
 rm -f "$fake/bad"
-run_fails "the next run refuses to overwrite it" DSH_VERSION=0.2.2
+run_fails "the next run refuses to overwrite it" DSH_VERSION=0.3.1
 assert_contains "and points at it" "A snapshot from a failed rollback is kept in" "$out"
 assert_ok "the refused run still removes the pushed keys" test ! -e "$deploy/router-api-key"
-printf '0.2.1-rc.5\n' > "$fake/active"
+printf '0.3.0-rc.4\n' > "$fake/active"
 push_deploy
 # The same settings as the recorded run, so the unchanged shortcut would apply.
-run_fails "a recovered service cannot hide the failed rollback snapshot" DSH_VERSION=0.2.1-rc.5 DSH_MODEL=auto
+run_fails "a recovered service cannot hide the failed rollback snapshot" DSH_VERSION=0.3.0-rc.4 DSH_MODEL=auto
 assert_contains "the snapshot still takes precedence over an unchanged run" "A snapshot from a failed rollback is kept in" "$out"
 rm -rf -- "$DSH_ROLLBACK_DIR"
 systemctl restart >/dev/null
@@ -616,12 +616,12 @@ describe install_first_layout
 # directly and wrote no settings record; an upgrade moves it to releases/.
 rm -rf -- "$DSH_OPT_DIR" "$DSH_ETC_DIR/settings"
 mkdir -p "$DSH_OPT_DIR/node_modules/@deepseek-ai/dsh/lib"
-printf '{"version":"0.2.1-rc.4"}\n' > "$DSH_OPT_DIR/node_modules/@deepseek-ai/dsh/package.json"
+printf '{"version":"0.3.0-rc.3"}\n' > "$DSH_OPT_DIR/node_modules/@deepseek-ai/dsh/package.json"
 : > "$DSH_OPT_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 : > "$DSH_OPT_DIR/package.json"
 push_deploy
 assert_ok "an install over the first layout succeeds" install_run
-assert_eq "it runs a release" 0.2.1-rc.5 "$(link | sed 's/_.*//')"
+assert_eq "it runs a release" 0.3.0-rc.4 "$(link | sed 's/_.*//')"
 assert_ok "and the old layout is removed" test ! -e "$DSH_OPT_DIR/node_modules"
 
 summary

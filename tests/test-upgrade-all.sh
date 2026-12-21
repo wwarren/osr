@@ -636,42 +636,42 @@ pin_case() {
     # shellcheck disable=SC2034  # read by decide_pin
     KEEP_PINS=${2:-false}
     add_item deepseek-harness 281
-    decide_pin 0 DSH_VERSION "$1" 0.2.1-rc.5
+    decide_pin 0 DSH_VERSION "$1" 0.3.0-rc.4
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
 pin_result() { in_tool pin_case "$@"; }
-assert_contains 'moves an older pin' 'DSH_VERSION=0.2.1-rc.5' "$(pin_result 0.2.0)"
+assert_contains 'moves an older pin' 'DSH_VERSION=0.3.0-rc.4' "$(pin_result 0.2.0)"
 assert_contains 'keeps latest' 'keeps DSH_VERSION=latest' "$(pin_result latest)"
 assert_contains '--keep-pins keeps it' 'keeps DSH_VERSION=0.2.0' "$(pin_result 0.2.0 true)"
-assert_eq 'nothing when already pinned' '|' "$(pin_result 0.2.1-rc.5)"
-assert_contains 'never downgrades' 'newer than the pin' "$(pin_result 0.3.0)"
-assert_contains 'a final release is newer than its rc' 'newer than the pin' "$(pin_result 0.2.1)"
-assert_contains 'an older rc moves' 'DSH_VERSION=0.2.1-rc.5' "$(pin_result 0.2.1-rc.4)"
+assert_eq 'nothing when already pinned' '|' "$(pin_result 0.3.0-rc.4)"
+assert_contains 'never downgrades' 'newer than the pin' "$(pin_result 0.4.0)"
+assert_contains 'a final release is newer than its rc' 'newer than the pin' "$(pin_result 0.3.0)"
+assert_contains 'an older rc moves' 'DSH_VERSION=0.3.0-rc.4' "$(pin_result 0.3.0-rc.3)"
 pinned_no_prompt_case() {
     # shellcheck disable=SC2034  # read by decide_pin
     INTERACTIVE=true PINNED_ONLY=true DRY_RUN=${1:-false}
     ask_yes() { echo ASKED; return 1; }
     add_item deepseek-harness 281
-    decide_pin 0 DSH_VERSION 0.2.0 0.2.1-rc.5
+    decide_pin 0 DSH_VERSION 0.2.0 0.3.0-rc.4
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
-assert_eq '--pinned moves an older CT pin without asking' ' DSH_VERSION=0.2.1-rc.5|0.2.0 -> 0.2.1-rc.5' "$(in_tool pinned_no_prompt_case)"
-assert_eq '--dry-run --pinned plans the pin without a question' ' DSH_VERSION=0.2.1-rc.5|0.2.0 -> 0.2.1-rc.5' "$(in_tool pinned_no_prompt_case true)"
+assert_eq '--pinned moves an older CT pin without asking' ' DSH_VERSION=0.3.0-rc.4|0.2.0 -> 0.3.0-rc.4' "$(in_tool pinned_no_prompt_case)"
+assert_eq '--dry-run --pinned plans the pin without a question' ' DSH_VERSION=0.3.0-rc.4|0.2.0 -> 0.3.0-rc.4' "$(in_tool pinned_no_prompt_case true)"
 opencode_pin_case() {
     add_item opencode 284
-    decide_pin 0 OPENCODE_VERSION "$1" 2.2.7
+    decide_pin 0 OPENCODE_VERSION "$1" 2.6.6
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
-assert_contains 'an older OpenCode pin moves' 'OPENCODE_VERSION=2.2.7' "$(in_tool opencode_pin_case 2.2.5)"
+assert_contains 'an older OpenCode pin moves' 'OPENCODE_VERSION=2.6.6' "$(in_tool opencode_pin_case 2.2.7)"
 assert_contains 'OpenCode on latest stays there' 'keeps OPENCODE_VERSION=latest' "$(in_tool opencode_pin_case latest)"
 latest_pin_case() {  # latest_pin_case RECORDED KEEP_PINS: the latest upstream 0.3.0 was chosen
     # shellcheck disable=SC2034  # read by decide_pin
     KEEP_PINS=${2:-false}
     add_item deepseek-harness 281
-    decide_pin 0 DSH_VERSION "$1" 0.2.1-rc.5 0.3.0
+    decide_pin 0 DSH_VERSION "$1" 0.3.0-rc.4 0.3.0
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
-assert_eq 'the chosen latest replaces the pin, unasked' ' DSH_VERSION=0.3.0|0.2.1-rc.5 -> 0.3.0 (latest upstream)' "$(in_tool latest_pin_case 0.2.1-rc.5)"
+assert_eq 'the chosen latest replaces the pin, unasked' ' DSH_VERSION=0.3.0|0.3.0-rc.4 -> 0.3.0 (latest upstream)' "$(in_tool latest_pin_case 0.3.0-rc.4)"
 assert_contains 'and an older pin of your own' 'DSH_VERSION=0.3.0' "$(in_tool latest_pin_case 0.2.0)"
 assert_contains 'but not with --keep-pins' 'keeps DSH_VERSION=0.2.0 (--keep-pins)' "$(in_tool latest_pin_case 0.2.0 true)"
 assert_contains 'a channel stays' 'keeps DSH_VERSION=latest' "$(in_tool latest_pin_case latest)"
@@ -1026,7 +1026,7 @@ assert_not_contains 'asked when there is a terminal' 'not-run: set OPENWEBUI_ADM
 printf 'unused\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --dry-run --yes --only honcho
 assert_contains 'a dry run with a terminal says it will ask' 'asks for the Open WebUI admin token when the run starts' "$out"
-assert_not_contains 'and does not ask' 'admin API key or session JWT' "$out"
+assert_not_contains 'and does not ask' 'admin API key' "$out"
 
 describe 'unattended runs ask for the token at the start'
 token_needed_case() {
@@ -1084,15 +1084,15 @@ rm "$tmp/mock/webui-down"
 out=$(OSR_UPGRADE_TTY=$tmp/no-tty in_tool token_case 2>&1)
 assert_contains 'without a terminal it says what to set' 'No terminal to ask for the Open WebUI admin token' "$out"
 out=$(OPENWEBUI_ADMIN_TOKEN=from-env ask_with 'typed\n')
-assert_not_contains 'a token in the environment is not asked for' 'admin API key or session JWT' "$out"
+assert_not_contains 'a token in the environment is not asked for' 'admin API key' "$out"
 printf 'a\nb\nc\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --yes --only hermes
-assert_contains 'a --yes run asks before its plan' 'admin API key or session JWT' "$(sed -n '1,/==== Plan ====/p' <<< "$out")"
+assert_contains 'a --yes run asks before its plan' 'admin API key' "$(sed -n '1,/==== Plan ====/p' <<< "$out")"
 assert_eq 'without a token Hermes is not run' not-run "$(summary_line hermes 282)"
 assert_eq 'and its upgrade never starts' '' "$(ls "$tmp"/logs/*/hermes@282.log 2>/dev/null)"
 rm "$tmp/mock/282.webui-api"
 out=$(ask_with 'typed\n')
-assert_not_contains 'not asked when nothing needs it' 'admin API key or session JWT' "$out"
+assert_not_contains 'not asked when nothing needs it' 'admin API key' "$out"
 
 describe 'FreeLLMAPI'
 assert_eq 'it is upgraded by its provisioner' reconfigure "$(tables method_of freellmapi)"
@@ -1108,7 +1108,7 @@ freellmapi_snapshot_case() {
     take_snapshot 0 "$RUN_DIR/log" && echo "SNAP=[$SNAP]"
 }
 reset_mock
-printf 'v0.16.31\n' > "$tmp/mock/287.freellmapi"
+printf 'v0.16.80\n' > "$tmp/mock/287.freellmapi"
 out=$(in_tool freellmapi_snapshot_case 2>&1)
 assert_contains 'same-release reconfigure has a snapshot' 'SNAP=[osr-upg-' "$out"
 assert_file_contains 'pct snapshot is called' 'snapshot 287 osr-upg-' "$tmp/mock/pct.log"
@@ -1117,7 +1117,7 @@ out=$(in_tool freellmapi_snapshot_case 2>&1)
 assert_not_contains '--require-snapshot refuses a same-release run without a snapshot' 'SNAP=[' "$out"
 rm -f "$tmp/mock/287.nosnap"
 reset_mock
-printf 'v0.16.31\n' > "$tmp/mock/287.freellmapi"
+printf 'v0.16.80\n' > "$tmp/mock/287.freellmapi"
 out=$(in_tool freellmapi_snapshot_case FREELLMAPI_VERSION=v0.99.1 2>&1)
 assert_contains 'replacement uses the provisioner backup' 'SNAP=[]' "$out"
 assert_contains 'and it says why' 'backs the CT up before replacing it' "$out"
@@ -1145,17 +1145,17 @@ assert_contains 'which is described' 'Circuit Breaker no longer answers /api/v1/
 assert_not_contains "the probe is not the web app's catch-all /readyz" 'https://127.0.0.1/readyz' "$(cat "$ROOT/tools/upgrade-all.sh")"
 freellmapi_pin_case() {
     add_item freellmapi 287
-    decide_pin 0 FREELLMAPI_VERSION "$1" v0.16.31
+    decide_pin 0 FREELLMAPI_VERSION "$1" v0.16.80
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
-assert_contains 'an older release moves to the pin' 'FREELLMAPI_VERSION=v0.16.31' "$(in_tool freellmapi_pin_case v0.15.2)"
+assert_contains 'an older release moves to the pin' 'FREELLMAPI_VERSION=v0.16.80' "$(in_tool freellmapi_pin_case v0.15.2)"
 assert_contains 'a newer one stays' 'newer than the pin' "$(in_tool freellmapi_pin_case v0.17.0)"
 assert_not_contains 'and names no release (run_reconfigure passes keep)' 'FREELLMAPI_VERSION=' "$(in_tool freellmapi_pin_case v0.17.0 | cut -d'|' -f1)"
 freellmapi_keep_snapshot_case() {
     # shellcheck disable=SC2034  # read by take_snapshot and decide_pin
     SNAPSHOTS=true REQUIRE_SNAPSHOT=true KEEP_PINS=true
     add_item freellmapi 287
-    decide_pin 0 FREELLMAPI_VERSION v0.15.2 v0.16.31
+    decide_pin 0 FREELLMAPI_VERSION v0.15.2 v0.16.80
     take_snapshot 0 "$RUN_DIR/log" && echo "SNAP=[$SNAP]"
 }
 reset_mock

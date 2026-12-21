@@ -148,7 +148,7 @@ validate_checkout() {
     done
     grep -qF '"owned_by": "kindi"' "$dir/kindi/server.py" || missing+=('/v1/models owned_by kindi')
     grep -qF '"kindi": __version__' "$dir/kindi/server.py" || missing+=('/health kindi version')
-    grep -qF '"context_length": K.eng.ctx' "$dir/kindi/server.py" || missing+=('/v1/models context_length')
+    grep -qE '"context_length": (K\.eng\.ctx|ctx)\b' "$dir/kindi/server.py" || missing+=('/v1/models context_length')
     grep -qE '^PACK_FORMAT = [0-9]+$' "$dir/kindi/convert.py" || missing+=('PACK_FORMAT')
     for pin in "${REQUIRED_PINS[@]}"; do
         grep -qF -- "\"$pin\"" "$dir/docker/Dockerfile" || missing+=("Dockerfile pin $pin")
@@ -251,7 +251,7 @@ auto_context() {
     esac
 }
 
-# spec_active: the 27B on a tensor-core card drafts with the 2B (Kindi 0.4.0's
+# spec_active: the 27B on a tensor-core card drafts with the 2B (Kindi 1.2.1's
 # speculative decoding; docs/MTP.md).
 spec_active() { [[ $KINDI_PROFILE == tc && $KINDI_MODEL == bonsai-27b && $KINDI_SPEC == auto ]]; }
 # needed_models: the models this install downloads and converts.
@@ -444,6 +444,10 @@ engine_env() {
                 if spec_active; then
                     printf '%s\n' KINDI_SPEC=auto KINDI_SPEC_K=3 "KINDI_SPEC_PACK=$(pack_dir bonsai-2b)" KINDI_SPEC_WINDOW=8192
                 fi
+            elif [[ $KINDI_MODEL == bonsai-4b || $KINDI_MODEL == bonsai-9b ]]; then
+                # The plan engine on the tensor cores: the same tokens, written
+                # about twice as fast (upstream, RTX 3080).
+                printf '%s\n' KINDI_TC=1 KINDI_TP=1 KINDI_FD=1 KINDI_ATT_TC=1 KINDI_TC_TMAX=4
             fi ;;
         pascal8|p100) printf '%s\n' KINDI_CARDS=1 KINDI_REPEAT_STOP=1 KINDI_MAX_TOKENS=65536 ;;
         kepler)
@@ -457,8 +461,13 @@ engine_env() {
             printf '%s\n' KINDI_REPEAT_STOP=1 "KINDI_MAX_TOKENS=$max_tokens" ;;
     esac
     # Blocking sync frees a CPU core but costs 2-3% of the decode: Kindi keeps
-    # it for its tensor-core profile only.
-    [[ $KINDI_PROFILE == tc ]] || printf 'KINDI_BLOCKING_SYNC=0\n'
+    # it for its tensor-core profile only, and names it there because its own
+    # default is off with a 580 or newer driver.
+    if [[ $KINDI_PROFILE == tc ]]; then
+        printf 'KINDI_BLOCKING_SYNC=1\n'
+    else
+        printf 'KINDI_BLOCKING_SYNC=0\n'
+    fi
 }
 
 # server_config [KEY]: the config file the unit's Kindi reads (INI, [kindi]).
@@ -1223,7 +1232,7 @@ resolve_auto() {
         note "GPU 0: $name, ${vram} MiB${arch:+, compute capability ${arch:0:-1}.${arch: -1}}."
         if [[ $KINDI_MODEL == nanbeige-33b ]]; then
             [[ -z $arch ]] || (( arch >= 80 || arch == 60 )) ||
-                die 'nanbeige-33b needs an NVIDIA card of compute capability 8.0 or newer, or a Tesla P100 (Kindi 0.4.0).'
+                die 'nanbeige-33b needs an NVIDIA card of compute capability 8.0 or newer, or a Tesla P100 (Kindi 1.2.1).'
             [[ $KINDI_PROFILE != auto ]] || KINDI_PROFILE=nanbeige
         fi
         if [[ $KINDI_PROFILE == auto ]]; then

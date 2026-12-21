@@ -293,7 +293,7 @@ install. It proves the path Grafana uses.
   `--reconfigure`. It reads back the CT's recorded settings, and environment
   values win. `tools/upgrade-all.sh` runs it after the other targets, and it
   also rediscovers them.
-- **Versions.** Prometheus 3.16.0, blackbox exporter 0.29.1 and ntfy 2.37.2
+- **Versions.** Prometheus 3.17.0, blackbox exporter 0.30.0 and ntfy 2.38.4
   are linux-amd64 release tarballs pinned by SHA-256 in `install-target.sh`.
   A different release needs its checksum: `PROMETHEUS_VERSION` with
   `PROMETHEUS_SHA256`, and so on. Each release is unpacked under

@@ -169,7 +169,7 @@ built in the CT for its CPU, runs Qwen3-Embedding-0.6B (Q8_0, 1024 dimensions,
 a pinned 639 MB download) on 127.0.0.1:8766. Nothing outside the CT is needed
 for embeddings. The proxy selects a chat model from router inventory and
 contacts model targets directly; HONCHO_MODEL=fast by default. HONCHO_REF
-(default v3.5.0) may select another upstream tag, main, or a commit. HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
+(default v3.9.0) may select another upstream tag, main, or a commit. HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
 OpenClaw, DeepSeek Harness, OpenCode) allowed to the API and MCP ports through the
 Proxmox firewall. The router CT is always allowed.
 
@@ -248,7 +248,7 @@ done
 honcho_ref_given=${HONCHO_REF+set}
 honcho_model_given=${HONCHO_MODEL:+set}
 HONCHO_MODEL=${HONCHO_MODEL:-}
-HONCHO_REF=${HONCHO_REF:-v3.5.0}
+HONCHO_REF=${HONCHO_REF:-v3.9.0}
 # Honcho embeds with its own local model; these earlier settings do nothing.
 for name in HONCHO_EMBEDDING_MODEL HONCHO_EMBEDDING_DIMENSIONS HONCHO_EMBEDDING_BASE_URL HONCHO_EMBEDDING_DIMENSIONS_MODE; do
   [[ -z ${!name+set} ]] || printf 'Note: %s is no longer used: Honcho embeds with its own model in its CT.\n' "$name" >&2

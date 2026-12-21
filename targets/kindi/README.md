@@ -150,8 +150,8 @@ retry waits behind the request still being read. OSR follows that:
   (the dispatcher logs this and `manage-model-servers apply` says so).
 - **LiteLLM.** Each Kindi deployment gets that timeout (regeneration writes it;
   `apply` syncs it after a `router.ini` edit). Kindi tiers retry once after a
-  429 and never after a timeout; since LiteLLM 1.75 ignores
-  `InternalServerErrorRetries`, the router sends `x-litellm-num-retries: 1`
+  429 and never after a timeout; since that policy names no other
+  error, the router sends `x-litellm-num-retries: 1`
   for them. A Kindi tier is a fallback only for another Kindi tier on other
   servers: other tiers keep the router's 300 s, and the same server would
   queue the retry behind the original.
@@ -215,7 +215,7 @@ stay until you delete them.
 ## Versions and upgrade
 
 Every run fetches the tested commit in `upstream-commit.txt`
-(`917ae685b2c54af17787a92cae1132cab8dcd1ce`, Kindi 0.4.0), checked by
+(`22c143f18692761a409537b49a717ee1715aa46b`, Kindi 1.2.1), checked by
 `test-pinned-upstream.py` and CI's `kindi-upstream` job; the installer also
 checks files, config keys, commands, engine settings and Dockerfile pins
 before building, and every upgrade runs `kindi verify`. Move the pin only

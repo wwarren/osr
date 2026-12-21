@@ -265,8 +265,8 @@ swap). See the
 ## Upgrade
 
 ```bash
-bash /root/comfyui-target-deploy/install-target.sh --upgrade        # the pinned release (v0.42.1)
-COMFYUI_VERSION=v0.42.5 COMFYUI_COMMIT=<reviewed sha1> bash install-target.sh --upgrade
+bash /root/comfyui-target-deploy/install-target.sh --upgrade        # the pinned release (v0.49.3)
+COMFYUI_VERSION=v0.50.0 COMFYUI_COMMIT=<reviewed sha1> bash install-target.sh --upgrade
 ```
 
 If the running release is the requested commit, the drop-in is unchanged and

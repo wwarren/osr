@@ -17,7 +17,7 @@
 #           hy4     Tencent Hy4-Flash's own engine (strata-hy4) and installer;
 #                   setup ignores --kv there, so the KV cache stays auto
 # The default size is the one Enter takes: for the strata families the one
-# the Strata target defaults to; for qwen4 and qwen4-gsq setup's own
+# the Strata target defaults to; for qwen4, qwen4-gsq and qwen4-gsq-swift setup's own
 # recommendation on a 32 GB PC (qwen4_recommended_size); for the others the
 # first upstream lists (setup's own order of preference, poly_default).
 # qwen36-strata is left out: setup downloads it but configures nothing (the
@@ -47,6 +47,7 @@ ornith122|poly|UD-Q3_K_XL|Ornith 1.5 122B|UD-Q3_K_XL:47 UD-Q2_K_XL:32 UD-IQ3_XXS
 hy4-flash|hy4|SQ-64|Tencent Hy4-Flash 220B-A12B (own engine)|SQ-64:62 SQ-96:90 SQ-128:114
 qwen4|poly|UD-Q4_K_XL|Qwen4-35B-A3B|UD-IQ2_XS:16 UD-Q2_K_XL:20 UD-Q3_K_XL:24 UD-IQ4_XS:24 UD-Q4_K_XL:32 UD-Q6_K_XL:40 UD-Q8_K_XL:48
 qwen4-gsq|poly|IQ3_XXS|Qwen4-35B-A3B (GSQ-RCO quantizations)|IQ2_S:16 Q2_K_XL:20 IQ3_XXS:24 IQ3_S:32
+qwen4-gsq-swift|poly|IQ3_XXS|Swift Qwen4-35B-A3B (GSQ-RCO quantizations)|IQ2_S:16 Q2_K_XL:20 IQ3_XXS:24 IQ3_S:32
 CATALOG
 }
 
@@ -146,7 +147,7 @@ polystrata_mtp_choices() {
 # `strata drafting fetch` downloads; and the Qwen4 families, whose own DFlash2
 # drafter setup downloads with --drafter dflash2 (their "dflash2_hf").
 # Swift and NVFP4 are excluded upstream.
-polystrata_dflash2_families() { printf '%s\n' qwen gyro unsloth coder qwen4 qwen4-gsq; }
+polystrata_dflash2_families() { printf '%s\n' qwen gyro unsloth coder qwen4 qwen4-gsq qwen4-gsq-swift; }
 
 # polystrata_drafter_choices FAMILY: the POLYSTRATA_DRAFTER values it accepts.
 # auto: setup's and the server's Auto rule; mtp: the model's own draft layer

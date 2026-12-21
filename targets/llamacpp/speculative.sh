@@ -2,16 +2,19 @@
 # Shared by install-target.sh and llama-server-launch.sh.
 # Speculative decoding (llama-server --spec-type, --spec-draft-model).
 valid_llama_mtp() { [[ $1 =~ ^(auto|on|off)$ ]]; }
-valid_llama_drafter() { [[ $1 =~ ^(auto|mtp|draft)$ ]]; }
+valid_llama_drafter() { [[ $1 =~ ^(auto|mtp|draft|dflash2)$ ]]; }
 
-# gguf_spec_kind FILE: how llama-server would draft with FILE, read the way its
+# gguf_spec_kind FILE [arch|dflash2]: how llama-server would draft with FILE, read the way its
 # common_speculative_types_from_gguf does: mtp (an MTP layer:
 # blk.<last block>.nextn.eh_proj.weight, in any split of a split GGUF), dflash
 # (a DFlash or DSpark drafter: architecture dflash), plain (any other model),
-# or nothing when FILE is not a readable GGUF. Headers only; GGUF_PYTHON
-# overrides the interpreter.
+# or nothing when FILE is not a readable GGUF. With arch, the GGUF's
+# architecture instead; with dflash2, the trained block size of a DFlash2
+# drafter (a dflash GGUF with the path selector and no DSpark Markov head) and
+# nothing for any other file. Headers only; GGUF_PYTHON overrides the
+# interpreter.
 gguf_spec_kind() {
-    "${GGUF_PYTHON:-python3}" -I - "$1" 2>/dev/null <<'GGUF'
+    "${GGUF_PYTHON:-python3}" -I - "$1" "${2:-kind}" 2>/dev/null <<'GGUF'
 import re, struct, sys
 from pathlib import Path
 SIZE = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
@@ -60,7 +63,13 @@ if split:
             names |= scan(part)[1]
 arch = kv.get("general.architecture", "")
 blocks = kv.get(f"{arch}.block_count")
-if arch == "dflash":
+if sys.argv[2] == "arch":
+    print(arch)
+elif sys.argv[2] == "dflash2":
+    size = kv.get("dflash.block_size", 16)  # llama.cpp's own fallback
+    if arch == "dflash" and "selector_hidden.weight" in names and "markov_w1.weight" not in names and size > 1:
+        print(size)
+elif arch == "dflash":
     print("dflash")
 elif isinstance(blocks, int) and f"blk.{blocks - 1}.nextn.eh_proj.weight" in names:
     print("mtp")
@@ -75,7 +84,7 @@ GGUF
 # that is not there yet cannot be checked: auto then passes nothing and says
 # so (the service checks it when it starts after the GGUF is staged).
 llama_spec_args() {
-    local main='' draft='' want=$LLAMA_DRAFTER
+    local main='' draft='' block='' want=$LLAMA_DRAFTER
     [[ $LLAMA_MTP != off ]] || return 0
     if [[ -f $MODEL_PATH ]]; then main=$(gguf_spec_kind "$MODEL_PATH"); fi
     if [[ -n ${LLAMA_DRAFT_MODEL:-} ]]; then
@@ -120,5 +129,19 @@ llama_spec_args() {
             else
                 printf -- '--spec-draft-model %s\n' "$LLAMA_DRAFT_MODEL"
             fi ;;
+        dflash2)
+            [[ -n $draft ]] || { printf 'Error: LLAMA_DRAFTER=dflash2 needs LLAMA_DRAFT_MODEL or LLAMA_DRAFT_MODEL_URL.\n' >&2; return 1; }
+            block=$(gguf_spec_kind "$LLAMA_DRAFT_MODEL" dflash2)
+            [[ $block =~ ^[0-9]+$ ]] || { printf 'Error: LLAMA_DRAFTER=dflash2, but %s is not a DFlash2 drafter GGUF.\n' "$LLAMA_DRAFT_MODEL" >&2; return 1; }
+            # llama.cpp up to v0.5.0 hands the drafter this architecture's four
+            # residual streams where it was trained on their mean. Only builds
+            # that LLAMA_CPP_REF named, or not upgraded yet, are that old.
+            if [[ -f $MODEL_PATH && $(gguf_spec_kind "$MODEL_PATH" arch) == qwen4exp &&
+                  ${LLAMA_CPP_REF:-} =~ ^v0\.[0-5]\.[0-9]+$ ]]; then
+                printf 'WARNING: DFlash2 for %s (qwen4exp) needs a llama.cpp newer than v0.5.0, not %s.\n' "${MODEL_PATH##*/}" "$LLAMA_CPP_REF" >&2
+            fi
+            # A pass drafts the whole block less the verified token;
+            # llama-server's default of 3 would throw most of it away.
+            printf -- '--spec-draft-model %s --spec-type draft-dflash --spec-draft-n-max %s\n' "$LLAMA_DRAFT_MODEL" "$(( block - 1 ))" ;;
     esac
 }

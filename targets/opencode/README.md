@@ -52,7 +52,7 @@ AVX2, `-linux-arm64`) and links its binary.
 |---|---|
 | `npm install -g @opencode/cli` (Node, a postinstall script) | No Node: the platform package is chosen the same way (AVX2 or baseline, a platform package of exactly the release) and downloaded from `registry.npmjs.org` |
 | npm checks the tarball against the registry's integrity | The tarball must come from the registry and match its `sha512` integrity, or nothing is installed |
-| `latest` | Pinned to `2.2.7` (`OPENCODE_VERSION`); `latest` is resolved on every run and recorded as its exact release |
+| `latest` | Pinned to `2.6.6` (`OPENCODE_VERSION`); `latest` is resolved on every run and recorded as its exact release |
 | Updates itself (`update` defaults to `notify`) | `update: "disable"` and `OPENCODE_DISABLE_AUTOUPDATE=1`; releases change only through `OPENCODE_VERSION` |
 | One install, replaced in place | `/opt/opencode/releases/<version>-<platform>` behind `/opt/opencode/current` (root's, world-readable); a failed run switches back; the running and the previous release are kept |
 | A shared background service per user (`opencode service`) | `opencode serve` as a systemd unit, password-protected |
@@ -61,7 +61,7 @@ AVX2, `-linux-arm64`) and links its binary.
 
 The router and model-host firewall requirements are
 [Hermes's](../hermes/README.md#before-you-start), including an Open WebUI admin
-API key or session JWT (asked for, or `OPENWEBUI_ADMIN_TOKEN`) unless
+API key (asked for, or `OPENWEBUI_ADMIN_TOKEN`) unless
 `OPENWEBUI=false`. Models need tools and enough context: the dispatcher never selects
 one the inventory reports with less than 32768 tokens under
 `OPENCODE_CONTEXT_LENGTH=auto`, or less than a pinned number, or without tool
@@ -132,7 +132,7 @@ Open WebUI's is unset or points at an agent.
 | `OPENCODE_MODEL` | `auto` | Default model `osr/<this>`: `auto`, a tier or a router model; `auto` ranks and pins tasks as for Hermes |
 | `OPENCODE_CONTEXT_LENGTH` | `auto` | `auto`: each provider model's `limit.context` is what its server serves (65536 where unreported); a model must serve 32768. A number (≥ 32768) pins every model's `limit.context` |
 | `OPENCODE_MAX_TOKENS` | `8192` | `limit.output` per model, at most half the context |
-| `OPENCODE_VERSION` | `2.2.7` | Exact `@opencode/cli` release (2.x or newer), or `latest` |
+| `OPENCODE_VERSION` | `2.6.6` | Exact `@opencode/cli` release (2.x or newer), or `latest` |
 | `OPENCODE_PORT` | `4096` | Web UI and HTTP API port |
 | `OPENCODE_WEB` | `true` | Listen on the CT address; `false`: loopback only (terminal UI in the CT) |
 | `OPENCODE_ACCESS_CIDR` | The CT's network | Range admitted to the web UI (a host address becomes its network); `--reconfigure` keeps the one in the firewall |
@@ -141,7 +141,7 @@ Open WebUI's is unset or points at an agent.
 | `OPENCODE_API_PORT` | `4097` | Chat endpoint port, admitted from the router's address only |
 | `OPENCODE_API_PERMISSIONS` | `allow` | What the endpoint answers OpenCode's permission requests with: `allow` (once) or `reject` |
 | `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model for its titles and tags (blank leaves the setting alone) |
-| `HONCHO_URL`, `HONCHO_CT_ID` | Offered when a CT tagged `honcho` is on this host | Honcho memory; `HONCHO_API_KEY_FILE` for a key issued by hand; `HONCHO_PLUGIN_VERSION` (`0.2.1`) |
+| `HONCHO_URL`, `HONCHO_CT_ID` | Offered when a CT tagged `honcho` is on this host | Honcho memory; `HONCHO_API_KEY_FILE` for a key issued by hand; `HONCHO_PLUGIN_VERSION` (`0.3.1`) |
 | `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | Offered when a CT tagged `open-terminal` is on this host | Open Terminal workspace; `OPEN_TERMINAL_KEY_FILE` for a key issued by hand |
 | `EGRESS` | `restricted` | See [Network](#network) |
 | `ROUTER_URL`, `ROUTER_IP` | Detected | Overrides |
@@ -252,8 +252,8 @@ With `HONCHO_URL`, the provisioner has the Honcho CT (found by its address, or
 `HONCHO_CT_ID`) issue a client key for `opencode-<CT>`, pinned to a workspace of
 that name, and pushes it here; the guest checks it at `/osr/v1/whoami` before
 changing anything. The installer writes `~/.honcho/config.json` (0600; key, URL,
-peer `user`, `hosts.opencode` with the workspace, AI peer `opencode`, unified
-observation) and adds `@honcho-ai/opencode-honcho@<HONCHO_PLUGIN_VERSION>` to
+peer `user`, workspace and AI peer `opencode`, all in `hosts.opencode`, the only
+block the plugin reads since 0.3.0) and adds `@honcho-ai/opencode-honcho@<HONCHO_PLUGIN_VERSION>` to
 `plugins`. OpenCode installs the plugin from the npm registry in the background
 on its first start; check it with `/honcho:status` in a session. `HONCHO_URL=`
 removes the plugin and its config and revokes the key; the memories stay in
@@ -295,7 +295,7 @@ if the file changed meanwhile.
 journalctl -u opencode -f                      # in the CT: the server
 journalctl -u opencode-direct -f               # in the CT: dispatch decisions
 journalctl -u opencode-api -f                  # in the CT: Open WebUI chat turns
-OPENCODE_VERSION=2.2.8 bash targets/opencode/provision-lxc.sh --reconfigure   # another release
+OPENCODE_VERSION=2.6.7 bash targets/opencode/provision-lxc.sh --reconfigure   # another release
 ```
 
 Releases live in `/opt/opencode/releases`, config in
@@ -328,12 +328,17 @@ Checked against the OpenCode sources at release 2.2.7 (`anomalyco/opencode`
 `capabilities`, `limit`, `mcp.servers` with `type: remote`, `plugins`,
 `update`), `opencode serve --hostname --port`, Basic auth with
 `OPENCODE_PASSWORD` (user `opencode`), `/api/info`, `/api/model/default`, the
-npm package's platform selection, and `@honcho-ai/opencode-honcho` 0.2.1's
+npm package's platform selection, and `@honcho-ai/opencode-honcho` 0.3.1's
 OpenCode 2 support and config. The chat endpoint was checked against the
 server API of the same sources (`POST /api/session`, `/api/session/:id/prompt`
 with `delivery`, the `/api/event` stream and its `session.*`, `permission.asked`
 and `form.created` events, permission replies, form cancel, interrupt) and
-tested against a fake OpenCode server. The binary itself was not run here: a
-first real install should be watched (the server starting under the unit's
-hardening in an unprivileged LXC, the plugin install, a tool-calling session
-from the web UI and from Open WebUI).
+tested against a fake OpenCode server.
+
+On 2026-12-21 the pinned 2.6.6 binary itself was run with this installer's
+config, the chat endpoint, the Honcho plugin 0.3.1 and stand-in model and
+Honcho servers: it chose `osr/auto`, a chat through the endpoint ran a shell
+tool and streamed its answer, and the plugin saved both messages with this
+CT's key and workspace. Still to be watched on a first real install: the
+server under the unit's hardening in an unprivileged LXC, and sessions with
+real models from the web UI and Open WebUI.

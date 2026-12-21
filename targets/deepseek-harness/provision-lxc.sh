@@ -24,7 +24,7 @@ Required: ROUTER_CT_ID; for a new CT also TEMPLATE, STORAGE, IP_CIDR, GATEWAY
   the cluster's next free ID (set it to choose another); --reconfigure asks.
 Settings: DSH_MODEL=auto, DSH_CONTEXT_WINDOW=auto (what the model's servers
   serve, from the router's inventory, read on each run; or tokens), DSH_MAX_TOKENS=8192,
-  DSH_VERSION=0.2.1-rc.5 (or latest), DSH_PORT=3080,
+  DSH_VERSION=0.3.0-rc.4 (or latest), DSH_PORT=3080,
   DSH_ACCESS_CIDR=<CT subnet>, DSH_ROUTER_FIREWALL=true.
 Honcho memory: HONCHO_URL=http://<honcho-ip>:8000 with HONCHO_CT_ID (or
   HONCHO_API_KEY_FILE); HONCHO_MCP_URL overrides the derived
@@ -36,8 +36,8 @@ Open Terminal: OPEN_TERMINAL_URL=http://<terminal-ip>:8000 gives DeepSeek its
   issued by hand. OPEN_TERMINAL_URL= (set, empty) disconnects and revokes.
 Open WebUI: OPENWEBUI=true runs an OpenAI-compatible chat endpoint in the CT
   (model deepseek-harness, admitted from the router only) and adds it to Open
-  WebUI as a connection. That asks for an Open WebUI admin API key or session
-  JWT unless OPENWEBUI_ADMIN_TOKEN is set. OPENWEBUI=false: no endpoint, no
+  WebUI as a connection. That asks for an Open WebUI admin API key
+  unless OPENWEBUI_ADMIN_TOKEN is set. OPENWEBUI=false: no endpoint, no
   registration; a --reconfigure keeps the recorded choice (off for a CT made
   before the endpoint existed). OPENWEBUI_PORT (read from the router),
   TASK_MODEL=fast (router model for Open WebUI titles and tags; blank leaves
@@ -194,7 +194,7 @@ ONBOOT=${ONBOOT:-1}
 NAMESERVER=${NAMESERVER:-}
 VLAN_TAG=${VLAN_TAG:-}
 DSH_ROUTER_FIREWALL=${DSH_ROUTER_FIREWALL:-true}
-DEFAULT_DSH_VERSION=0.2.1-rc.5
+DEFAULT_DSH_VERSION=0.3.0-rc.4
 # DeepSeek settings: DSH_* or the installer's DEEPSEEK_HARNESS_* names. Unset
 # ones keep the CT's recorded value on a reconfigure, else take the default.
 declare -A dsh_default=([MODEL]=auto [CONTEXT_WINDOW]=auto [MAX_TOKENS]=8192 [VERSION]=$DEFAULT_DSH_VERSION [PORT]=3080)
@@ -309,7 +309,7 @@ if [[ $mode != integrate ]]; then
   valid_access() { valid_cidr "$1" || [[ -z $1 && $mode == reconfigure && $dry_run == 1 ]]; }
   pve_ask DSH_ACCESS_CIDR 'Web UI allowed from (IPv4 CIDR)' "$access_default" valid_access 'Use a.b.c.d/nn, e.g. your LAN.'
   pve_ask DSH_VERSION 'DeepSeek npm release' "$(recorded_or DSH_VERSION "${dsh_default[VERSION]}")" valid_version \
-    'Use an exact npm version (e.g. 0.2.1-rc.5) or latest.'
+    'Use an exact npm version (e.g. 0.3.0-rc.4) or latest.'
   if [[ $DSH_VERSION != "$DEFAULT_DSH_VERSION" && -n $recorded ]]; then
     note "This target is tested with $DEFAULT_DSH_VERSION; answer $DEFAULT_DSH_VERSION to move to it."
   fi
@@ -604,8 +604,8 @@ fi
 ROUTER_URL="http://$router_ip:$router_port"
 DSH_IP=${IP_CIDR%/*}
 
-# webui_admin_token: check Open WebUI on the router and take the admin key or
-# JWT into a 0600 file in the stage (never argv), before anything is changed.
+# webui_admin_token: check Open WebUI on the router and take the admin key
+# into a 0600 file in the stage (never argv), before anything is changed.
 webui_admin_token() {
   local admin_token webui_version
   [[ $OPENWEBUI == true ]] && (( ! dry_run )) || return 0
@@ -615,12 +615,12 @@ webui_admin_token() {
   note "Verified Open WebUI ${webui_version//[$'\r\n']/} on router CT $ROUTER_CT_ID."
   admin_token=$saved_admin_token
   if [[ -z $admin_token ]]; then
-    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key or JWT for unattended use (or OPENWEBUI=false).'
+    [[ -t 0 ]] || die 'Set OPENWEBUI_ADMIN_TOKEN to an Open WebUI admin API key for unattended use (or OPENWEBUI=false).'
     printf '\n== Open WebUI ==\n' >&2
-    read -r -s -p '  Open WebUI admin API key or JWT (not shown): ' admin_token
+    read -r -s -p '  Open WebUI admin API key (not shown): ' admin_token
     printf '\n' >&2
   fi
-  [[ -n $admin_token ]] || die 'An Open WebUI admin API key or JWT is required.'
+  [[ -n $admin_token ]] || die 'An Open WebUI admin API key is required.'
   printf '%s\n' "$admin_token" > "$stage/admin-token"
 }
 # register_webui: add (or update) the chat endpoint as an OpenAI connection in

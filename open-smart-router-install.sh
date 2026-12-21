@@ -57,7 +57,7 @@ OPENWEBUI_PORT="${OPENWEBUI_PORT:-8080}"
 # release, or to latest for the newest one. Change it later on a running
 # container with:
 #   manage-model-servers set-webui-version <version|latest> --apply
-OPENWEBUI_VERSION="${OPENWEBUI_VERSION:-0.13.4}"
+OPENWEBUI_VERSION="${OPENWEBUI_VERSION:-0.14.3}"
 OPENWEBUI_PY_VERSION="${OPENWEBUI_PY_VERSION:-3.12}"
 OPENWEBUI_PY_DIR="${OPENWEBUI_PY_DIR:-/opt/python}"
 TEMPLATE_STORAGE_EXPLICIT="${TEMPLATE_STORAGE+x}"
@@ -256,7 +256,7 @@ if rows:
     print("  fallbacks:")
     print("\n".join(rows))
 # Tiers with a Kindi deployment: no retry after a timeout, one after a 429.
-# LiteLLM 1.75 does not read InternalServerErrorRetries, so the router caps the
+# (LiteLLM 1.75 ignored InternalServerErrorRetries), and the router caps the
 # other errors for those tiers with x-litellm-num-retries: 1.
 rows = []
 for name, sig in tiers:
@@ -2674,8 +2674,8 @@ target_drafting_settings() {
     basalt) echo BASALT_MTP BASALT_DRAFTER ;;
     basalt-ada) echo BASALT_ADA_MTP BASALT_ADA_DRAFTER ;;
     llamacpp) echo LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL ;;
-    colibri) echo COLIBRI_MTP ;;
-    avalon) echo AVALON_MTP ;;
+    colibri) echo COLIBRI_MTP COLIBRI_DRAFTER ;;
+    avalon) echo AVALON_MTP AVALON_DRAFTER ;;
     maya) echo MAYA_DRAFT ;;
     kindi) echo KINDI_SPEC ;;
     xolotl) echo XOLOTL_DSPARK ;;
@@ -4333,8 +4333,9 @@ SECRETS_STAGE="${STAGE_DIR}/secrets.env"
 # same key as its OpenAI connection key (it persists it on first start).
 [[ -n "$ROUTER_API_KEY" ]] || ROUTER_API_KEY="$(generate_api_key)"
 ( umask 077
-  printf 'GITEA_DEPLOY_TOKEN=%s\nMATTERMOST_WEBHOOK_URL=%s\nROUTER_API_KEY=%s\nOPENAI_API_KEYS=%s\n' \
+  printf 'GITEA_DEPLOY_TOKEN=%s\nMATTERMOST_WEBHOOK_URL=%s\nROUTER_API_KEY=%s\nOPENAI_API_KEYS=%s\nLITELLM_MASTER_KEY=sk-%s\n' \
     "$GITEA_DEPLOY_TOKEN" "$MATTERMOST_WEBHOOK_URL" "$ROUTER_API_KEY" "$ROUTER_API_KEY" \
+    "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
     > "$SECRETS_STAGE" )
 # Keep one copy of the token in memory for the seeding + clone steps below,
 # then clear the original.
@@ -4479,6 +4480,9 @@ def _number(value) -> str:
 # optional subscription gateway.
 LITELLM_BASE = os.getenv("LITELLM_BASE_URL", "http://127.0.0.1:4000").rstrip("/")
 LITELLM_URL = os.getenv("LITELLM_URL", f"{LITELLM_BASE}/v1/chat/completions")
+# LiteLLM refuses to start without a master key. manage-model-servers makes one
+# in secrets.env, which both units load; only the router needs it.
+LITELLM_KEY = os.getenv("LITELLM_MASTER_KEY", "").strip()
 
 # Optional newer LiteLLM gateway for per-client subscription logins. The
 # built-in pinned LiteLLM remains the local/API-key path.
@@ -4716,6 +4720,8 @@ _DEFAULTS = {
         "hy4-flash-sq-64": "220B",
         "hy4-flash-sq-96": "220B",
         "hy4-flash-sq-128": "220B",
+        "nemochonk-ultra": "95B",
+        "nemochonk-compact": "95B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -6492,6 +6498,16 @@ def _forward_headers(request: Request, drop_auth: bool = False) -> dict:
     return headers
 
 
+def _litellm_headers(request: Request) -> dict:
+    """Request headers for the local LiteLLM: its own key in place of the
+    caller's, also where LiteLLM would prefer a key header of its own."""
+    headers = {k: v for k, v in _forward_headers(request, drop_auth=True).items()
+               if k.lower() != "x-litellm-api-key"}
+    if LITELLM_KEY:
+        headers["Authorization"] = f"Bearer {LITELLM_KEY}"
+    return headers
+
+
 async def _proxy_subscription(request: Request) -> Response:
     if not SUBSCRIPTION_GATEWAY_BASE:
         return _error(503, "Subscription gateway is not configured.",
@@ -7004,7 +7020,7 @@ async def route_chat_completion(request: Request):
     if requested in CLOUD_MODELS:
         log.info("route explicit cloud model=%s", requested)
         return await _stream_upstream(
-            "POST", LITELLM_URL, _forward_headers(request, drop_auth=True),
+            "POST", LITELLM_URL, _litellm_headers(request),
             json_body=body,
             extra_headers={"X-Router-Mode": "cloud", "X-Router-Model": requested},
         )
@@ -7088,10 +7104,10 @@ async def route_chat_completion(request: Request):
     tier = _CLASS_TO_TIER[need["class"]]
     body["model"] = globals()[tier]
     log.info("route class=%s -> LiteLLM %s", need["class"], body["model"])
-    headers = _forward_headers(request, drop_auth=True)
+    headers = _litellm_headers(request)
     if tier_has_kindi(need["class"]):
-        # Kindi asks for one retry at most. LiteLLM 1.75 does not read the
-        # policy's InternalServerErrorRetries, so this request header caps the
+        # Kindi asks for one retry at most. The policy names two errors only
+        # (LiteLLM 1.75 ignored the others), so this request header caps the
         # retries of every error but a timeout (the policy's 0) at one. A
         # client's own retry or timeout header is dropped; the timeout comes
         # from each deployment (Kindi's follows router.ini), and a request-wide
@@ -7180,7 +7196,7 @@ async def list_models(request: Request):
         # /model/info gives the mode for image deployments with arbitrary
         # public names (for example an admin's "art" alias). Both are asked at
         # once, so a slow LiteLLM costs one DISCOVERY_TIMEOUT, not two.
-        forward = _forward_headers(request, drop_auth=True)
+        forward = _litellm_headers(request)
         response, details = await asyncio.gather(
             http_client().get(f"{LITELLM_BASE}/v1/models", headers=forward, timeout=DISCOVERY_TIMEOUT),
             http_client().get(f"{LITELLM_BASE}/model/info", headers=forward, timeout=DISCOVERY_TIMEOUT),
@@ -7442,7 +7458,7 @@ async def route_image_generation(request: Request):
         # Cloud models only when named; any other name is LiteLLM's to answer.
         mode = "cloud" if requested in CLOUD_MODELS else "litellm"
         return await _stream_upstream(
-            "POST", f"{LITELLM_BASE}/v1/images/generations", _forward_headers(request, drop_auth=True),
+            "POST", f"{LITELLM_BASE}/v1/images/generations", _litellm_headers(request),
             content=raw, read_timeout=IMAGE_READ_TIMEOUT,
             extra_headers={"X-Router-Mode": mode, **({"X-Router-Model": requested} if mode == "cloud" else {})})
     prompt = body.get("prompt")
@@ -7519,7 +7535,7 @@ async def proxy_openai(path: str, request: Request):
         url = f"{url}?{request.url.query}"
     raw = await request.body()
     return await _stream_upstream(
-        request.method, url, _forward_headers(request, drop_auth=True),
+        request.method, url, _litellm_headers(request),
         content=raw or None
     )
 
@@ -8334,7 +8350,7 @@ cat > "${REPO_DIR}/services/litellm-proxy/requirements.txt" <<'REQEOF'
 #   uv pip compile requirements.txt --generate-hashes --python-version 3.13 \
 #     --python-platform x86_64-unknown-linux-gnu -o requirements.lock
 # Never move to 1.82.7 or 1.82.8: both were malicious uploads (March 2026).
-litellm[proxy]==1.75.5.post1
+litellm[proxy]==1.114.2
 REQEOF
 
 cat > "${REPO_DIR}/services/osr-monitor/requirements.txt" <<'REQEOF'
@@ -8618,6 +8634,8 @@ deepseek-v4-flash-ud-iq2_xxs = 284B
 hy4-flash-sq-64 = 220B
 hy4-flash-sq-96 = 220B
 hy4-flash-sq-128 = 220B
+nemochonk-ultra = 95B
+nemochonk-compact = 95B
 INIEOF
 
 cat > "${REPO_DIR}/services/osr-monitor/monitor.ini" <<'INIEOF'
@@ -9030,7 +9048,7 @@ Examples (one or more for every command and option):
 
   Maintenance
     manage-model-servers.sh set-webui-version
-    manage-model-servers.sh set-webui-version 0.13.4 --apply
+    manage-model-servers.sh set-webui-version 0.14.3 --apply
     manage-model-servers.sh set-webui-version latest --apply
     manage-model-servers.sh clear-lock
     manage-model-servers.sh clear-lock --force
@@ -9223,7 +9241,7 @@ detect_server_kind() {
       # tells it apart. Its Qwen3.8-Flash-Next families answer exactly like
       # Strata, and Qwen3.6-35B-A3B has the id Strata's own qwen36-strata
       # gives it: those are registered as polystrata:// by name.
-      if [[ "$body" =~ \"model\"[[:space:]]*:[[:space:]]*\"(glm-5\.3-flash|deepseek-v4-flash|lfm2\.5-24b-a2b|inkling-2-mini|flint-40b-a2\.5b|kolibri-1|groot-19b-a3b-[0-9]+|clover-35b-a3b-preview|ornith-1\.5-35b-a3b|gemma-4-26b-a4b|tiel-coder-35b-a3b|minicpm-v-4\.7-35b-a3b|ornith-1\.5-122b|qwen3\.8-flash-next-gyro|qwen3\.8-flash-next-nvfp4)- ]]; then
+      if [[ "$body" =~ \"model\"[[:space:]]*:[[:space:]]*\"(glm-5\.3-flash|deepseek-v4-flash|lfm2\.5-24b-a2b|inkling-2-mini|flint-40b-a2\.5b|kolibri-1|groot-19b-a3b-[0-9]+|clover-35b-a3b-preview|ornith-1\.5-35b-a3b|gemma-4-26b-a4b|tiel-coder-35b-a3b|minicpm-v-4\.7-35b-a3b|swift-qwen4-35b-a3b-gsq-rco|ornith-1\.5-122b|qwen3\.8-flash-next-gyro|qwen3\.8-flash-next-nvfp4)- ]]; then
         echo polystrata; return 0
       fi
       # Xolotl serves through Strata's server; its DeepSeek-V4 engine (a model
@@ -9343,7 +9361,7 @@ resolve_server() {
 # Keys that must never be written to the version-controlled env file.
 secret_keys() {
   local k
-  printf '%s\n' GITEA_DEPLOY_TOKEN MATTERMOST_WEBHOOK_URL ROUTER_API_KEY OPENAI_API_KEYS \
+  printf '%s\n' GITEA_DEPLOY_TOKEN MATTERMOST_WEBHOOK_URL ROUTER_API_KEY OPENAI_API_KEYS LITELLM_MASTER_KEY \
     OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY FREELLMAPI_API_KEY
   for k in $(server_kinds); do kind_field "$k" key; done
 }
@@ -9442,6 +9460,15 @@ migrate_secrets() {
     note "  They may still be in the repo's git history. Rotate any exposed"
     note "  provider API keys, deploy tokens or webhooks if the repo was pushed."
   fi
+}
+
+# ensure_litellm_key: LiteLLM refuses to start without a master key. Make one in
+# the secrets file, which its unit and the router's load; the router sends it.
+ensure_litellm_key() {
+  $DRY_RUN && return 0
+  [[ -z "$(kv_get "$SECRETS_FILE" LITELLM_MASTER_KEY)" ]] || return 0
+  env_set LITELLM_MASTER_KEY "sk-$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  note "Made a key for the local LiteLLM (LITELLM_MASTER_KEY in ${SECRETS_FILE})."
 }
 
 # ini_get FILE SECTION KEY: the value of KEY in [SECTION], or nothing.
@@ -9882,7 +9909,7 @@ if rows:
 # router_settings.model_group_retry_policy for litellm_config.yaml, from the
 # same "<model_name> <signature>" lines. Kindi serves one request at a time and
 # upstream asks for one retry at most: no retry after a timeout (Kindi may
-# still be reading the prompt), one after a 429. LiteLLM 1.75 does not read
+# still be reading the prompt), one after a 429. LiteLLM 1.75 did not read
 # InternalServerErrorRetries, so the router caps every other error at one retry
 # with x-litellm-num-retries: 1 on requests for these tiers. Policies for other
 # current tiers are kept, block or flow style. The marker lets removal discard
@@ -10837,6 +10864,25 @@ litellm_install() {
   return "$rc"
 }
 
+# Before an upgrade changes the LiteLLM venv: keep the old one beside it, as hard
+# links (pip replaces files, it does not write into them), for a rollback.
+litellm_keep_venv() {
+  local venv="${LITELLM_DIR}/venv"
+  rm -rf -- "${venv}.prev"
+  [[ -x "${venv}/bin/pip" ]] || return 0
+  cp -al -- "$venv" "${venv}.prev" 2>/dev/null || { rm -rf -- "${venv}.prev"; cp -a -- "$venv" "${venv}.prev"; } || {
+    rm -rf -- "${venv}.prev"
+    note "  WARNING: could not keep the previous LiteLLM venv; a rollback cannot restore it."
+  }
+}
+
+# Put the kept venv back; fails when there is none.
+litellm_restore_venv() {
+  local venv="${LITELLM_DIR}/venv"
+  [[ -d "${venv}.prev" ]] || return 1
+  rm -rf -- "$venv" && mv -- "${venv}.prev" "$venv"
+}
+
 # Give everyone read (and traverse/execute where set) access to a venv, and let
 # them traverse its parent. Venvs hold no secrets; the service accounts need this.
 venv_make_readable() {
@@ -11118,7 +11164,7 @@ affected_services() {
     fi
   done < <(apply_map)
   if [[ "$(secrets_fingerprint)" != "$(cat "${ROUTER_DIR}/.secrets.applied" 2>/dev/null)" ]]; then
-    want[osr-router]=1; want[osr-monitor]=1; want[open-webui]=1
+    want[litellm-proxy]=1; want[osr-router]=1; want[osr-monitor]=1; want[open-webui]=1
   fi
   for svc in "${SERVICES[@]}"; do
     systemctl is-active --quiet "${svc}.service" 2>/dev/null || want[$svc]=1
@@ -11367,6 +11413,9 @@ cmd_apply() {
     return 1
   fi
 
+  # An interrupted apply may have left the venv of the one before it.
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
+  ensure_litellm_key
   mapfile -t affected < <(affected_services)
   local budget_before="" budget_after=""
   [[ ! -f "${ROUTER_DIR}/router.ini" ]] ||
@@ -11397,11 +11446,16 @@ cmd_apply() {
   # extra, which crash-loops. Build its own venv before the unit is restarted.
   if ! litellm_venv_ok; then
     echo "LiteLLM venv missing or out of date; installing into ${LITELLM_DIR}/venv..."
+    litellm_keep_venv
     if litellm_install && litellm_venv_ok; then
       echo "  installed litellm $(litellm_installed_version)"
       affected+=(litellm-proxy)
     else
-      note "  WARNING: LiteLLM install failed; litellm-proxy will not start."
+      if litellm_restore_venv; then
+        note "  WARNING: LiteLLM install failed; the previous version was kept."
+      else
+        note "  WARNING: LiteLLM install failed; litellm-proxy will not start."
+      fi
     fi
   fi
 
@@ -11467,6 +11521,11 @@ cmd_apply() {
         systemctl stop "${pair#*=}.service" >/dev/null 2>&1 || true
       done
       restore_runtime "$snapshot"
+      if litellm_restore_venv; then note "  Restored the previous LiteLLM venv."; fi
+      # A router from before LiteLLM had a key does not send one.
+      if ! grep -q LITELLM_MASTER_KEY "${ROUTER_DIR}/router.py" 2>/dev/null; then
+        kv_del "$SECRETS_FILE" LITELLM_MASTER_KEY
+      fi
       # A renamed account is not renamed back: point the restored units at it.
       if $ACCOUNT_RENAMED; then
         sed -i -e "s/^User=${LEGACY_ACCOUNT}\$/User=${SERVICE_USER}/" -e "s/^Group=${LEGACY_ACCOUNT}\$/Group=${SERVICE_USER}/" \
@@ -11492,7 +11551,7 @@ cmd_apply() {
       else
         note "Rolled back the files, but a service is still unhealthy — check it by hand."
       fi
-      note "  The LiteLLM venv is not rolled back. The repo still holds the new config;"
+      note "  The repo still holds the new config;"
       note "  fix it (or git revert) and run apply again."
       return 1
     fi
@@ -11509,6 +11568,7 @@ cmd_apply() {
   else
     echo "No service is affected by this change; nothing restarted."
   fi
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
   secrets_fingerprint > "${ROUTER_DIR}/.secrets.applied"
   sync_metrics_key
   kindi_budget_note "$budget_before" "$budget_after"
@@ -12990,7 +13050,7 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 # Needs no writable path: verified serving with a read-only install tree and
-# an unwritable HOME (litellm[proxy] 1.75.5.post1, no database configured).
+# an unwritable HOME (litellm[proxy] 1.114.2, no database configured).
 RestrictSUIDSGID=true
 LockPersonality=true
 CapabilityBoundingSet=

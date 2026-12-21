@@ -238,6 +238,15 @@ plan COLIBRI_MODEL_ID=none COLIBRI_MTP=off
 has 'COLIBRI_MTP=off'
 reject 'has no drafting switch this target sets' COLIBRI_MODEL_ID=qwen36-35b COLIBRI_MTP=on
 reject 'COLIBRI_MTP must be auto, on or off' COLIBRI_MTP=yes
+# DFlash2: NVIDIA only, and only for a model colibri has a drafter for.
+reject 'COLIBRI_DRAFTER must be auto or dflash2' COLIBRI_DRAFTER=mtp
+reject 'needs drafting on' COLIBRI_DRAFTER=dflash2 COLIBRI_MTP=off
+reject 'needs an NVIDIA GPU' COLIBRI_MODEL_ID=qwen38-27b COLIBRI_BACKEND=cpu COLIBRI_DRAFTER=dflash2
+reject 'colibri has no DFlash2 drafter for' COLIBRI_MODEL_ID=glm-5.2 ROOTFS_GB=500 COLIBRI_DRAFTER=dflash2
+plan COLIBRI_MODEL_ID=qwen38-27b COLIBRI_DRAFTER=dflash2
+has 'COLIBRI_DRAFTER=dflash2'; has 'DFlash2 drafter (3.85 GB from z-lab/Qwen3.8-27B-DFlash2)'
+plan COLIBRI_MODEL_ID=none COLIBRI_DRAFTER=dflash2
+has 'COLIBRI_DRAFTER=dflash2'
 plan COLIBRI_HOST=127.0.0.1 COLIBRI_ALLOWED_HOST=colibri.internal,192.0.2.80 COLIBRI_PORT=11434
 has 'COLIBRI_HOST=127.0.0.1'; has 'COLIBRI_ALLOWED_HOST=colibri.internal\,192.0.2.80'
 has 'COLIBRI_PORT=11434'; has 'host 127.0.0.1, port 11434'

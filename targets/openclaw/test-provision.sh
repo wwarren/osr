@@ -448,7 +448,7 @@ cmp -s "$fake/pushed-283-direct-dispatch.py" "$here/../hermes/direct-dispatch.py
 [[ -z $(secrets_in_argv) ]] || fail "a secret appeared in a command line: $(secrets_in_argv)"
 guest_env=$(< "$fake/guest-env")
 for want in ROUTER_URL=http://192.0.2.80:8000 OPENCLAW_API=true OPENCLAW_DASHBOARD=true OPENCLAW_PORT=18789 KINDI_READ_TIMEOUT_SECONDS=5400 \
-            OPENCLAW_MODEL=auto OPENCLAW_CONTEXT_LENGTH=auto OPENCLAW_NODE_VERSION=24 NVM_VERSION=v0.40.4; do
+            OPENCLAW_MODEL=auto OPENCLAW_CONTEXT_LENGTH=auto OPENCLAW_NODE_VERSION=24 NVM_VERSION=v0.42.0; do
   [[ " $guest_env " == *" $want "* ]] || fail "guest installer not given $want: $guest_env"
 done
 [[ $guest_env != *NVM_INSTALLER_SHA256* ]] || fail 'an unset nvm pin must leave the guest default in force'

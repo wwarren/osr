@@ -38,13 +38,13 @@ Optional: CT_HOSTNAME=polystrata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
           GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
           NVIDIA_DRIVER_VERSION=auto (loaded host driver; or an exact-version check),
           NVIDIA_GUEST_INSTALLER=<host path to matching LXC helper>,
-          POLYSTRATA_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b (tested default),
+          POLYSTRATA_COMMIT=e61f1179faf003a65ed836edb4b111686cdbfe57 (tested default),
           POLYSTRATA_REF=<branch or tag> (explicitly follow it when no commit is set),
           POLYSTRATA_FAMILY=<asked, default qwen> (families.sh: qwen, swift,
                     coder, unsloth, gyro, nvfp4 on the Strata engine; glm,
                     deepseek, lfm25, inkling, flint, kolibri, groot, qwen36,
                     clover, ornith, gemma4, tiel, minicpmv, ornith122,
-                    qwen4, qwen4-gsq on PolyStrata's experimental engine;
+                    qwen4, qwen4-gsq, qwen4-gsq-swift on PolyStrata's experimental engine;
                     hy4-flash on its own engine),
           POLYSTRATA_MODEL=<asked, default the family's in families.sh>,
           POLYSTRATA_CONTEXT=65536, POLYSTRATA_PARALLEL=1 (1 to 8),
@@ -62,7 +62,7 @@ Optional: CT_HOSTNAME=polystrata-target, BRIDGE=vmbr0, CORES=8, MEMORY_MB=65536
                     and skips its download, at the price of speed; on turns it
                     back on), not for hy4-flash,
           POLYSTRATA_DRAFTER=auto (which drafter: auto, mtp, or dflash2 for
-                    qwen, gyro, unsloth, coder, qwen4 and qwen4-gsq; not with
+                    qwen, gyro, unsloth, coder, qwen4, qwen4-gsq, qwen4-gsq-swift; not with
                     POLYSTRATA_MTP=off),
           POLYSTRATA_VISION=no, POLYSTRATA_PORT=8080 (or 11434),
           POLYSTRATA_READY_TIMEOUT=900, POLYSTRATA_ALLOW_NO_KEY=false.
@@ -236,7 +236,7 @@ GPU_GID=${GPU_GID:-44}
 NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION:-auto}
 # Pin an unconfigured install to the source used by the upstream regression
 # test. An explicit ref, or an explicitly empty commit, opts into branch tips.
-POLYSTRATA_DEFAULT_COMMIT=a4ab5f09cbd315d9d5412f80bf35996b9d45ac0b
+POLYSTRATA_DEFAULT_COMMIT=e61f1179faf003a65ed836edb4b111686cdbfe57
 if [[ ! ${POLYSTRATA_COMMIT+x} && ! ${POLYSTRATA_REF+x} ]]; then
     POLYSTRATA_COMMIT=$POLYSTRATA_DEFAULT_COMMIT
 else
