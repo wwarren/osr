@@ -139,6 +139,10 @@ plan BASALT_ADA_MODEL=STQ-16GB BASALT_ADA_ALIAS=qwen4-stq
 has 'BASALT_ADA_MODEL=Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt'
 has 'BASALT_ADA_ALIAS=qwen4-stq'
 # Qwen3.6-35B-A3B adds its architecture to the default build list, and runs on one card.
+plan BASALT_ADA_MODEL=SWIFT-NVFP4
+has 'BASALT_ADA_MODEL=Swift-Qwen4-35B-A3B-NVFP4.basalt'
+has 'BASALT_ADA_HF_REPO=https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-Basalt'
+has 'BASALT_ADA_ALIAS=swift-qwen4-35b-a3b'
 plan BASALT_ADA_MODEL=QWEN36-NVFP4
 has 'BASALT_ADA_MODEL=Qwen3.6-35B-A3B-NVFP4.basalt'
 has 'BASALT_ADA_ALIAS=qwen3.6-35b-a3b'

@@ -105,7 +105,7 @@ basalt_model_experts_mib() {
 # the engine, from its file name; nothing for a name this script does not know.
 basalt_pack_arch() {
     case $1 in
-        Qwen3.8-FN-*|Qwen4-35B-A3B*) echo qwen4exp ;;
+        Qwen3.8-FN-*|Qwen4-35B-A3B*|Swift-Qwen4-35B-A3B*) echo qwen4exp ;;
         DeepSeek-V4.1-Flash*) echo deepseek41 ;;
         Hy4-flash*) echo hy4flash ;;
         Gemma-4-*) echo gemma4 ;;
@@ -170,6 +170,8 @@ basalt_pack_file_gib() {
         DeepSeek-V4.1-Flash-1017-NVFP4.basalt) echo 399; return 0 ;;
         DeepSeek-V4.1-Flash-1017-STQ-1.75bpw-Q8Trunk.basalt) echo 255; return 0 ;;
         DeepSeek-V4.1-Flash-1017-STQ-FullLoopCoda.basalt) echo 279; return 0 ;;
+        Swift-Qwen4-35B-A3B-NVFP4.basalt) echo 33; return 0 ;;
+        Swift-Qwen4-35B-A3B-MXFP8.basalt) echo 58; return 0 ;;
         Hy4-flash-NVFP4.basalt) echo 148; return 0 ;;
         Gemma-4-26B-A4B-it-NVFP4-F8.basalt) echo 18; return 0 ;;
         Gemma-4-31B-it-NVFP4-F8.basalt) echo 25; return 0 ;;

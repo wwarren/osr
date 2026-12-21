@@ -229,6 +229,7 @@ arch_block() { sed -n '/^# BEGIN shared pack architecture$/,/^# END shared pack 
 [[ -n $(arch_block "$here/model-select.sh") && $(arch_block "$here/model-select.sh") == "$(arch_block "$guest")" ]] ||
     { echo 'FAIL the pack architecture block differs between model-select.sh and install-target.sh' >&2; exit 1; }
 for case in 'Qwen3.8-FN-UD-IQ3_XXS.basalt qwen4exp' 'Qwen4-35B-A3B.basalt qwen4exp' \
+            'Swift-Qwen4-35B-A3B-NVFP4.basalt qwen4exp' \
             'DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt deepseek41' 'Hy4-flash-NVFP4.basalt hy4flash' \
             'Hy4-flash-Hybrid-Q5_K-Q4_K.basalt hy4flash' 'Gemma-4-26B-A4B-it-NVFP4-F8.basalt gemma4' \
             'Gemma-4-12B-it-F8.basalt gemma4' 'GLM5.3-Flash-UD-IQ1_S.basalt glm5next' \
@@ -237,6 +238,7 @@ for case in 'Qwen3.8-FN-UD-IQ3_XXS.basalt qwen4exp' 'Qwen4-35B-A3B.basalt qwen4e
 done
 [[ $(basalt_pack_file_gib UD-IQ3_XXS) == 82 && $(basalt_pack_file_gib Qwen3.8-FN-Q8_0.basalt) == 179 &&
    $(basalt_pack_file_gib DeepSeek-V4.1-Flash-1017-NVFP4.basalt) == 399 && $(basalt_pack_file_gib Hy4-flash-NVFP4.basalt) == 148 &&
+   $(basalt_pack_file_gib Swift-Qwen4-35B-A3B-NVFP4.basalt) == 33 &&
    $(basalt_pack_file_gib Gemma-4-31B-it-NVFP4-F8.basalt) == 25 && -z $(basalt_pack_file_gib custom.basalt) ]] ||
     { echo 'FAIL pack file sizes' >&2; exit 1; }
 [[ -n $(shared_block "$here/model-select.sh") && $(shared_block "$here/model-select.sh") == "$(shared_block "$guest")" ]] ||

@@ -41,17 +41,20 @@ card as 12 GB.
 | `STQ-12GB` | `Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt` | 25.6 GiB | 10.5 GiB | 12 GB | same |
 | `STQ-16GB` | `Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt` | 26.6 GiB | 11.4 GiB | 16 GB | same |
 | `NVFP4` | `Qwen4-35B-A3B-NVFP4.basalt` | 32.0 GiB | 16.9 GiB | 20 GB | [jesdga/Qwen4-35B-A3B-Basalt](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) |
+| `SWIFT-NVFP4` | `Swift-Qwen4-35B-A3B-NVFP4.basalt` | 32.0 GiB | 16.9 GiB | 20 GB | [ukisai/Swift-Qwen4-35B-A3B-Basalt](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-Basalt) |
 | `QWEN36-NVFP4` | `Qwen3.6-35B-A3B-NVFP4.basalt` | 21.1 GiB | all on the card | 24 GB | [jesdga/Qwen3.6-35B-A3B-Basalt](https://huggingface.co/jesdga/Qwen3.6-35B-A3B-Basalt) |
 
-The Qwen4 packs are served as `qwen4-35b-a3b`, Qwen3.6 as `qwen3.6-35b-a3b`.
+The Qwen4 packs are served as `qwen4-35b-a3b`, Swift
+(UkisAI's fine-tune, which thinks less before it answers) as
+`swift-qwen4-35b-a3b`, Qwen3.6 as `qwen3.6-35b-a3b`.
 The STQ packs are community per-expert quantizations of the published NVFP4
 pack: smaller, with a lower quality (Basalt-Ada's
 [precision notes](https://github.com/KurrynDev13/Basalt-Ada/blob/main/docs/precision/qwen4-35b-a3b.md#stq-packs)),
 and they run on one card. Experts that do not fit the card stay in pinned RAM.
 The suggestion allows 16 GiB of RAM beyond the pack's routed experts and 30
 GiB of disk beyond its file; it is conservative, not a runtime guarantee. Only
-the Qwen4 packs are suggested; Qwen3.6-35B-A3B, which keeps all its weights on
-one 24 GB card, is chosen by name.
+the Qwen4 packs are suggested; Swift is chosen by name, as is Qwen3.6-35B-A3B, which keeps all its weights on
+one 24 GB card.
 
 `BASALT_ADA_MODEL` presets the choice (a key such as `NVFP4`, or the file
 name), also in unattended runs. A listed pack brings its repository and
@@ -70,7 +73,7 @@ lacks the pack's architecture or a setting the model does not take:
 
 | Architecture (`BASALT_ADA_BUILD_MODELS`) | Packs | `BASALT_ADA_KV` | Streams (`KV_RESIDENT`) | Several requests | Context |
 |---|---|---|---|---|---|
-| `qwen4exp` | `Qwen4-35B-A3B*`, `Qwen3.8-FN-*` | `fp16`, `int8`, `nvfp4`, `k8v4`, `k8v5` | all five | yes | up to 999999 here |
+| `qwen4exp` | `Qwen4-35B-A3B*`, `Swift-Qwen4-*`, `Qwen3.8-FN-*` | `fp16`, `int8`, `nvfp4`, `k8v4`, `k8v5` | all five | yes | up to 999999 here |
 | `qwen35moe` | `Qwen3.6-35B-A3B*` | `fp16`, `int8`, `nvfp4`, `k8v5` | `fp16`, `int8` | yes | 262144; one card |
 | `qwen35` | `Qwen3.8-27B*` | `fp16`, `int8`, `nvfp4`, `k8v5` | `fp16`, `int8` | yes | 262144 |
 | `gemma4` | `Gemma-4-*` | `fp16`, `fp8` | no | yes | 262144; one card |

@@ -206,7 +206,7 @@ SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASAL
 # the engine, from its file name; nothing for a name this script does not know.
 basalt_pack_arch() {
     case $1 in
-        Qwen3.8-FN-*|Qwen4-35B-A3B*) echo qwen4exp ;;
+        Qwen3.8-FN-*|Qwen4-35B-A3B*|Swift-Qwen4-35B-A3B*) echo qwen4exp ;;
         DeepSeek-V4.1-Flash*) echo deepseek41 ;;
         Hy4-flash*) echo hy4flash ;;
         Gemma-4-*) echo gemma4 ;;

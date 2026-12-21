@@ -207,13 +207,14 @@ existing installs are unaffected.
 
 | Model | Build id | Pack (Hugging Face) | KV | Several requests | Context |
 |---|---|---|---|---|---|
+| Swift Qwen4-35B-A3B (UkisAI's fine-tune, shorter thinking) | `qwen4exp` (the default) | [ukisai/Swift-Qwen4-35B-A3B-Basalt](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-Basalt): `Swift-Qwen4-35B-A3B-NVFP4` 34.4 GB (all experts fit a 32 GB card), `-MXFP8` 61.9 GB | as Qwen4-35B-A3B | yes | up to 999999 here |
 | DeepSeek-V4.1-Flash | `deepseek41` | [jesdga/DeepSeek-V4.1-Flash-1017-Basalt](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1017-Basalt): `-UD-IQ1_M` 260 GB, `-UD-IQ2_XXS` 285 GB, `-NVFP4` 428 GB | its own fp8 (`fp16` passes none), `fp8` | yes | up to 999999 here |
 | Hy4-flash | `hy4flash` | [jesdga/Hy4-flash-Basalt](https://huggingface.co/jesdga/Hy4-flash-Basalt): `Hy4-flash-NVFP4.basalt` 158.7 GB | `fp16`, `fp8` | yes | up to 999999 here |
 | Gemma 4 | `gemma4` | [jesdga/Gemma-4-Basalt](https://huggingface.co/jesdga/Gemma-4-Basalt): `Gemma-4-26B-A4B-it-NVFP4-F8` 18.4 GB, `Gemma-4-31B-it-NVFP4-F8` 26.1 GB, `Gemma-4-12B-it-F8` 14.4 GB | `fp16`, `fp8` | yes | up to 262144 |
 | GLM-5.3-Flash | `glm5next` | none: converted from [unsloth/GLM-5.3-Flash-GGUF](https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF) (UD-IQ1_S 93.3 GB) | `fp16` | no (`BASALT_PARALLEL=1`) | the pack's own |
 
 The installer recognises these pack names (`Qwen3.8-FN-*`, `Qwen4-35B-A3B*`,
-`DeepSeek-V4.1-Flash*`, `Hy4-flash*`, `Gemma-4-*`, `GLM5.3-Flash*` and
+`Swift-Qwen4-35B-A3B*`, `DeepSeek-V4.1-Flash*`, `Hy4-flash*`, `Gemma-4-*`, `GLM5.3-Flash*` and
 `GLM-5.3-Flash*`) and refuses, before changing anything, a build list that
 lacks the pack's architecture or a setting the model does not take. KV
 streaming (`BASALT_KV_RESIDENT`) is for the Qwen packs only; `fp8` is for the

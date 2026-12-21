@@ -161,7 +161,9 @@ repos are unsupported. The download follows HTTPS-only redirects into a
 same-directory `.part` file, checks it is non-empty with a `GGUF` header and
 promotes it atomically without overwriting. Inspect or remove a kept `.part`
 before retrying. A URL fetches one file: stage the other parts of a split
-GGUF beside it and point at the first part.
+GGUF beside it and point at the first part. For example, Swift Qwen4-35B-A3B
+(UkisAI's fine-tune) as one 36 GB file, with its MTP layer inside:
+`https://huggingface.co/bartowski/ukisai_Swift-Qwen4-35B-A3B-GGUF/resolve/main/ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf`.
 
 **Model store.** Without `MODEL_PATH`/`MODEL_DIR` the installer lists
 persistent writable mounts: option 1 is `/var/lib/llama-target/models`,

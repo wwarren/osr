@@ -90,6 +90,19 @@ bash /root/ollama-target-deploy/install-target.sh --upgrade      # pinned releas
 OLLAMA_VERSION=v0.35.0 bash /root/ollama-target-deploy/install-target.sh --upgrade
 ```
 
+### Swift Qwen4-35B-A3B
+
+Ollama cannot pull a GGUF split into parts, as UkisAI's own are. Bartowski's
+quantizations of [the model](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B)
+are single files (up to Q6_K); Q4_K_M is 36 GB:
+
+```bash
+ollama pull hf.co/bartowski/ukisai_Swift-Qwen4-35B-A3B-GGUF:Q4_K_M
+```
+
+`OLLAMA_PULL_MODELS` takes the same name. Qwen4 needs Ollama 0.40.21 or newer;
+the pin is.
+
 ### DFlash2 drafting
 
 Ollama drafts per model, so there is no setting on the target: give a GGUF

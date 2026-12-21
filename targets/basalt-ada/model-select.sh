@@ -15,6 +15,7 @@ STQ-8GB|Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt|https://huggingface.co/florian862-
 STQ-12GB|Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt|https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt|qwen4-35b-a3b|256|105|12
 STQ-16GB|Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt|https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt|qwen4-35b-a3b|266|114|16
 NVFP4|Qwen4-35B-A3B-NVFP4.basalt|https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt|qwen4-35b-a3b|321|169|20
+SWIFT-NVFP4|Swift-Qwen4-35B-A3B-NVFP4.basalt|https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-Basalt|swift-qwen4-35b-a3b|321|169|20
 QWEN36-NVFP4|Qwen3.6-35B-A3B-NVFP4.basalt|https://huggingface.co/jesdga/Qwen3.6-35B-A3B-Basalt|qwen3.6-35b-a3b|211|0|24
 PACKS
 }
@@ -141,14 +142,14 @@ basalt_host_available_mib() {
 # experts plus 16 GiB for the server, host buffers and context in RAM, and the
 # file plus 30 GiB for the OS, CUDA, source and build on disk. An unknown card
 # (a dry run, no driver yet) is taken as 12 GB, the common RTX 40 size. Only
-# the Qwen4 packs are suggested; Qwen3.6-35B-A3B is chosen by name. Empty
-# means none fits.
+# the Qwen4 packs are suggested; Swift (a fine-tune) and Qwen3.6-35B-A3B are
+# chosen by name. Empty means none fits.
 basalt_model_recommendation() {
     local vram=${1:-} host_ram=${2:-} ct_ram=$3 disk_gb=$4
     local key file size experts card chosen=''
     [[ $vram =~ ^[0-9]+$ ]] || vram=12000
     while IFS='|' read -r key file _ _ size experts card; do
-        [[ $(basalt_pack_arch "$file") == qwen4exp ]] || continue
+        [[ $file == Qwen4-35B-A3B* ]] || continue
         (( $(basalt_card_mib "$card") <= vram )) || continue
         # Values are in tenths of GiB; compare in MiB to avoid rounding down.
         (( size * 1024 + 300 * 1024 <= disk_gb * 10240 )) || continue

@@ -480,7 +480,7 @@ basalt_pack_experts_mib() {
         Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt) tenths=95 ;;
         Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt) tenths=105 ;;
         Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt) tenths=114 ;;
-        Qwen4-35B-A3B-NVFP4.basalt) tenths=169 ;;
+        Qwen4-35B-A3B-NVFP4.basalt|Swift-Qwen4-35B-A3B-NVFP4.basalt) tenths=169 ;;
         *) return 0 ;;
     esac
     printf '%s\n' "$(( (tenths * 1024 + 9) / 10 ))"
