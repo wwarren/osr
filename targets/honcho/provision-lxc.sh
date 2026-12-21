@@ -124,6 +124,25 @@ choose_from() {
     printf 'Not a valid choice: %s\n' "${answer:-(empty)}" >&2
   done
 }
+# A tier (or auto) is what Honcho should be given: the proxy then takes a usable
+# model from what the router serves at each install, upgrade and reconfigure,
+# where one model's name stops them all once that model is renamed or removed.
+is_tier() { [[ $1 =~ ^(auto|fast|medium|large|xlarge)$ ]]; }
+# suggested_model RECORDED: the tier the CT already uses, else fast.
+suggested_model() { if is_tier "$1"; then printf '%s\n' "$1"; else echo fast; fi; }
+# tier_lines SUGGESTED: the tiers as choose_from lines, SUGGESTED marked.
+tier_lines() {
+  local tier
+  for tier in fast medium large xlarge; do
+    printf '%s\ttier%s\t\n' "$tier" "$([[ $tier != "$1" ]] || printf ', recommended')"
+  done
+}
+# inventory_lists FILE NAME: a server in the inventory serves NAME.
+inventory_lists() {
+  python3 -c 'import json, sys
+names = [str(m.get("name", "")).lower() for m in json.load(open(sys.argv[1], encoding="utf-8")).get("models") or []]
+sys.exit(sys.argv[2].lower() not in names)' "$1" "$2" 2>/dev/null
+}
 # End model choice helpers.
 # Reconfigure guard helper: run before changing either CT's firewall or staging
 # the Open WebUI admin token. The guest repeats the embedding check before its
@@ -155,8 +174,8 @@ Run as root on the Proxmox host. For a new CT, the installer asks for the
 Honcho CT ID and IP/CIDR, router/Open WebUI CT ID and IP, gateway, the chat
 model's context window, the chat model, and optional agent CT IPs. Once the
 router's address is known it reads the router's model inventory (curl to
-/routing/inventory) and lists the chat models Honcho can use, with a
-suggestion. The new CT ID defaults to the cluster's next free ID. Set CT_ID,
+/routing/inventory) and lists the tiers, one of them recommended, and the chat
+models Honcho can use. The new CT ID defaults to the cluster's next free ID. Set CT_ID,
 IP_CIDR, ROUTER_CT_ID, ROUTER_IP, GATEWAY, HONCHO_MODEL and HONCHO_CLIENT_IPS
 to preset these answers.
 Unattended runs require the mandatory values as presets. The admin API token
@@ -168,7 +187,9 @@ loopback chat proxy and its own embedding model: llama.cpp's llama-server,
 built in the CT for its CPU, runs Qwen3-Embedding-0.6B (Q8_0, 1024 dimensions,
 a pinned 639 MB download) on 127.0.0.1:8766. Nothing outside the CT is needed
 for embeddings. The proxy selects a chat model from router inventory and
-contacts model targets directly; HONCHO_MODEL=fast by default. HONCHO_REF
+contacts model targets directly; HONCHO_MODEL=fast by default. A tier (fast,
+medium, large, xlarge) is recommended over one model's name: the proxy then
+picks a usable model again at each upgrade or reconfigure. HONCHO_REF
 (default v3.9.0) may select another upstream tag, main, or a commit. HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
 OpenClaw, DeepSeek Harness, OpenCode) allowed to the API and MCP ports through the
 Proxmox firewall. The router CT is always allowed.
@@ -247,6 +268,7 @@ for name in "${honcho_kept_names[@]}"; do
 done
 honcho_ref_given=${HONCHO_REF+set}
 honcho_model_given=${HONCHO_MODEL:+set}
+honcho_model_set=${HONCHO_MODEL+set}
 HONCHO_MODEL=${HONCHO_MODEL:-}
 HONCHO_REF=${HONCHO_REF:-v3.9.0}
 # Honcho embeds with its own local model; these earlier settings do nothing.
@@ -333,9 +355,15 @@ if [[ -z ${HONCHO_CONTEXT_TOKENS+set} ]]; then
 fi
 choices=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/model_choices.py
 chat_lines=()
+model_recorded=$(recorded_value HONCHO_MODEL)
+# An upgrade takes recorded answers unasked, except a single model the router no
+# longer lists: the run would only wait for it and stop, so it is asked again.
+ask_model=$interactive check_model=false
+if [[ $interactive == false && -z $honcho_model_set && -n $model_recorded ]] &&
+   ! is_tier "$model_recorded" && pve_interactive; then check_model=true; fi
 # The models the router serves, to choose from: read once the router's
 # address is known, and only when the chat model is still to be chosen.
-if [[ $interactive == true && -n $inventory_ip && -z $honcho_model_given ]]; then
+if [[ ( $interactive == true || $check_model == true ) && -n $inventory_ip && -z $honcho_model_given ]]; then
   inventory_file=$(mktemp "${TMPDIR:-/tmp}/honcho-inventory.XXXXXX")
   printf '  Reading the models router CT %s serves (http://%s, /routing/inventory)...\n' "$ROUTER_CT_ID" "$inventory_ip" >&2
   if router_inventory "$ROUTER_CT_ID" "$inventory_ip" > "$inventory_file" &&
@@ -347,26 +375,37 @@ if [[ $interactive == true && -n $inventory_ip && -z $honcho_model_given ]]; the
     [[ $min_context != auto ]] || min_context=32768
     [[ $min_context =~ ^[1-9][0-9]*$ ]] || min_context=131072
     mapfile -t chat_lines < <(python3 "$choices" chat "$inventory_file" "$min_context" 2> "$inventory_file.skipped")
+    if [[ $check_model == true ]] && ! inventory_lists "$inventory_file" "$model_recorded"; then
+      ask_model=true
+      printf "  The router does not list this CT's chat model, %s: its host is down, or the model was renamed or removed.\n" "$model_recorded" >&2
+    fi
   else
     printf '  Could not read the router inventory; enter the model name yourself.\n' >&2
   fi
 fi
-model_recorded=$(recorded_value HONCHO_MODEL)
 if [[ -z $honcho_model_given ]]; then
-  if [[ $interactive == true ]]; then
-    printf '  Chat model: %s tokens of context or more. A tier (fast, medium, large, xlarge) lets the router pick.\n' "${min_context:-${HONCHO_CONTEXT_TOKENS:-131072}}" >&2
+  model_suggested=$(suggested_model "$model_recorded")
+  if [[ $ask_model == true ]]; then
+    printf '  Chat model: %s tokens of context or more. A tier is recommended: a usable model is picked from what the\n' "${min_context:-${HONCHO_CONTEXT_TOKENS:-131072}}" >&2
+    printf '  router serves, again at every upgrade or reconfigure. A model name pins that one model.\n' >&2
+    if [[ -n $model_recorded ]] && ! is_tier "$model_recorded"; then
+      printf '  This CT is pinned to %s: type that name to keep it, or press Enter for the tier.\n' "$model_recorded" >&2
+    fi
     if (( ${#chat_lines[@]} == 0 )) && [[ -s ${inventory_file:-} ]]; then
       printf '  No model in the inventory reports tool support and that much context, so Honcho cannot install yet.\n' >&2
     fi
     [[ ! -s ${inventory_file:-}.skipped ]] || sed 's/^/    /' "$inventory_file.skipped" >&2
     _pve_heading
+    mapfile -t tier_choices < <(tier_lines "$model_suggested")
     HONCHO_MODEL=$(choose_from '  Chat model (number, name or tier)' \
-      "${model_recorded:-$(cut -f1 <<< "${chat_lines[0]:-fast}")}" valid_model_name "${chat_lines[@]}") ||
+      "$model_suggested" valid_model_name "${tier_choices[@]}" "${chat_lines[@]}") ||
       die 'No chat model was chosen.'
     # Forwarded (and recorded) when it changes what the CT runs.
     [[ $HONCHO_MODEL == "$model_recorded" ]] || honcho_model_given='set'
   else
     HONCHO_MODEL=${model_recorded:-fast}
+    is_tier "$HONCHO_MODEL" ||
+      printf '  Note: Honcho is pinned to the model %s. A tier is recommended (HONCHO_MODEL=%s with --reconfigure): an upgrade\n  then picks a usable model by itself instead of stopping when this one is renamed or removed.\n' "$HONCHO_MODEL" "$model_suggested" >&2
   fi
 fi
 [[ -z ${inventory_file:-} ]] || rm -f -- "$inventory_file" "$inventory_file.skipped"

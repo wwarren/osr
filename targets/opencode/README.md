@@ -129,7 +129,7 @@ with only the model `opencode`, setting the task model to `TASK_MODEL` when
 Open WebUI's is unset or points at an agent.
 | Setting | Default | Meaning |
 |---|---|---|
-| `OPENCODE_MODEL` | `auto` | Default model `osr/<this>`: `auto`, a tier or a router model; `auto` ranks and pins tasks as for Hermes |
+| `OPENCODE_MODEL` | `auto` | `auto` is recommended, also over a recorded model on `--reconfigure`. Default model `osr/<this>`: `auto`, a tier or a router model; `auto` ranks and pins tasks as for Hermes |
 | `OPENCODE_CONTEXT_LENGTH` | `auto` | `auto`: each provider model's `limit.context` is what its server serves (65536 where unreported); a model must serve 32768. A number (≥ 32768) pins every model's `limit.context` |
 | `OPENCODE_MAX_TOKENS` | `8192` | `limit.output` per model, at most half the context |
 | `OPENCODE_VERSION` | `2.6.6` | Exact `@opencode/cli` release (2.x or newer), or `latest` |

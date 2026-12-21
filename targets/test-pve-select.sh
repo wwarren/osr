@@ -198,6 +198,26 @@ for d in "$want 2" "Not $want" 'DeepSeek Harness' "x%0A$want" ''; do
 done
 unset -f pct
 
+# pve_ask_model recommends auto over a recorded single model, and never
+# switches one without asking.
+valid_any() { [[ -n $1 ]]; }
+model_case() {  # model_case RECORDED ANSWER [DEFAULT]: the resulting value
+    local MODEL=''
+    pve_ask_model MODEL 'OSR model or tier' "$1" valid_any "${3:-}" <<< "$2" 2>/dev/null
+    printf '%s' "$MODEL"
+}
+[[ $(PVE_INTERACTIVE=true model_case '' '') == auto ]] || die 'a new CT was not offered auto'
+[[ $(PVE_INTERACTIVE=true model_case qwen3:14b '') == auto ]] || die 'Enter kept a recorded single model'
+[[ $(PVE_INTERACTIVE=true model_case qwen3:14b qwen3:14b) == qwen3:14b ]] || die 'a typed model was not kept'
+[[ $(PVE_INTERACTIVE=true model_case large '') == large ]] || die 'a recorded tier was not kept'
+[[ $(PVE_INTERACTIVE=true model_case '' '' fast) == fast ]] || die "the caller's default was not offered"
+[[ $(PVE_INTERACTIVE=true PVE_ACCEPT_DEFAULTS=true model_case qwen3:14b '') == qwen3:14b ]] || die 'an upgrade switched the model'
+[[ $(PVE_INTERACTIVE=false model_case qwen3:14b '') == qwen3:14b ]] || die 'an unattended run switched the model'
+out=$(MODEL=''; PVE_INTERACTIVE=false pve_ask_model MODEL M qwen3:14b valid_any 2>&1)
+[[ $out == *'auto is recommended: set MODEL=auto'* ]] || die "an upgrade did not recommend auto: $out"
+out=$(MODEL=''; pve_section Agent; PVE_INTERACTIVE=true pve_ask_model MODEL M qwen3:14b valid_any 2>&1 <<< '')
+[[ $out == *'type that name to keep it'* && $out == *'M [auto]'* ]] || die "the prompt did not recommend auto: $out"
+
 # pve_ensure_tags adds only the missing tags, keeps the others and their order,
 # and changes nothing when every tag is there.
 pct() {

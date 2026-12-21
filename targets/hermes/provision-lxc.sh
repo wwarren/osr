@@ -581,7 +581,7 @@ fi
 if [[ $mode != integrate ]]; then
   pve_section 'Hermes settings'
   pve_note 'Hermes needs an OSR model that calls tools, with 64000 tokens of context or more.'
-  pve_ask HERMES_MODEL 'OSR model or tier' "$(recorded_or HERMES_MODEL auto)" valid_model
+  pve_ask_model HERMES_MODEL 'OSR model or tier' "$(recorded_or HERMES_MODEL '')" valid_model
   pve_note "Context window: auto follows what each model's server serves (an LM Studio model loaded"
   pve_note 'with 262144 tokens gets 262144); a number pins that window for every model.'
   pve_ask HERMES_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or HERMES_CONTEXT_LENGTH auto)" valid_context \

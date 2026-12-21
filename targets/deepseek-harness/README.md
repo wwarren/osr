@@ -82,7 +82,7 @@ is ever deleted.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `DSH_MODEL` | `auto` | OSR model ID or tier; a concrete tool-capable model gives steadier sessions |
+| `DSH_MODEL` | `auto` | OSR model ID or tier. `auto` is recommended; a model name pins one tool-capable model, and a reconfigure or upgrade stops once OSR no longer lists it |
 | `DSH_CONTEXT_WINDOW` | `auto` | `auto`: what the model's servers serve ([above](#requirements)). A number: the context the model serves; an exact model is checked against every reporting host. At least 32768 with Honcho |
 | `DSH_MAX_TOKENS` | `8192` | Max reply tokens, below the context window |
 | `DSH_VERSION` | `0.3.0-rc.4` | Exact npm release or `latest` |

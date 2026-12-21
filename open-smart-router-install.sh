@@ -1912,6 +1912,8 @@ prompt_target_settings() {
     prompt_until_valid "    Storage" "$storage_var" "${!storage_var:-$STORAGE}" valid_nonempty || return 1
     if [[ $name == honcho ]]; then
       echo "    Honcho's chat model comes from OSR and must support tools and structured output."
+      echo "    A tier (fast, medium, large, xlarge) is recommended: a usable model is picked again at each"
+      echo "    upgrade or reconfigure. A model name pins that one model."
       prompt_until_valid "    Chat model or tier" HONCHO_MODEL "${HONCHO_MODEL:-fast}" valid_honcho_model || return 1
       echo "    Its embedding model needs no answer: Qwen3-Embedding-0.6B runs on llama.cpp in Honcho's CT."
       echo "    Its context window is asked with the model targets' windows, below."
@@ -1925,11 +1927,13 @@ prompt_target_settings() {
       echo "    The dashboard password is generated in the CT; the target's summary says how to read it."
     fi
     if [[ $name == deepseek-harness ]]; then
-      echo "    DeepSeek runs its own tools; choose an OSR model that supports tool calls."
+      echo "    DeepSeek runs its own tools, so its model must support tool calls. auto is recommended;"
+      echo "    a model name pins that one model."
       prompt_until_valid "    Model or tier" DEEPSEEK_HARNESS_MODEL "${DEEPSEEK_HARNESS_MODEL:-auto}" valid_honcho_model || return 1
     fi
     if [[ $name == opencode ]]; then
-      echo "    OpenCode runs its own tools; choose an OSR model that supports tool calls."
+      echo "    OpenCode runs its own tools, so its model must support tool calls. auto is recommended;"
+      echo "    a model name pins that one model."
       prompt_until_valid "    Model or tier" OPENCODE_MODEL "${OPENCODE_MODEL:-auto}" valid_honcho_model || return 1
     fi
     if [[ $name == comfyui ]]; then

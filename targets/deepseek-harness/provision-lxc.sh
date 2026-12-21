@@ -290,8 +290,8 @@ pve_valid_ct_id "$ROUTER_CT_ID" && pve_valid_ct_id "$CT_ID" ||
 honcho_mcp='' honcho_prev_mcp='' ot_prev_url=''
 if [[ $mode != integrate ]]; then
   pve_section 'DeepSeek Harness settings'
-  pve_note 'A concrete OSR model that calls tools gives steadier agent sessions than a tier (auto, fast, ...).'
-  pve_ask DSH_MODEL 'OSR model or tier' "$(recorded_or DSH_MODEL "${dsh_default[MODEL]}")" valid_model
+  pve_note 'DeepSeek Harness needs an OSR model that calls tools.'
+  pve_ask_model DSH_MODEL 'OSR model or tier' "$(recorded_or DSH_MODEL '')" valid_model "${dsh_default[MODEL]}"
   pve_note "Context window: auto takes what the model's servers serve (an LM Studio model loaded with"
   pve_note '262144 tokens gets 262144), read again on every reconfigure; a number pins it.'
   pve_ask DSH_CONTEXT_WINDOW 'Context window (auto, or tokens)' \

@@ -318,6 +318,61 @@ assert_eq "until an answer fits" "qwen3:14b" "$(tail -n1 <<< "$out" | sed 's/.*:
 assert_fail "the end of input is no choice" choose_from Model '' valid_model_name <<< ''
 valid_count() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }
 assert_eq "without a list a number is the value" 1024 "$(choose_from Size '' valid_count <<< '1024' 2>/dev/null)"
+assert_eq "a recorded tier stays the suggestion" large "$(suggested_model large)"
+assert_eq "so does auto" auto "$(suggested_model auto)"
+assert_eq "a recorded model gives way to a tier" fast "$(suggested_model qwen3:14b)"
+assert_eq "as does no record" fast "$(suggested_model '')"
+assert_ok "a served model is found in any case" inventory_lists "$stubs/inventory.json" Qwen3:14B
+assert_fail "a model no server lists is not" inventory_lists "$stubs/inventory.json" gone-model
+describe honcho_recorded_model
+# Reconfigures of a running CT, up to the plan's summary: the confirmation is
+# declined, so nothing is changed. They need root, like the provisioner.
+if [[ $(id -u) == 0 ]]; then
+  rec=$(mktemp -d); cp "$stubs/curl" "$rec/curl"
+  cat > "$rec/pct" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  'status 285') echo 'status: running' ;;
+  'config 285') echo 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.85/24' ;;
+  *proxy.settings*) printf 'ROUTER_URL=http://192.0.2.80:8123\nHONCHO_MODEL=%s\n' "$RECORDED" ;;
+  *ROUTER_PORT*) echo 8123 ;;
+  *ROUTER_API_KEY*) echo sk ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$rec/pct"
+  # reconfigure_with RECORDED ANSWERS [NAME=VALUE...]
+  reconfigure_with() {
+    local recorded=$1 answers=$2; shift 2
+    printf '%b' "$answers" | env PATH="$rec:$PATH" STUBS="$stubs" RECORDED="$recorded" PVE_ETC="$rec" PVE_LXC_DIR="$rec" \
+      CT_ID=285 ROUTER_CT_ID=280 HONCHO_CLIENT_IPS= PVE_INTERACTIVE=true "$@" bash "$provision" --reconfigure 2>&1 || true
+  }
+  auto=(PVE_ACCEPT_DEFAULTS=true)
+  out=$(reconfigure_with qwen3:14b '\nn\n')
+  assert_contains "a reconfigure recommends a tier over the recorded model" "Chat model (number, name or tier) [fast]" "$out"
+  assert_contains "says how to keep the model" "type that name to keep it" "$out"
+  assert_contains "and Enter takes the tier" "Chat model                 fast" "$out"
+  out=$(reconfigure_with qwen3:14b 'qwen3:14b\nn\n')
+  assert_contains "typing the name keeps it" "Chat model                 qwen3:14b" "$out"
+  out=$(reconfigure_with large '\nn\n')
+  assert_contains "a recorded tier is kept by Enter" "Chat model                 large" "$out"
+  assert_contains "and is the one recommended" "3) large  (tier, recommended)" "$out"
+  out=$(reconfigure_with qwen3:14b 'n\n' "${auto[@]}")
+  assert_not_contains "an upgrade does not ask about a model the router lists" "Chat model (number" "$out"
+  assert_contains "it keeps the model" "Chat model                 qwen3:14b" "$out"
+  assert_contains "and recommends a tier" "A tier is recommended (HONCHO_MODEL=fast" "$out"
+  out=$(reconfigure_with gone-model '\nn\n' "${auto[@]}")
+  assert_contains "an upgrade asks when the router no longer lists the model" "does not list this CT's chat model, gone-model" "$out"
+  assert_contains "and Enter takes the tier then" "Chat model                 fast" "$out"
+  out=$(reconfigure_with gone-model '' PVE_INTERACTIVE=false NONINTERACTIVE=true)
+  assert_not_contains "an unattended run never asks" "Chat model (number" "$out"
+  assert_contains "it keeps the recorded model" "Chat model                 gone-model" "$out"
+  out=$(reconfigure_with large 'n\n' "${auto[@]}")
+  assert_not_contains "a tier gets no recommendation" "A tier is recommended" "$out"
+  rm -rf -- "$rec"
+else
+  printf 'SKIP honcho_recorded_model (needs root)\n'
+fi
 describe honcho_interactive_choices
 if command -v script >/dev/null; then
   interactive_env=(CT_ID=285 ROUTER_CT_ID=280 ROUTER_IP=192.0.2.80 GATEWAY=192.0.2.1 IP_CIDR=192.0.2.85/24
@@ -329,11 +384,16 @@ if command -v script >/dev/null; then
   assert_contains "the context window is asked first, with the first-install default" "Context window (auto, tokens, or none) [auto]" "$out"
   assert_contains "and reaches the CT" "HONCHO_CONTEXT_TOKENS=auto" "$out"
   assert_contains "the router's inventory is read once its address is known" "Reading the models router CT 280 serves" "$out"
-  assert_contains "the usable chat model is listed" "1) qwen3:14b  (65536-token context, 14.8B, loaded, on http://192.0.2.90:11434)" "$out"
+  assert_contains "the usable chat model is listed" "5) qwen3:14b  (65536-token context, 14.8B, loaded, on http://192.0.2.90:11434)" "$out"
+  assert_contains "after the tiers, one of them recommended" "1) fast  (tier, recommended)" "$out"
+  assert_contains "which Enter takes, not the best model" "Chat model (number, name or tier) [fast]" "$out"
   assert_contains "the ones the proxy cannot use are named, with the reason" "gemma3:12b (tool support not reported)" "$out"
   assert_not_contains "embedding models are not offered" "nomic-embed-text" "$out"
   assert_not_contains "nor asked for" "Embedding model (" "$out"
-  assert_contains "and the answer reaches the plan" "chat model: qwen3:14b; embedding: qwen3-embedding-0.6b (1024 dimensions) in the Honcho CT" "$out"
+  assert_contains "and the answer reaches the plan" "chat model: fast; embedding: qwen3-embedding-0.6b (1024 dimensions) in the Honcho CT" "$out"
+  out=$(printf '\n5\n' | env "${interactive_env[@]}" STUBS="$stubs" PATH="$PATH" \
+    script -qec "bash $provision --dry-run" /dev/null 2>&1 | tr -d '\r') || true
+  assert_contains "a model can still be chosen by its number" "chat model: qwen3:14b;" "$out"
   # A preset chat model: only the context window is asked.
   out=$(printf '\n' | env "${interactive_env[@]}" STUBS="$stubs" PATH="$PATH" HONCHO_MODEL=large \
     script -qec "bash $provision --dry-run" /dev/null 2>&1 | tr -d '\r') || true

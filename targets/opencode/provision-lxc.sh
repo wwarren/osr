@@ -565,7 +565,7 @@ fi
 if [[ $mode != integrate ]]; then
   pve_section 'OpenCode settings'
   pve_note 'OpenCode needs an OSR model that calls tools, with 32768 tokens of context or more.'
-  pve_ask OPENCODE_MODEL 'OSR model or tier' "$(recorded_or OPENCODE_MODEL auto)" valid_model
+  pve_ask_model OPENCODE_MODEL 'OSR model or tier' "$(recorded_or OPENCODE_MODEL '')" valid_model
   pve_note "Context window: auto follows what each model's server serves (Strata started with 131072"
   pve_note 'tokens gets 131072); a number pins that window for every model.'
   pve_ask OPENCODE_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or OPENCODE_CONTEXT_LENGTH auto)" valid_context \

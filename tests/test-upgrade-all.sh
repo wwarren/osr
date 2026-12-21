@@ -198,6 +198,8 @@ case $cmd in
                   cat "$MOCK/$id.grafana" ;;
             sed)
                 case "$*" in
+                    # An agent's recorded ports: KEY=PORT lines in <id>.ports.
+                    *_PORT=*/settings*) [[ ! -e $MOCK/$id.ports ]] || sed -n "${@: -2:1}" "$MOCK/$id.ports" ;;
                     *service.env*) [[ ! -e $MOCK/$id.port ]] || cat "$MOCK/$id.port" ;;
                     # Open Terminal's recorded Open WebUI access (all or keep).
                     *webui-access*) [[ ! -e $MOCK/$id.access ]] || cat "$MOCK/$id.access" ;;
@@ -597,6 +599,34 @@ after=$(in_tool state_of router 280 | grep '^unit:' | LC_ALL=C sort)
 assert_eq 'so renaming the units in an upgrade loses nothing' "$before" "$after"
 state 280 litellm-proxy open-webui
 assert_not_contains 'neither name active: not reported' 'unit:osr-router' "$(in_tool state_of router 280)"
+
+describe 'servers started from a workspace or by an agent are not checked'
+reset_mock
+listen() { local id=$1 p; shift; for p in "$@"; do echo "ss: LISTEN 0 128 127.0.0.1:$p 0.0.0.0:*"; done >> "$tmp/mock/$id.state"; }
+ports_of() { in_tool state_of "$1" "$2" | sed -n 's/^port://p' | LC_ALL=C sort -n | paste -sd' ' -; }
+conf 283 'ai;ai-tools;osr-target;open-terminal'
+state 283 open-terminal-gateway open-terminal-spawner; listen 283 8000 8123 8888 20000
+assert_eq 'no recorded port: the default gateway port' '22 8000' "$(ports_of open-terminal 283)"
+echo 8123 > "$tmp/mock/283.port"
+assert_eq 'the recorded gateway port, not a workspace server on 8888' '22 8123' "$(ports_of open-terminal 283)"
+state 283 open-terminal-gateway open-terminal-spawner
+assert_eq 'a gateway that stopped listening is still noticed' '22' "$(ports_of open-terminal 283)"
+conf 285 'ai;ai-tools;osr-target;hermes'
+state 285 hermes-gateway; listen 285 8642 8765 8888 9119
+assert_eq "Hermes: its own ports, not a server its agent started" '22 8642 8765 9119' "$(ports_of hermes 285)"
+echo HERMES_API_PORT=8700 > "$tmp/mock/285.ports"; listen 285 8700
+assert_eq 'and its recorded API port' '22 8700 8765 9119' "$(ports_of hermes 285)"
+assert_eq 'an hcom item follows its agent' '22 8700 8765 9119' \
+    "$(in_tool state_of hcom 285 target=hermes | sed -n 's/^port://p' | LC_ALL=C sort -n | paste -sd' ' -)"
+state 286 openclaw-gateway; listen 286 8765 8888 18789
+assert_eq 'OpenClaw' '22 8765 18789' "$(ports_of openclaw 286)"
+state 287 opencode; listen 287 4096 4097 8765 8888
+assert_eq 'OpenCode' '22 4096 4097 8765' "$(ports_of opencode 287)"
+state 288 deepseek-harness; listen 288 3080 3081 8888
+echo DSH_API_PORT=3082 > "$tmp/mock/288.ports"; listen 288 3082
+assert_eq 'DeepSeek Harness' '22 3080 3082' "$(ports_of deepseek-harness 288)"
+state 284 ollama; listen 284 8888 20000 40000
+assert_eq 'other targets: every port below 32768, as before' '22 8888 20000' "$(ports_of ollama 284)"
 
 describe 'hcom checks its bus socket as well as its services'
 reset_mock

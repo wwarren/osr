@@ -224,6 +224,28 @@ pve_ask() {
     printf -v "$variable" '%s' "$default"
 }
 
+# pve_ask_model VAR LABEL RECORDED VALIDATOR [DEFAULT]: an agent's OSR model.
+# DEFAULT (auto) is recommended. A recorded auto or tier stays the suggestion; a
+# recorded single model gives way to DEFAULT when asked, and is kept, with a
+# note, when nothing is asked (an upgrade, an unattended run).
+pve_ask_model() {
+    local variable=$1 label=$2 recorded=$3 validator=$4 default=${5:-auto}
+    [[ -z ${!variable:-} ]] || return 0
+    if pve_asks; then
+        pve_note 'auto is recommended: OSR picks from the models it serves, so a renamed or removed model'
+        pve_note 'does not stop the agent. A model name pins that one model.'
+    fi
+    if [[ $recorded =~ ^(auto|fast|medium|large|xlarge)$ ]]; then
+        default=$recorded
+    elif [[ -n $recorded ]] && pve_asks; then
+        pve_note "This CT is pinned to $recorded: type that name to keep it, or press Enter for $default."
+    elif [[ -n $recorded ]]; then
+        printf 'Note: this CT is pinned to the model %s. auto is recommended: set %s=auto with --reconfigure.\n' "$recorded" "$variable" >&2
+        default=$recorded
+    fi
+    pve_ask "$variable" "$label" "$default" "$validator"
+}
+
 # pve_suggest VAR LABEL SUGGESTION [VALIDATOR] [HINT]: a value that must be
 # chosen (a CT ID, an address, a gateway). SUGGESTION is offered in brackets to
 # a person; an unattended run needs VAR preset and never takes it.

@@ -69,8 +69,10 @@ get both ports (an agent's MCP rule is tagged `# osr-honcho-client-mcp`). See
 
 Leave VRAM for context (roughly 1 GB per extra 8–16k tokens). The default
 `HONCHO_MODEL=fast` is safe: the proxy picks a target reporting tools and
-enough context and records it until the next reconfigure. Set an exact name
-from the router's `/v1/models` to pin one. Suggestions as of 2026-11-03 (from
+enough context and records it until the next reconfigure or upgrade, which picks
+again. A tier (`fast`, `medium`, `large`, `xlarge`) is what every prompt
+recommends. An exact name from the router's `/v1/models` pins one model, and an
+upgrade stops when that model has been renamed or removed. Suggestions as of 2026-11-03 (from
 small published tests and self-reported benchmarks, not of Honcho; check
 current Ollama tags before pulling):
 
@@ -419,11 +421,10 @@ A new install asks for the Honcho CT ID (default: the cluster's next free ID,
 which an unattended run takes), static IP/CIDR, the router CT ID and IP, and
 the gateway; no address is inferred. It then reads the router's
 `/routing/inventory` (key from the router CT on curl's stdin; from inside the
-router CT if its firewall turns the host away) and offers the **chat models**
-the proxy can use (tools and at least `HONCHO_CONTEXT_TOKENS`, 32768 with
+router CT if its firewall turns the host away) and offers the **tiers**, with
+`fast` recommended (Enter), then the **chat models** the proxy can use (tools and at least `HONCHO_CONTEXT_TOKENS`, 32768 with
 `auto`), loaded and larger ones first, naming the excluded ones and
-why. Answer with a number, a name or a tier; with no usable model it suggests
-`fast` and warns. Then optional Hermes, OpenClaw and DeepSeek Harness IPs, the
+why. Answer with a number, a name or a tier; with no usable model it warns. Then optional Hermes, OpenClaw and DeepSeek Harness IPs, the
 Debian 13 template and storage menus, and the admin token (no echo). The router
 IP must be the source address its CT uses to reach Honcho (checked). Presets:
 `CT_ID`, `IP_CIDR`, `ROUTER_CT_ID`, `ROUTER_IP`, `GATEWAY`, `HONCHO_MODEL`,
@@ -435,7 +436,10 @@ also need `OPENWEBUI_ADMIN_TOKEN`. `--dry-run` needs no token but needs
 the router (offering the one it uses), reads Honcho's address from the CT, and
 offers the recorded chat model, context and admitted agents
 (`proxy.settings`, `budgets.env`, firewall) so Enter keeps them (unattended:
-kept). It checks that the CT is running, tagged `honcho` and on the expected
+kept). The exception is a recorded single model: Enter takes the recommended
+tier, and typing the name keeps the model. `tools/upgrade-all.sh` keeps a
+recorded model and recommends a tier in its log; in a terminal it asks when the
+router no longer lists that model. It checks that the CT is running, tagged `honcho` and on the expected
 embedding model before asking for the admin token again.
 
 A reconfigure changes only what it is given: `HONCHO_REF`, `HONCHO_MODEL`,

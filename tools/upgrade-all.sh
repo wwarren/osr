@@ -155,6 +155,17 @@ USAGE
 # Upgrade order of the tagged targets: services the others use first, Honcho
 # before the agents that use it, the broker before hcom, monitoring after the
 # other targets (its reconfigure rediscovers them all).
+# Targets where users or agents have a shell, and can start a server on any port
+# (Jupyter on 8888, say). Restarting the target ends those servers, so only the
+# ports listed here count there: FILE (its settings), then KEY=DEFAULT for a
+# port recorded in FILE, or a fixed port.
+declare -A OWN_PORTS=(
+    [open-terminal]='/etc/open-terminal/service.env OPEN_TERMINAL_PORT=8000'
+    [hermes]='/etc/hermes-target/settings HERMES_API_PORT=8642 8765 9119'
+    [openclaw]='/etc/openclaw-target/settings OPENCLAW_PORT=18789 8765'
+    [opencode]='/etc/opencode-target/settings OPENCODE_PORT=4096 OPENCODE_API_PORT=4097 8765'
+    [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
+)
 TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata
               freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
 MODEL_TARGETS=" llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata "
@@ -787,11 +798,30 @@ up_servers() {
 
 # --- Functional state ----------------------------------------------------------------
 
+# own_ports ID TARGET: the ports TARGET itself listens on in CT ID (OWN_PORTS),
+# or nothing when every port counts.
+own_ports() {
+    local id=$1 file word port
+    local -a words ports=()
+    read -r -a words <<< "${OWN_PORTS[${2:-none}]:-}"
+    (( ${#words[@]} > 0 )) || return 0
+    file=${words[0]}
+    for word in "${words[@]:1}"; do
+        port=${word#*=}
+        if [[ $word == *=* ]]; then
+            word=$(pct exec "$id" -- sed -n "s/^${word%%=*}=//p" "$file" 2>/dev/null </dev/null | tail -n 1 | tr -d '\r')
+            [[ ! $word =~ ^[0-9]+$ ]] || port=$word
+        fi
+        ports+=("$port")
+    done
+    echo "${ports[*]}"
+}
+
 # One line per thing that works: ct:running, unit:<name>, port:<n>,
 # http:<check> and server:<router entry>. Whatever worked before the upgrade
 # must work again afterwards.
 collect_state() {
-    local i=$1 t=${I_TARGET[$1]} id=${I_CT[$1]} units agent
+    local i=$1 t=${I_TARGET[$1]} id=${I_CT[$1]} units agent own=''
     local -a ident
     if ! ct_running "$id"; then echo ct:stopped; return 0; fi
     echo ct:running
@@ -800,15 +830,18 @@ collect_state() {
         agent=$(info_value "$i" target)
         [[ $agent == observer ]] || units+=" ${UNITS[$agent]:-}"
     fi
+    # An hcom item is checked in its agent's CT.
+    if [[ $t == hcom ]]; then own=$(own_ports "$id" "$agent"); else own=$(own_ports "$id" "$t"); fi
     # shellcheck disable=SC2086  # unit names are single words
     pct exec "$id" -- sh -c 'for u in "$@"; do for c in $(echo "$u" | tr = " "); do
             case $c in *.socket|*.service) unit=$c ;; *) unit=$c.service ;; esac
             systemctl is-active --quiet "$unit" 2>/dev/null && { echo "unit:${u%%=*}"; break; }; done; done
         if command -v ss >/dev/null 2>&1; then ss -Hltn 2>/dev/null | sed "s/^/ss: /"; fi' sh $units 2>/dev/null |
         # Ephemeral ports (such as Ollama's per-model runners) come and go by
-        # themselves, and so do Open Terminal's workspaces (20000-29999).
-        awk -v t="$t" '$1 == "ss:" { a = $5; sub(/.*:/, "", a)
-            if (a ~ /^[0-9]+$/ && a + 0 < 32768 && !(t == "open-terminal" && a + 0 >= 20000 && a + 0 <= 29999)) print "port:" a
+        # themselves. With own set, only those ports and the system ports count.
+        awk -v own="$own" 'BEGIN { n = split(own, o, " "); for (k = 1; k <= n; k++) mine[o[k] + 0] = 1 }
+            $1 == "ss:" { a = $5; sub(/.*:/, "", a)
+            if (a ~ /^[0-9]+$/ && a + 0 < 32768 && (n == 0 || a + 0 < 1024 || (a + 0) in mine)) print "port:" a
             next } { print }'
     case $t in
         router|open-webui)
