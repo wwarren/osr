@@ -325,6 +325,7 @@ _DEFAULTS = {
         "qwen3.8-flash-next-iq2_xs": "125B",
         "qwen3.8-flash-next-iq3_xxs": "125B",
         "qwen3.8-flash-next-iq3_s": "125B",
+        "qwen3.8-flash-next-iq4-xs": "125B",  # Basalt's IQ4-XS alias
         "glm-5.3-flash": "321B",        # Project Maya (GLM-5.3-Flash, 321B total)
         "deepseek-v4.1-flash": "552B",  # Xolotl's default id (DeepSeek-V4.1-Flash, 552B total)
         "qwen3.8-flash-next-avalon": "125B",  # Avalon's default alias (Qwen3.8-Flash-Next)

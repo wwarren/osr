@@ -149,6 +149,8 @@ PolyStrata families report no parameter count (Kindi's ids include it). `[model_
 strata = 125B
 qwen3.8-flash-next = 125B
 # ... and its -q2_0, -iq2_xs, -iq3_xxs and -iq3_s quant IDs
+# Basalt's IQ4-XS alias
+qwen3.8-flash-next-iq4-xs = 125B
 qwen3.8-flash-next-avalon = 125B
 glm-5.3-flash = 321B
 deepseek-v4.1-flash = 552B

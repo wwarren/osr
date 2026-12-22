@@ -1132,6 +1132,15 @@ def test_strata_quant_ids_are_sized_but_coder_is_not(monkeypatch, tmp_path):
     assert all(defaults[i] == "125B" for i in ids[:4]) and ids[4] not in defaults
 
 
+def test_basalt_iq4_alias_has_size(monkeypatch, tmp_path):
+    model = "qwen3.8-flash-next-iq4-xs"
+    server = "basalt+http://10.0.0.7:8080"
+    ini = (ROOT / "services/osr-router/router.ini").read_text()
+    assert _sizes_router(monkeypatch, tmp_path, ini, server, [model]) == {model: 125}
+    defaults = load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini"))
+    assert defaults.MODEL_SIZES[model] == "125B"
+
+
 def test_model_sizes_default_without_a_router_ini(monkeypatch, tmp_path):
     router = load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini"))
     assert router.MODEL_SIZES == {"strata": "125B", "qwen3.8-flash-next": "125B",
@@ -1139,6 +1148,7 @@ def test_model_sizes_default_without_a_router_ini(monkeypatch, tmp_path):
                                   "qwen3.8-flash-next-iq2_xs": "125B",
                                   "qwen3.8-flash-next-iq3_xxs": "125B",
                                   "qwen3.8-flash-next-iq3_s": "125B",
+                                  "qwen3.8-flash-next-iq4-xs": "125B",
                                   "glm-5.3-flash": "321B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B",
                                   **COLIBRI_SIZES, **POLYSTRATA_SIZES}
