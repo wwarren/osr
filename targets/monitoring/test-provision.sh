@@ -135,17 +135,17 @@ has 'Use one of --reconfigure and --refresh-targets'
 refuse 'MONITORING_ALLOW_UNFIREWALLED must be true or false' MONITORING_ALLOW_UNFIREWALLED=maybe
 pass 'invalid settings are refused'
 
-# Without the datacenter firewall no CT rule applies: refuse, unless accepted.
+# Without the datacenter firewall no CT rule applies: warn, or refuse when asked to.
 printf '[OPTIONS]\nenable: 0\n' > "$pve/firewall/cluster.fw"
-refuse "The Proxmox datacenter firewall is off" CT_ID=290
-plan MONITORING_ALLOW_UNFIREWALLED=true
+refuse "The Proxmox datacenter firewall is off" MONITORING_ALLOW_UNFIREWALLED=false
+plan
 has 'Warning: The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only 192.0.2.0/24.'
 has '+ create monitoring CT 290'
 rm "$pve/firewall/cluster.fw"
-refuse "has no 'enable: 1'" CT_ID=290
+refuse "has no 'enable: 1'" MONITORING_ALLOW_UNFIREWALLED=false
 out=$(env -i "PATH=$PATH" "${common[@]}" "$bash_bin" "$tool" --refresh-targets --dry-run 2>&1) || fail 'refresh needs no datacenter firewall'
 printf '[OPTIONS]\nenable: 1\n' > "$pve/firewall/cluster.fw"
-pass 'create and reconfigure refuse to run while the datacenter firewall is off (unless accepted); refresh does not care'
+pass 'a datacenter firewall that is off is a warning, or a refusal with MONITORING_ALLOW_UNFIREWALLED=false; refresh does not care'
 
 out=$(printf '\n\n' | env -i "PATH=$PATH" "${common[@]}" PVE_INTERACTIVE=true PVE_CONFIRM=false ROUTER_CT_ID=280 \
   PVE_EXPORTER=true MONITORING_PROBE_FIREWALL=true NTFY_PORT=80 NTFY_TOPIC=osr-alerts "$bash_bin" "$tool" --dry-run 2>&1) ||
@@ -343,6 +343,19 @@ grep -q '"service": "nas"' "$setup/probes.json" || fail 'recorded extra probe lo
 grep -q 'IN ACCEPT -source 10.0.0.0/8 -p tcp -dport 8090 -log nolog # osr-monitoring-web' "$pve/firewall/290.fw" || fail 'access range not changed'
 ! grep -q '192.0.2.0/24 -p tcp -dport 3000' "$pve/firewall/290.fw" || fail 'old access rule kept'
 pass 'a reconfigure keeps the recorded settings and token, and replaces only its own firewall rules'
+
+# The false that earlier installs recorded was their default, not a choice.
+cp "$tmp/ct-recorded" "$tmp/ct-recorded.keep"
+echo MONITORING_ALLOW_UNFIREWALLED=false >> "$tmp/ct-recorded"
+printf '[OPTIONS]\nenable: 0\n' > "$pve/firewall/cluster.fw"
+prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ACCESS_CIDR=10.0.0.0/8 ||
+  fail 'a recorded false refused a reconfigure with the datacenter firewall off'
+if prov CT_ID=290 TEMPLATE= STORAGE= IP_CIDR= GATEWAY= MONITORING_ALLOW_UNFIREWALLED=false; then
+  fail 'false did not refuse a reconfigure'
+fi
+printf '[OPTIONS]\nenable: 1\n' > "$pve/firewall/cluster.fw"
+mv "$tmp/ct-recorded.keep" "$tmp/ct-recorded"
+pass 'a reconfigure ignores a recorded false while the datacenter firewall is off, but not a given one'
 
 : > "$log"
 before=$(cat "$pve/firewall/290.fw")

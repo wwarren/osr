@@ -40,6 +40,8 @@ Settings (environment; defaults shown):
   TEMPERATURE=auto   (false: do not scrape this host's temperature exporter)
   MONITORING_PROBE_FIREWALL=true   add a probe rule (from this CT only, marked
                      "# osr-monitoring-probe") to target CTs whose firewall drops inbound
+  MONITORING_ALLOW_UNFIREWALLED=true   install with a warning while the Proxmox
+                     datacenter firewall is off; false: refuse (for that run only)
   MONITORING_EXTRA_PROBES='name=http://host:port/path name2=tcp://host:port'
   NTFY_PORT=80  NTFY_TOPIC=osr-alerts  NTFY_UPSTREAM_BASE_URL=  (https://ntfy.sh for the iOS app)
   PROMETHEUS_RETENTION=30d  PROMETHEUS_RETENTION_SIZE=8GB  SCRAPE_INTERVAL=30s
@@ -80,6 +82,9 @@ SCRAPE_INTERVAL=${SCRAPE_INTERVAL:-}
 GRAFANA_VERSION=${GRAFANA_VERSION:-}; GRAFANA_KEY_FINGERPRINT=${GRAFANA_KEY_FINGERPRINT:-}
 readonly PVE_TOKEN_USER=osr-monitoring@pve
 PVE_TOKEN_NAME=${PVE_TOKEN_NAME:-}
+# Not recorded: CTs installed while false was the default have a false in their
+# provision.env that nobody chose.
+MONITORING_ALLOW_UNFIREWALLED=${MONITORING_ALLOW_UNFIREWALLED:-true}
 # Host paths, overridable for the tests only.
 PVE_ETC=${PVE_ETC:-/etc/pve}
 PVE_NODES_DIR=${PVE_NODES_DIR:-$PVE_ETC/nodes}
@@ -141,7 +146,7 @@ if [[ $mode != create ]]; then
     # Settings that are not asked keep their recorded value; the asked ones
     # offer it as the default below, so Enter keeps it.
     take_recorded TEMPERATURE MONITORING_EXTRA_PROBES NTFY_UPSTREAM_BASE_URL PROMETHEUS_RETENTION \
-      PROMETHEUS_RETENTION_SIZE SCRAPE_INTERVAL GRAFANA_VERSION PVE_TOKEN_NAME MONITORING_ALLOW_UNFIREWALLED
+      PROMETHEUS_RETENTION_SIZE SCRAPE_INTERVAL GRAFANA_VERSION PVE_TOKEN_NAME
   fi
   [[ -n $IP_CIDR ]] || die "CT $CT_ID has no static IPv4 address in net0."
 else
@@ -204,7 +209,7 @@ pve_ask_yes_no MONITORING_PROBE_FIREWALL 'Add probe rules (from this CT only) to
   "${RECORDED[MONITORING_PROBE_FIREWALL]:-true}"
 valid_bool "$MONITORING_PROBE_FIREWALL" || die 'MONITORING_PROBE_FIREWALL must be true or false.'
 valid_bool "$PVE_ROTATE_TOKEN" || die 'PVE_ROTATE_TOKEN must be true or false.'
-[[ ${MONITORING_ALLOW_UNFIREWALLED:-false} =~ ^(true|false)$ ]] || die 'MONITORING_ALLOW_UNFIREWALLED must be true or false.'
+valid_bool "$MONITORING_ALLOW_UNFIREWALLED" || die 'MONITORING_ALLOW_UNFIREWALLED must be true or false.'
 valid_extra_probes "$MONITORING_EXTRA_PROBES" ||
   die 'MONITORING_EXTRA_PROBES takes space-separated name=http://host:port/path or name=tcp://host:port entries.'
 
@@ -233,10 +238,10 @@ datacenter_firewall_on() {
       "$PVE_FW_DIR/cluster.fw"
 }
 if [[ $mode != refresh ]] && ! datacenter_firewall_on; then
-  if [[ ${MONITORING_ALLOW_UNFIREWALLED:-false} == true ]]; then
-    warn "The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only $MONITORING_ACCESS_CIDR."
+  if [[ $MONITORING_ALLOW_UNFIREWALLED == true ]]; then
+    warn "The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only $MONITORING_ACCESS_CIDR. MONITORING_ALLOW_UNFIREWALLED=false refuses this."
   else
-    die "The Proxmox datacenter firewall is off ($PVE_FW_DIR/cluster.fw has no 'enable: 1'), so the CT's rules would not apply and Grafana and ntfy would answer everyone. Turn it on (Datacenter > Firewall > Options; its management rules keep the web UI and SSH open to the local network), or set MONITORING_ALLOW_UNFIREWALLED=true to accept that."
+    die "The Proxmox datacenter firewall is off ($PVE_FW_DIR/cluster.fw has no 'enable: 1'), so the CT's rules would not apply and Grafana and ntfy would answer everyone. Turn it on (first put your computer's address in an IPSet named management, or you may lose the web UI and SSH; then Datacenter > Firewall > Options), or leave out MONITORING_ALLOW_UNFIREWALLED=false to accept that."
   fi
 fi
 
@@ -537,8 +542,7 @@ if [[ $mode == reconfigure ]]; then
 fi
 printf '%s\n' "MONITORING_ACCESS_CIDR=$MONITORING_ACCESS_CIDR" "ROUTER_CT_ID=$ROUTER_CT_ID" "PVE_EXPORTER=$PVE_EXPORTER" \
   "TEMPERATURE=$TEMPERATURE" "MONITORING_PROBE_FIREWALL=$MONITORING_PROBE_FIREWALL" \
-  "MONITORING_EXTRA_PROBES=$MONITORING_EXTRA_PROBES" \
-  "MONITORING_ALLOW_UNFIREWALLED=${MONITORING_ALLOW_UNFIREWALLED:-false}" > "$stage/provision.env"
+  "MONITORING_EXTRA_PROBES=$MONITORING_EXTRA_PROBES" > "$stage/provision.env"
 push_setup "$stage/probes.json" "$stage"/secrets/*
 for file in "${target_files[@]}"; do
   pct push "$CT_ID" "$here/$file" "/root/osr-monitoring-setup/$file" --perms 0600
