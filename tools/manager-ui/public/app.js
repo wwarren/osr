@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 const TIERS = ['fast', 'medium', 'large', 'xlarge'];
-const KINDS = ['auto', 'ollama', 'lmstudio', 'strata', 'basalt', 'maya', 'xolotl', 'avalon', 'kindi', 'colibri', 'polystrata'];
+const KINDS = ['auto', 'ollama', 'lmstudio', 'strata', 'basalt', 'maya', 'xolotl', 'avalon', 'kindi', 'colibri', 'polystrata', 'magnitude'];
 const FLAG_LABELS = { apply: 'Apply after the change', commit: 'Commit & push', noProbe: 'Skip probe (--no-probe)',
   dryRun: 'Dry run', all: 'Restart every service (--all)' };
 

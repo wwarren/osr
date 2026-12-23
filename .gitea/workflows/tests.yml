@@ -3,7 +3,7 @@
 # image. .github/workflows/tests.yml is the same file, for GitHub Actions;
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
-# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "freellmapi-upstream" and "honcho-upstream" jobs each fetch one pinned commit from
+# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream" and "honcho-upstream" jobs each fetch one pinned commit from
 # GitHub; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
@@ -261,6 +261,33 @@ jobs:
 
       - name: Pinned upstream check
         run: python targets/polystrata/test-pinned-upstream.py "$RUNNER_TEMP/polystrata"
+
+  # Checks targets/magnitude against Magnitude's source at the release it
+  # installs (targets/magnitude/magnitude-release.txt): the model catalog, API
+  # paths, config.json keys and CLI output the target reads, and the pinned
+  # sizes and checksums against that release's own manifest.
+  magnitude-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the pinned Magnitude commit and release manifest
+        run: |
+          pin=$(sed -n 's/^source_commit=//p' targets/magnitude/magnitude-release.txt)
+          version=$(sed -n 's/^version=//p' targets/magnitude/magnitude-release.txt)
+          [[ $pin =~ ^[0-9a-f]{40}$ && $version =~ ^[0-9.]+$ ]]
+          git init -q "$RUNNER_TEMP/magnitude"
+          git -C "$RUNNER_TEMP/magnitude" fetch -q --depth 1 https://github.com/magnitudedev/magnitude.git "$pin"
+          git -C "$RUNNER_TEMP/magnitude" checkout -q FETCH_HEAD
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/magnitude-release.json" \
+            "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev%2Fcli%40${version}/magnitude-release.json"
+
+      - name: Pinned upstream check
+        run: python targets/magnitude/test-pinned-upstream.py "$RUNNER_TEMP/magnitude" "$RUNNER_TEMP/magnitude-release.json"
 
   # Checks the FreeLLMAPI release the target pins (DEFAULT_FREELLMAPI_VERSION,
   # targets/freellmapi/upstream-commit.txt) against its source: the image's

@@ -29,7 +29,7 @@ manage-model-servers add-model xlarge qwen3:235b --apply     # one more model in
 manage-model-servers remove-model xlarge qwen3:235b --apply
 manage-model-servers set-keepalive 2h --apply
 manage-model-servers set-api-key [key|--generate|--off]
-manage-model-servers set-<kind>-token [token|--off]          # lmstudio, strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata
+manage-model-servers set-<kind>-token [token|--off]          # lmstudio, strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude
 manage-model-servers key-status                              # which kinds have a key stored (never the key)
 manage-model-servers set-cloud-key <openai|anthropic|gemini> [key|--off]
 manage-model-servers set-cloud-models <openai|anthropic|gemini> <id[,id...]|--off>
@@ -105,6 +105,9 @@ PolyStrata answers `/health` as Strata does; a model of its own engine
 (`gemma-4-26b-a4b-…`, `deepseek-v4-flash-…`) tells it apart, but a
 Qwen3.8-Flash-Next or Qwen3.6 PolyStrata is detected as Strata, so add it as
 `polystrata://host`.
+Magnitude names itself on its public `/health`. Its API is under `/inference/v1`,
+so its entry is `magnitude+http://host:10100/inference`; `magnitude://host` and a
+detected address are completed to that.
 Set the token before adding a keyed server, so the probe can
 authenticate; a keyed server that cannot identify itself is added as
 `kind://host` (or with `--no-probe`).
@@ -121,6 +124,7 @@ authenticate; a keyed server that cannot identify itself is added as
 | Kindi | 8093 | `set-kindi-token` | `bonsai2-<size>` or `nanbeige-33b-iq3`, sized from the id; one request at a time |
 | PolyStrata | 8080 | `set-polystrata-token` | `<family name>-<size>` ids (`qwen3.6-35b-a3b-ud-q3_k_m`), sized from the id or `[model_sizes]`; its own key, never Strata's |
 | Colibri | 8080 | `set-colibri-token` | `<model>-colibri` ids, sized from the id or `[model_sizes]`; tool calls on every chat engine but Inkling and OLMoE; image and decision models are not offered for chat |
+| Magnitude | 10100 | `set-magnitude-token` | `hf:<owner>/<repo>/<file>.gguf` ids, sized from the id, or by the model's name without repository, shard and quant in `[model_sizes]`; lists every model it holds and loads the one a request names |
 
 ```bash
 manage-model-servers set-maya-token --apply

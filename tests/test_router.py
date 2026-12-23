@@ -1151,7 +1151,7 @@ def test_model_sizes_default_without_a_router_ini(monkeypatch, tmp_path):
                                   "qwen3.8-flash-next-iq4-xs": "125B",
                                   "glm-5.3-flash": "321B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B",
-                                  **COLIBRI_SIZES, **POLYSTRATA_SIZES}
+                                  **COLIBRI_SIZES, **POLYSTRATA_SIZES, **MAGNITUDE_SIZES}
 
 
 # Colibri's ids that name no size, as router.py and router.ini list them.
@@ -1180,6 +1180,11 @@ POLYSTRATA_SIZES = {
     "hy4-flash-sq-64": "220B", "hy4-flash-sq-96": "220B", "hy4-flash-sq-128": "220B",
     "nemochonk-ultra": "95B", "nemochonk-compact": "95B",
 }
+
+
+# Magnitude's models whose name gives no size and that no entry above covers.
+MAGNITUDE_SIZES = {"deepseek-v4.1-flash-1214": "552B", "inkling-2-mini": "26B",
+                   "inkling-2-small": "594B", "nemotron-3.5-bolt-e4b": "7.5B"}
 
 
 def test_polystrata_sizes_are_in_router_ini(monkeypatch, tmp_path):
@@ -1213,7 +1218,7 @@ def test_legacy_per_kind_size_keys_still_apply(monkeypatch, tmp_path):
     assert router.MODEL_SIZES == {"qwen3.8-flash-next": "125B", "my-basalt": "100B", **quants,
                                   "glm-5.3-flash": "300B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B", **COLIBRI_SIZES,
-                                  **POLYSTRATA_SIZES}
+                                  **POLYSTRATA_SIZES, **MAGNITUDE_SIZES}
 
 
 @pytest.mark.parametrize("port", [8080, 11434])
@@ -1497,6 +1502,78 @@ def test_polystrata_discovery_and_dispatch(monkeypatch, model, size):
     assert response.headers["x-router-server"] == polystrata
     assert calls == [("/v1/models", "Bearer polystrata-secret"),
                      ("/v1/chat/completions", "Bearer polystrata-secret")]
+
+
+MAGNITUDE_ID = "hf:unsloth/GLM-5.3-Flash-GGUF/UD-IQ2_XXS/GLM-5.3-Flash-UD-IQ2_XXS-00001-of-00004.gguf"
+
+
+def test_magnitude_discovery_and_dispatch(monkeypatch):
+    """Magnitude's API is under /inference/v1: the path is in its entry. Its
+    model is a GGUF file, sized by its name; tools are what it reports."""
+    magnitude = "magnitude+http://10.0.0.17:10100/inference"
+    calls = []
+
+    def model(name, parameters, modalities=("text",)):
+        return {"id": name, "object": "model", "owned_by": "magnitude", "context_length": 131072,
+                "architecture": {"input_modalities": list(modalities), "output_modalities": ["text"]},
+                "supported_parameters": parameters}
+
+    def handler(request):
+        calls.append((request.url.path, request.headers.get("authorization")))
+        if request.headers.get("authorization") != "Bearer magnitude-secret":
+            return httpx.Response(401, json={"error": {"message": "A Magnitude API key is required"}})
+        if request.url.path == "/inference/v1/models":
+            return httpx.Response(200, json={"object": "list", "data": [
+                model(MAGNITUDE_ID, ["max_tokens", "tools", "tool_choice"], ("text", "image")),
+                model("hf:o/r/Qwen3.5-4B-UD-Q4_K_XL.gguf", ["max_tokens"])]})
+        if request.url.path == "/inference/v1/chat/completions":
+            return streamed(200, {"model": json.loads(request.content)["model"]})
+        return httpx.Response(404)
+
+    router = load_router(monkeypatch, MODEL_SERVERS=magnitude, MAGNITUDE_API_KEY="magnitude-secret",
+                         ROUTER_API_KEY="client-secret")
+    router._HTTP["transport"] = httpx.MockTransport(handler)
+    with TestClient(router.app) as client:
+        models = {e["name"]: e for e in router.INVENTORY["models"]}
+        response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer client-secret"},
+                               json={"model": MAGNITUDE_ID, "messages": [user("hi")], "tools": TOOLS})
+        listed = client.get("/v1/models", headers={"Authorization": "Bearer client-secret"}).json()
+    big, small = models[MAGNITUDE_ID], models["hf:o/r/Qwen3.5-4B-UD-Q4_K_XL.gguf"]
+    assert (big["params_b"], big["tools"], big["is_vision"], big["served_context_length"]) == (321, True, True, 131072)
+    assert (small["params_b"], small["tools"], small["is_vision"]) == (4, False, False)
+    assert MAGNITUDE_ID in [m["id"] for m in listed["data"]]
+    assert response.status_code == 200 and response.json()["model"] == MAGNITUDE_ID
+    assert response.headers["x-router-server"] == magnitude
+    assert ("/inference/v1/chat/completions", "Bearer magnitude-secret") in calls
+    assert all(path.startswith("/inference/v1/") for path, _ in calls)
+
+
+@pytest.mark.parametrize("model, base, size", [
+    (MAGNITUDE_ID, "glm-5.3-flash", 321),
+    ("hf:ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+     "qwen3.8-flash-next", 125),
+    ("hf:magnitudedev/DeepSeek-V4.1-Flash-1214-GGUF/MXFP4/DeepSeek-V4.1-Flash-1214-MXFP4-00001-of-00008.gguf",
+     "deepseek-v4.1-flash-1214", 552),
+    ("hf:magnitudedev/Inkling-2-Small-GGUF/Inkling-2-Small-NVFP4-00001-of-00010.gguf", "inkling-2-small", 594),
+    ("hf:ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf", "inkling-2-mini", 26),
+    ("hf:nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf", "nemotron-3.5-bolt-e4b", 7.5),
+    ("hf:x/y/GLM-5.3-Flash-REAP50-UD-IQ2_XXS.gguf", "glm-5.3-flash-reap50", 0),   # pruned: another model
+    ("hf:unsloth/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "qwen3.6-35b-a3b", 35),
+    ("local:gemma-4-12b-instruct-q8_0:41ad09c2e7f3", "", 12),
+])
+def test_magnitude_ids_are_sized_by_model_name(monkeypatch, model, base, size):
+    router = load_router(monkeypatch)
+    assert router.gguf_base_name(model) == base
+    entry = _openai_listing(router, "magnitude+http://h:10100/inference", [{"id": model}])[model]
+    assert entry["params_b"] == size
+
+
+def test_magnitude_sizes_are_in_router_ini(monkeypatch, tmp_path):
+    ini = (ROOT / "services/osr-router/router.ini").read_text()
+    router = load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini"))
+    for name, size in MAGNITUDE_SIZES.items():
+        assert f"\n{name} = {size}\n" in ini
+        assert router.parse_params_billions(size) > 0
 
 
 @pytest.mark.parametrize("entry, offered, tools", [
@@ -2190,23 +2267,23 @@ def test_tool_kinds_setting(monkeypatch, tmp_path, caplog):
     """A kind left out of tool_kinds is unknown again; a name that is not a
     /v1/models kind is ignored with a warning."""
     ini = (ROOT / "services/osr-router/router.ini").read_text()
-    assert "\ntool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata\n" in ini
+    assert "\ntool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude\n" in ini
     custom = tmp_path / "router.ini"
-    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata",
+    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
                                   "tool_kinds = Avalon, ollama, nonsense"))
     with caplog.at_level("WARNING", logger="router"):
         router = load_router(monkeypatch, ROUTER_INI=str(custom))
     assert router.TOOL_KINDS == {"avalon"}
     assert sorted(r.getMessage() for r in caplog.records if "tool_kinds" in r.getMessage()) == [
-        "ignoring [classification] tool_kinds entry 'nonsense' (use avalon, basalt, colibri, kindi, maya, polystrata, strata, xolotl)",
-        "ignoring [classification] tool_kinds entry 'ollama' (use avalon, basalt, colibri, kindi, maya, polystrata, strata, xolotl)"]
+        "ignoring [classification] tool_kinds entry 'nonsense' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, xolotl)",
+        "ignoring [classification] tool_kinds entry 'ollama' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, xolotl)"]
     assert _openai_listing(router, "avalon+http://h:8080", [{"id": "m"}])["m"]["tools"] is True
     assert _openai_listing(router, "strata+http://h:8080", [{"id": "m"}])["m"]["tools"] is None
-    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata", "tool_kinds ="))
+    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude", "tool_kinds ="))
     assert load_router(monkeypatch, ROUTER_INI=str(custom)).TOOL_KINDS == frozenset()
     # The built-in default matches router.ini, for a router.ini without the line.
     assert load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini")).TOOL_KINDS == {
-        "strata", "basalt", "maya", "xolotl", "avalon", "kindi", "colibri", "polystrata"}
+        "strata", "basalt", "maya", "xolotl", "avalon", "kindi", "colibri", "polystrata", "magnitude"}
 
 
 @pytest.mark.parametrize("body,expected", [

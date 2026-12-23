@@ -39,7 +39,7 @@ for n, line in enumerate(lines):
 print(" ".join(sorted(names)))
 PY
 }
-for target in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata airllm llamacpp ollama comfyui open-terminal; do
+for target in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude airllm llamacpp ollama comfyui open-terminal; do
     listed=$(tables eval "printf '%s\n' \${GUEST_FILES[$target]} | sort | tr '\n' ' '")
     expected=$(pushed_files "$target" | tr ' ' '\n' | sort | tr '\n' ' ')
     assert_eq "$target deploys the provisioner's files" "$expected" "$listed"
@@ -894,6 +894,15 @@ assert_eq 'so the pin is installed' '' "$(grep COMFYUI_ "$tmp/mock/installs.log"
 upstream https://api.github.com/repos/Comfy-Org/ComfyUI/commits/v0.50.0 "$comfy_commit"
 run_tool '' --yes --only comfyui --latest comfyui
 assert_file_contains 'ComfyUI gets the tag and its commit' "INSTALL 157 env COMFYUI_VERSION=v0.50.0 COMFYUI_COMMIT=$comfy_commit bash" "$tmp/mock/installs.log"
+# Magnitude tags its releases @magnitudedev/cli@X.Y.Z, beside its other packages'.
+reset_mock
+conf 287 'ai;ai-model;osr-target;magnitude'; state 287 magnitude
+echo 0.3.40 > "$tmp/mock/287.installed"
+upstream 'https://api.github.com/repos/magnitudedev/magnitude/releases?per_page=50' \
+    '[{"tag_name": "@magnitudedev/pi@9.9.9"}, {"tag_name": "@magnitudedev/cli@99.2.0-alpha.1", "prerelease": true}, {"tag_name": "@magnitudedev/cli@99.1.0"}, {"tag_name": "@magnitudedev/cli@99.0.9"}]'
+run_tool '' --yes --only magnitude --latest magnitude
+assert_contains 'Magnitude: installed, the pin and the latest CLI release' "$(printf '%-18s %-6s %-22s %-22s %s' magnitude 287 0.3.40 "$(sed -n 's/^version=//p' "$ROOT/targets/magnitude/magnitude-release.txt")" 99.1.0)" "$out"
+assert_file_contains 'which its installer gets' 'INSTALL 287 env MAGNITUDE_VERSION=99.1.0 bash /root/magnitude-target-deploy/install-target.sh --upgrade' "$tmp/mock/installs.log"
 # Open WebUI, Honcho, DeepSeek Harness and OpenCode: the chosen release replaces the pin.
 reset_mock
 conf 280 'ai;ai-tools;osr-router;openwebui'; state 280 osr-router open-webui

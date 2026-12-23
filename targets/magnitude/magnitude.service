@@ -1,0 +1,43 @@
+[Unit]
+Description=Magnitude OpenAI-compatible inference API
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=magnitude
+Group=magnitude
+WorkingDirectory=/var/lib/magnitude
+# The release install-target.sh checked and unpacked (root-owned, so the
+# service cannot replace itself). MAGNITUDE_ICN_PATH names the engine unpacked
+# beside it; without it serve downloads one at its first start. Settings and
+# the API key are in /var/lib/magnitude/.magnitude/config.json (0600).
+Environment=HOME=/var/lib/magnitude
+Environment=MAGNITUDE_ICN_PATH=/opt/magnitude/inference/current/installation.json
+ExecStart=/opt/magnitude/cli/current/magnitude serve
+# serve also exits 0 when it wants to be started again.
+Restart=always
+RestartSec=10
+TimeoutStartSec=0
+TimeoutStopSec=120
+# The CT's lxc.prlimit.memlock must allow it too.
+LimitMEMLOCK=infinity
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# Models, settings, compiled kernels and logs. Nothing in /opt is writable.
+ReadWritePaths=/var/lib/magnitude
+PrivateTmp=true
+# A GPU is optional. PrivateDevices stays false so the nodes the CT was given
+# are visible; install-target.sh adds the account to their group.
+PrivateDevices=false
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

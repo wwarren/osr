@@ -53,6 +53,7 @@ CATALOG = {
     "avalon": MODEL_8080,
     "colibri": MODEL_8080,
     "kindi": [("kindi", "http_alive", 8093, "/health", True)],
+    "magnitude": [("magnitude", "http_alive", 10100, "/health", True)],
     "comfyui": [("comfyui", "http_2xx", 8188, "/system_stats", True)],
     "freellmapi": [("freellmapi", "http_2xx", 3001, "/api/ping", True)],
     "gitea": [("gitea", "http_2xx", 3000, "/api/healthz", True)],

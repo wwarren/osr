@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -211,6 +211,8 @@ done
   printf 'colibri-env %s|%s\n' "${COLIBRI_BACKEND:-}" "${GPU_DEVICES:-}" >> "$MOCK_LOG"
 [[ -z ${COLIBRI_MODEL_ID:-} ]] ||
   printf 'colibri-model %s\n' "$COLIBRI_MODEL_ID" >> "$MOCK_LOG"
+[[ -z ${MAGNITUDE_MODEL:-}${MAGNITUDE_BACKEND:-} ]] ||
+  printf 'magnitude-env %s|%s|%s\n' "${MAGNITUDE_MODEL:-}" "${MAGNITUDE_BACKEND:-}" "${GPU_DEVICES:-}" >> "$MOCK_LOG"
 [[ -z ${POLYSTRATA_FAMILY:-}${POLYSTRATA_MODEL:-}${POLYSTRATA_KV:-}${POLYSTRATA_MESSAGE_CACHE:-}${POLYSTRATA_CONTEXT:-}${POLYSTRATA_PARALLEL:-} ]] ||
   printf 'polystrata-env %s|%s|%s|%s|%s|%s\n' "${POLYSTRATA_FAMILY:-}" "${POLYSTRATA_MODEL:-}" "${POLYSTRATA_KV:-}" \
     "${POLYSTRATA_MESSAGE_CACHE:-}" "${POLYSTRATA_CONTEXT:-}" "${POLYSTRATA_PARALLEL:-}" >> "$MOCK_LOG"
@@ -225,8 +227,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-two targets in menu order" \
-  "gitea mattermost ollama airllm kindi colibri llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
+assert_eq "lists the twenty-three targets in menu order" \
+  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -269,6 +271,10 @@ assert_eq "Colibri has its own key kind" colibri "$(target_field colibri key)"
 assert_eq "Colibri router entry template" "colibri+http://@IP@:@PORT@" "$(target_field colibri entry)"
 assert_eq "Colibri uses an NVIDIA, AMD or Intel Arc card when given one" optional:nvidia,amd,intel "$(target_field colibri gpu)"
 assert_eq "Colibri is a model server" model "$(target_field colibri phase)"
+assert_eq "Magnitude has its own key kind" magnitude "$(target_field magnitude key)"
+assert_eq "Magnitude's router entry holds its API path" "magnitude+http://@IP@:@PORT@/inference" "$(target_field magnitude entry)"
+assert_eq "Magnitude uses any vendor's card when given one" optional:nvidia,amd,intel "$(target_field magnitude gpu)"
+assert_eq "Magnitude is a model server" model "$(target_field magnitude phase)"
 assert_eq "PolyStrata has its own key kind" polystrata "$(target_field polystrata key)"
 assert_eq "PolyStrata router entry template" "polystrata+http://@IP@:@PORT@" "$(target_field polystrata entry)"
 assert_eq "PolyStrata needs an NVIDIA GPU" required:nvidia "$(target_field polystrata gpu)"
@@ -306,6 +312,9 @@ assert_eq "Colibri: any of the three vendors when present" "optional|nvidia,amd,
 assert_eq "Colibri COLIBRI_BACKEND=cuda: an NVIDIA card is required" "required|nvidia|" "$(COLIBRI_BACKEND=cuda target_gpu_spec colibri)"
 assert_eq "Colibri COLIBRI_BACKEND=vulkan: an AMD or Intel Arc card" "required|amd,intel|" "$(COLIBRI_BACKEND=vulkan target_gpu_spec colibri)"
 assert_eq "Colibri COLIBRI_BACKEND=cpu: none" "||" "$(COLIBRI_BACKEND=cpu target_gpu_spec colibri)"
+assert_eq "Magnitude: any of the three vendors when present" "optional|nvidia,amd,intel|" "$(target_gpu_spec magnitude)"
+assert_eq "MAGNITUDE_BACKEND=gpu: one is required" "required|nvidia,amd,intel|" "$(MAGNITUDE_BACKEND=gpu target_gpu_spec magnitude)"
+assert_eq "MAGNITUDE_BACKEND=cpu: none" "||" "$(MAGNITUDE_BACKEND=cpu target_gpu_spec magnitude)"
 assert_fail "an unknown target" target_gpu_spec nope
 
 describe target_gpu_need
@@ -532,6 +541,25 @@ unset COLIBRI_ROOTFS_GB
 COLIBRI_MODEL_ID=''; NONINTERACTIVE=true
 prompt_colibri_model </dev/null >/dev/null 2>&1
 assert_eq "unattended setup does not download" '' "$COLIBRI_MODEL_ID"
+describe prompt_magnitude_model
+cp "$HERE/../targets/magnitude/model-select.sh" "$TARGETS_DIR/magnitude/model-select.sh"
+TARGETS=magnitude NONINTERACTIVE=false MAGNITUDE_MODEL='' MAGNITUDE_ROOTFS_GB=100
+prompt_magnitude_model > "$_out" 2>&1 <<< ''
+assert_eq "Enter takes Magnitude's recommendation" auto "$MAGNITUDE_MODEL"
+assert_contains "the catalog is listed" 'qwen3.6-35b-a3b' "$(cat "$_out")"
+assert_contains "a model larger than the disk is marked" 'too large for the disk' "$(cat "$_out")"
+MAGNITUDE_MODEL=''
+prompt_magnitude_model > "$_out" 2>&1 <<< $'glm-5.3-flash\nqwen3.8-27b'
+assert_eq "one that does not fit is asked again" qwen3.8-27b "$MAGNITUDE_MODEL"
+MAGNITUDE_MODEL='' NONINTERACTIVE=true
+prompt_magnitude_model </dev/null >/dev/null 2>&1
+assert_eq "unattended setup does not download" none "$MAGNITUDE_MODEL"
+MAGNITUDE_MODEL=bogus
+assert_fail "a preset that is no model is refused" prompt_magnitude_model
+unset MAGNITUDE_MODEL MAGNITUDE_ROOTFS_GB
+TARGETS=ollama
+assert_ok "nothing is asked without the target" prompt_magnitude_model
+NONINTERACTIVE=true
 describe colibri_image_model
 TARGETS=colibri COLIBRI_MODEL_ID=qwen-image-2.1
 assert_eq "an image model is named by the id the router lists" qwen-image-2.1-colibri "$(colibri_image_model)"
@@ -769,6 +797,12 @@ GPU_RESULT_COLIBRI="declined||||"
 assert_eq "Colibri given no card: the CPU" COLIBRI_BACKEND=cpu "$(target_gpu_env colibri)"
 GPU_RESULT_COLIBRI="absent||||"
 assert_eq "Colibri without a GPU: the CPU" COLIBRI_BACKEND=cpu "$(target_gpu_env colibri)"
+assert_eq "Magnitude gets its NVIDIA card's nodes" \
+  $'GPU_CARD=0000:02:00.0\nGPU_DEVICES=/dev/nvidia2 /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools' \
+  "$(GPU_RESULT_MAGNITUDE='ready|nvidia||2|0000:02:00.0' target_gpu_env magnitude)"
+assert_eq "or its AMD card's render node" $'GPU_CARD=0000:03:00.0\nGPU_DEVICES=/dev/dri/renderD128' \
+  "$(GPU_RESULT_MAGNITUDE='ready|amd|/dev/dri/renderD128||0000:03:00.0' target_gpu_env magnitude)"
+assert_eq "or, given none, the CPU" MAGNITUDE_BACKEND=cpu "$(GPU_RESULT_MAGNITUDE='declined||||' target_gpu_env magnitude)"
 unset GPU_RESULT_COLIBRI
 _gpu_reset
 
@@ -799,6 +833,7 @@ assert_ok "Avalon takes a template" target_needs_template avalon
 assert_ok "Kindi takes a template" target_needs_template kindi
 assert_ok "Colibri takes a template" target_needs_template colibri
 assert_ok "PolyStrata takes a template" target_needs_template polystrata
+assert_ok "Magnitude takes a template" target_needs_template magnitude
 assert_ok "Basalt-Ada takes a template" target_needs_template basalt-ada
 describe valid_basalt_template
 assert_ok "Basalt takes Debian 13" valid_basalt_template local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst
@@ -820,16 +855,16 @@ assert_fail "OpenCode uses the router's" target_needs_template opencode
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 23 bogus "ollama,bogus"; do
+for _sel in 0 24 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
 
 describe normalize_target_selection
-assert_eq "names and numbers, in menu order" "gitea ollama kindi strata hermes" "$(normalize_target_selection 'hermes,3, 8,1,5')"
+assert_eq "names and numbers, in menu order" "gitea ollama kindi strata hermes" "$(normalize_target_selection 'hermes,3, 9,1,5')"
 assert_eq "each target once" ollama "$(normalize_target_selection '3,ollama')"
 assert_eq "none is empty" "" "$(normalize_target_selection none)"
 assert_eq "blank is empty" "" "$(normalize_target_selection '')"
@@ -850,22 +885,23 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'23\n7,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'24\n8,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
-assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
-assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
-assert_contains "PolyStrata follows Strata among the GPU servers" "9) polystrata" "$(sed -n '/GPU required/,$p' "$_out")"
-assert_contains "Basalt-Ada follows Basalt" "11) basalt-ada" "$(sed -n '/GPU required/,$p' "$_out")"
+assert_contains "the menu lists the model servers" "14) xolotl" "$(cat "$_out")"
+assert_contains "Avalon among them" "15) avalon" "$(cat "$_out")"
+assert_contains "PolyStrata follows Strata among the GPU servers" "10) polystrata" "$(sed -n '/GPU required/,$p' "$_out")"
+assert_contains "Basalt-Ada follows Basalt" "12) basalt-ada" "$(sed -n '/GPU required/,$p' "$_out")"
 assert_contains "Kindi with the CPU or optional-GPU servers" "5) kindi" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
 assert_contains "and Colibri" "6) colibri" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
-assert_contains "the menu lists the companions" "16) hermes" "$(cat "$_out")"
-assert_contains "ComfyUI among them" "21) comfyui" "$(cat "$_out")"
-assert_contains "OpenClaw is grouped with agents" "17) openclaw" "$(cat "$_out")"
-assert_contains "DeepSeek Harness has its own menu choice" "18) deepseek-harness" "$(cat "$_out")"
-assert_contains "OpenCode follows the other agents" "19) opencode" "$(cat "$_out")"
-assert_contains "FreeLLMAPI is last, so earlier numbers stay" "22) freellmapi" "$(cat "$_out")"
+assert_contains "and Magnitude" "7) magnitude" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
+assert_contains "the menu lists the companions" "17) hermes" "$(cat "$_out")"
+assert_contains "ComfyUI among them" "22) comfyui" "$(cat "$_out")"
+assert_contains "OpenClaw is grouped with agents" "18) openclaw" "$(cat "$_out")"
+assert_contains "DeepSeek Harness has its own menu choice" "19) deepseek-harness" "$(cat "$_out")"
+assert_contains "OpenCode follows the other agents" "20) opencode" "$(cat "$_out")"
+assert_contains "FreeLLMAPI is last, so earlier numbers stay" "23) freellmapi" "$(cat "$_out")"
 assert_contains "under its own heading" "Cloud gateway (CPU): prompts leave your network; never chosen by auto." "$(cat "$_out")"
-assert_contains "and Open Terminal after them" "20) open-terminal" "$(cat "$_out")"
+assert_contains "and Open Terminal after them" "21) open-terminal" "$(cat "$_out")"
 assert_contains "memory comes before agents" "Memory infrastructure (CPU)" "$(cat "$_out")"
 assert_contains "the GPU model group is explicit" "Model servers (GPU required by default)" "$(cat "$_out")"
 assert_contains "the CPU model group is explicit" "Model servers (CPU or optional GPU)" "$(cat "$_out")"
@@ -1007,6 +1043,18 @@ assert_ok "40 GiB of disk is the floor" valid_colibri_rootfs_gb 40
 assert_ok "and 500 GiB fine" valid_colibri_rootfs_gb 500
 assert_fail "less is refused" valid_colibri_rootfs_gb 20
 
+describe valid_magnitude_template
+assert_ok "Magnitude on Debian 13" valid_magnitude_template local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+assert_fail "not Ubuntu 20.04 (glibc 2.31)" valid_magnitude_template local:vztmpl/ubuntu-20.04-standard_20.04-1_amd64.tar.gz
+
+describe valid_magnitude_memory_mb
+assert_ok "8 GiB of RAM is the floor" valid_magnitude_memory_mb 8192
+assert_fail "less is refused" valid_magnitude_memory_mb 4096
+
+describe valid_magnitude_rootfs_gb
+assert_ok "20 GiB of disk is the floor" valid_magnitude_rootfs_gb 20
+assert_fail "less is refused" valid_magnitude_rootfs_gb 10
+
 describe valid_polystrata_template
 assert_ok "PolyStrata on Debian 13" valid_polystrata_template local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
 assert_ok "PolyStrata on Ubuntu 24.04" valid_polystrata_template local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
@@ -1039,6 +1087,7 @@ assert_eq "Maya on a V100: only CUDA 12 distributions" "ubuntu-24.04 ubuntu-22.0
 assert_eq "Avalon: the Ubuntu releases ROCm supports" "ubuntu-24.04 ubuntu-22.04" "$(gpu_target_template_order avalon)"
 assert_eq "Kindi: Strata's releases, Debian 13 first" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order kindi)"
 assert_eq "Colibri: the same" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order colibri)"
+assert_eq "Magnitude: Debian 13 first, for its Mesa" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order magnitude)"
 assert_eq "PolyStrata: Strata's" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order polystrata)"
 assert_eq "Basalt-Ada: the releases with GCC 13" "debian-13 ubuntu-26.04 ubuntu-24.04" "$(gpu_target_template_order basalt-ada)"
 assert_eq "Basalt: Debian 13 and Ubuntu 26.04 only" "debian-13 ubuntu-26.04" "$(gpu_target_template_order basalt)"
@@ -1460,8 +1509,12 @@ KINDI_IP_CIDR=192.0.2.95/24
 assert_eq "Kindi on its own port" kindi+http://192.0.2.95:8093 "$(target_server_entry kindi)"
 assert_eq "or KINDI_PORT" kindi+http://192.0.2.95:8100 "$(KINDI_PORT=8100 target_server_entry kindi)"
 unset KINDI_IP_CIDR
+MAGNITUDE_IP_CIDR=192.0.2.96/24
+assert_eq "Magnitude on its own port, with its API path" magnitude+http://192.0.2.96:10100/inference "$(target_server_entry magnitude)"
+unset MAGNITUDE_IP_CIDR
 
 describe target_default_port
+assert_eq "Magnitude keeps its own 10100" 10100 "$(target_default_port magnitude)"
 assert_eq "Kindi keeps its own 8093" 8093 "$(target_default_port kindi)"
 assert_eq "Colibri uses 8080 like the other Strata-style targets" 8080 "$(target_default_port colibri)"
 assert_eq "the other Strata-style targets 8080" 8080 "$(target_default_port avalon)"
@@ -2231,6 +2284,7 @@ assert_eq "Strata's drafting settings" "STRATA_MTP STRATA_DRAFTER" "$(target_dra
 assert_eq "PolyStrata's drafting settings" "POLYSTRATA_MTP POLYSTRATA_DRAFTER" "$(target_drafting_settings polystrata)"
 assert_eq "Basalt-Ada's drafting settings" "BASALT_ADA_MTP BASALT_ADA_DRAFTER" "$(target_drafting_settings basalt-ada)"
 assert_eq "llama.cpp's include the draft model" "LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL" "$(target_drafting_settings llamacpp)"
+assert_eq "Magnitude's drafting setting" MAGNITUDE_DRAFTER "$(target_drafting_settings magnitude)"
 assert_eq "Colibri's drafting settings" "COLIBRI_MTP COLIBRI_DRAFTER" "$(target_drafting_settings colibri)"
 assert_eq "Avalon's drafting settings" "AVALON_MTP AVALON_DRAFTER" "$(target_drafting_settings avalon)"
 assert_eq "Maya's drafter setting" "MAYA_DRAFT" "$(target_drafting_settings maya)"
@@ -2341,6 +2395,20 @@ COLIBRI_MODEL_ID=''
 mock_reset_log
 run_target_provisioner colibri
 assert_contains "a declined download reaches it as none, so it is not suggested again" 'colibri-model none' "$(mock_calls)"
+MAGNITUDE_CT_ID=925 MAGNITUDE_IP_CIDR=192.0.2.105/24 MAGNITUDE_STORAGE=gpu-store
+MAGNITUDE_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+MAGNITUDE_MEMORY_MB=98304 MAGNITUDE_ROOTFS_GB=600 MAGNITUDE_MODEL=auto
+GPU_RESULT_MAGNITUDE="ready|amd|/dev/dri/renderD128||0000:03:00.0"
+mock_reset_log
+run_target_provisioner magnitude
+assert_contains "Magnitude gets its model and card" "magnitude-env auto||/dev/dri/renderD128" "$(mock_calls)"
+assert_contains "and its RAM" "memory-env 98304" "$(mock_calls)"
+assert_contains "and its disk" "|600|" "$(mock_calls)"
+MAGNITUDE_MODEL='' GPU_RESULT_MAGNITUDE="declined||||"
+mock_reset_log
+run_target_provisioner magnitude
+assert_contains "without a choice or a card: none, on the CPU" "magnitude-env none|cpu|" "$(mock_calls)"
+unset MAGNITUDE_CT_ID MAGNITUDE_IP_CIDR MAGNITUDE_STORAGE MAGNITUDE_TEMPLATE MAGNITUDE_MEMORY_MB MAGNITUDE_ROOTFS_GB MAGNITUDE_MODEL GPU_RESULT_MAGNITUDE
 assert_not_contains "no drafting setting is invented" "drafting-env" "$(mock_calls)"
 declare +x COLIBRI_MTP=off LLAMA_MTP=on
 mock_reset_log
@@ -2946,6 +3014,8 @@ assert_eq "url passes through"           "http://h:1"            "$(normalize_ol
 assert_eq "trailing slash stripped"      "http://h:1"            "$(normalize_ollama_url http://h:1/)"
 assert_eq "hostname gets default port"   "http://ollama1.lan:11434" "$(normalize_ollama_url ollama1.lan)"
 assert_eq "https preserved"              "https://h:8443"        "$(normalize_ollama_url https://h:8443)"
+assert_eq "magnitude:// gets its port and API path" "magnitude+http://h:10100/inference" "$(normalize_ollama_url magnitude://h)"
+assert_eq "a stored Magnitude entry passes through" "magnitude+http://h:10100/inference" "$(normalize_ollama_url magnitude+http://h:10100/inference)"
 assert_eq "lmstudio:// gets LM Studio's port" "lmstudio+http://h:1234" "$(normalize_ollama_url lmstudio://h)"
 assert_eq "lmstudio:// keeps an explicit port" "lmstudio+http://h:4321" "$(normalize_ollama_url lmstudio://h:4321)"
 assert_eq "lmstudio+http passes through"     "lmstudio+http://h:1234" "$(normalize_ollama_url lmstudio+http://h:1234/)"

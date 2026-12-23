@@ -763,6 +763,25 @@ polystrata_health qwen3.8-flash-next-iq2_xs
 assert_eq "a Qwen3.8-Flash-Next PolyStrata answers as Strata" strata "$(detect_server_kind http://h:8080)"
 assert_eq "polystrata:// names it, on 8080" "polystrata+http://h:8080" "$(normalize_addr polystrata://h)"
 assert_eq "polystrata:// keeps an explicit port" "polystrata+http://h:11434" "$(normalize_addr polystrata://h:11434)"
+# Magnitude names itself on its public /health, at the root; its API is under
+# /inference, which becomes part of the entry.
+mock_script curl <<'EOF3'
+case "$*" in
+  *"http://h:10100/health"*) printf '{"service":"magnitude-acn","version":"0.3.49","state":{"_tag":"Ready"}}';;
+  *) exit 22;;
+esac
+EOF3
+mock_reset_log
+assert_eq "Magnitude is identified" magnitude "$(detect_server_kind http://h:10100)"
+assert_eq "and by its API's URL" magnitude "$(detect_server_kind http://h:10100/inference)"
+assert_not_contains "Magnitude detection sends no key" "-H @" "$(mock_calls)"
+assert_eq "a bare address finds it on 10100" "magnitude+http://h:10100/inference" "$(SERVER_TYPE=auto resolve_server h)"
+assert_eq "magnitude:// gets the port and path" "magnitude+http://h:10100/inference" "$(normalize_addr magnitude://h)"
+assert_eq "magnitude:// keeps an explicit port" "magnitude+http://h:9000/inference" "$(normalize_addr magnitude://h:9000)"
+assert_eq "a URL without a path gets it too" "magnitude+http://h:10100/inference" "$(normalize_addr http://h:10100/ magnitude)"
+assert_eq "a stored entry stays as it is" "magnitude+http://h:10100/inference" "$(normalize_addr magnitude+http://h:10100/inference)"
+assert_eq "as does a path of a proxy's own" "magnitude+https://ai.lan:443/mag" "$(normalize_addr magnitude+https://ai.lan/mag)"
+assert_eq "LiteLLM gets the API's base URL" "http://h:10100/inference/v1" "$(litellm_api_base magnitude+http://h:10100/inference)"
 # A keyed older Strata without a distinguishing public /health response still
 # cannot be identified safely, so such a host has to be named.
 reset_repo
@@ -2165,7 +2184,7 @@ assert_eq "--off clears it" "" "$(env_get ROUTER_API_KEY)"
 reset_repo
 
 describe server_kinds
-assert_eq "kinds, in detection order" "lmstudio strata basalt maya xolotl avalon kindi colibri polystrata" "$(server_kinds | paste -sd' ' -)"
+assert_eq "kinds, in detection order" "lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude" "$(server_kinds | paste -sd' ' -)"
 
 describe kind_field
 assert_eq "maya key" MAYA_API_KEY "$(kind_field maya key)"
@@ -2189,10 +2208,10 @@ assert_fail "LM Studio is not" is_openai_kind lmstudio
 assert_fail "nor is Ollama" is_openai_kind ollama
 
 describe openai_kinds
-assert_eq "OpenAI-style kinds" "strata basalt maya xolotl avalon kindi colibri polystrata" "$(openai_kinds | paste -sd' ' -)"
+assert_eq "OpenAI-style kinds" "strata basalt maya xolotl avalon kindi colibri polystrata magnitude" "$(openai_kinds | paste -sd' ' -)"
 
 describe kind_labels
-assert_eq "labels for messages" "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri or PolyStrata" "$(kind_labels)"
+assert_eq "labels for messages" "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude" "$(kind_labels)"
 
 describe kind_secret_name
 assert_eq "LM Studio has a token" "LM Studio token" "$(kind_secret_name lmstudio)"
@@ -2213,6 +2232,11 @@ assert_eq "set-polystrata-token names polystrata" polystrata "$(token_command_ki
 assert_eq "polystrata key" POLYSTRATA_API_KEY "$(kind_field polystrata key)"
 assert_eq "polystrata default port" 8080 "$(kind_field polystrata port)"
 assert_eq "polystrata label" PolyStrata "$(kind_field polystrata label)"
+assert_eq "set-magnitude-token names magnitude" magnitude "$(token_command_kind set-magnitude-token)"
+assert_eq "magnitude key" MAGNITUDE_API_KEY "$(kind_field magnitude key)"
+assert_eq "magnitude default port (its own)" 10100 "$(kind_field magnitude port)"
+assert_eq "magnitude's API path" /inference "$(kind_field magnitude path)"
+assert_eq "the other kinds have none" "" "$(kind_field strata path)"
 assert_eq "set-lmstudio-token names lmstudio" lmstudio "$(token_command_kind set-lmstudio-token)"
 assert_eq "set-token is not a kind command" "" "$(token_command_kind set-token)"
 assert_eq "set-ollama-token is not a kind command" "" "$(token_command_kind set-ollama-token)"
@@ -2221,8 +2245,8 @@ assert_fail "unknown token commands do not" command_writes set-bogus-token
 
 describe secret_keys
 assert_eq "secrets include every kind's key" \
-  "LMSTUDIO_API_TOKEN STRATA_API_KEY BASALT_API_KEY MAYA_API_KEY XOLOTL_API_KEY AVALON_API_KEY KINDI_API_KEY COLIBRI_API_KEY POLYSTRATA_API_KEY" \
-  "$(secret_keys | tail -n 9 | paste -sd' ' -)"
+  "LMSTUDIO_API_TOKEN STRATA_API_KEY BASALT_API_KEY MAYA_API_KEY XOLOTL_API_KEY AVALON_API_KEY KINDI_API_KEY COLIBRI_API_KEY POLYSTRATA_API_KEY MAGNITUDE_API_KEY" \
+  "$(secret_keys | tail -n 10 | paste -sd' ' -)"
 
 describe litellm_provider
 assert_eq "litellm provider for maya" openai "$(litellm_provider maya+http://h:8080)"

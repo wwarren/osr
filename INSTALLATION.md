@@ -8,7 +8,7 @@ bash open-smart-router-install.sh
 ```
 
 The installer's menu offers, grouped by purpose: Gitea and Mattermost
-services; Ollama, AirLLM, Kindi, Colibri, llama.cpp, Strata, PolyStrata, Basalt,
+services; Ollama, AirLLM, Kindi, Colibri, Magnitude, llama.cpp, Strata, PolyStrata, Basalt,
 Basalt-Ada, Maya, Xolotl and Avalon model servers; Honcho memory; Hermes, OpenClaw, DeepSeek Harness and
 OpenCode agents; Open Terminal and ComfyUI tools; and the FreeLLMAPI cloud
 gateway (Proxmox VE 9.1 and `skopeo` needed). Enter names or menu numbers
@@ -17,7 +17,9 @@ gateway (Proxmox VE 9.1 and `skopeo` needed). Enter names or menu numbers
 
 You enter the router's CT ID and static IP/CIDR, then a CT ID, static IP/CIDR
 and storage for each selected target (Strata, PolyStrata, Basalt, Basalt-Ada, Maya,
-Xolotl, Avalon, Kindi and Colibri also a template; PolyStrata also its family and size
+Xolotl, Avalon, Kindi, Colibri and Magnitude also a template; Magnitude also its RAM,
+`MAGNITUDE_MEMORY_MB` (65536, at least 8192), disk, `MAGNITUDE_ROOTFS_GB` (160, at least 20), and
+model, `MAGNITUDE_MODEL` (`auto`, a catalog ID, `owner/repo[:QUANT]` or `none`); PolyStrata also its family and size
 (`POLYSTRATA_FAMILY`, default qwen, and `POLYSTRATA_MODEL`, default the family's,
 with setup's RAM estimate shown), its RAM, `POLYSTRATA_MEMORY_MB` (65536, at least
 16384) and disk, `POLYSTRATA_ROOTFS_GB` (160, at least 60); Strata also its RAM, `STRATA_MEMORY_MB`, default 65536
@@ -64,6 +66,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 | Strata, PolyStrata | Debian 13 | Debian 12; Ubuntu 22.04/24.04 |
 | Kindi | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (CUDA 10.2 runfile) |
 | Colibri | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (Vulkan wants Debian 13's Mesa) |
+| Magnitude | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (AMD and Intel want Debian 13's Mesa) |
 | Avalon | Ubuntu 24.04 | Ubuntu 22.04 (ROCm); with CUDA also Debian 12/13, Ubuntu 26.04 |
 
 The installer asks for the router's template storage (default `local`) and
@@ -91,15 +94,16 @@ must match the loaded host driver. Ubuntu 26.04 needs an available template
 | Ollama, ComfyUI | NVIDIA, AMD or Intel if present, else CPU |
 | Kindi | Any NVIDIA from Kepler (sm_30) on the host's driver (Kepler: the 470 driver, installed by hand), else its AVX2 CPU engine |
 | Colibri | NVIDIA (CUDA), AMD Radeon RX 7000/9000 or Intel Arc (Vulkan), or none (CPU) |
+| Magnitude | NVIDIA (CUDA from Ampere, older through Vulkan; driver 525+), AMD Radeon RX 7000/9000 or Intel Arc (Vulkan), or none (CPU) |
 
 **Which GPU each target gets.** The installer lists the host's NVIDIA cards
 and AMD Radeon RX 7000/9000 and Intel Arc A/B cards (from `lspci`; iGPUs,
 older Radeons and `vfio-pci`-bound cards are not offered). Ollama, llama.cpp,
 ComfyUI, Avalon (RDNA 3 or NVIDIA), Kindi (meant for a spare old or small
-NVIDIA card), Colibri and Basalt-Ada (its Ada Lovelace cards only) each ask which card to use; Ollama, Kindi, Colibri and
-ComfyUI also offer `none` (CPU). Several targets may share a card; a single fitting card is taken
+NVIDIA card), Colibri and Basalt-Ada (its Ada Lovelace cards only) each ask which card to use; Ollama, Kindi, Colibri,
+Magnitude and ComfyUI also offer `none` (CPU). Several targets may share a card; a single fitting card is taken
 without asking. Presets: `OLLAMA_GPU_CARD`, `LLAMACPP_GPU_CARD`,
-`AVALON_GPU_CARD`, `KINDI_GPU_CARD`, `COLIBRI_GPU_CARD`, `COMFYUI_GPU_CARD`, `BASALT_ADA_GPU_CARD` (a PCI address such as
+`AVALON_GPU_CARD`, `KINDI_GPU_CARD`, `COLIBRI_GPU_CARD`, `MAGNITUDE_GPU_CARD`, `COMFYUI_GPU_CARD`, `BASALT_ADA_GPU_CARD` (a PCI address such as
 `0000:03:00.0`, or `none` where the target can run on the CPU). Basalt-Ada's provisioner
 gets the card as `GPU_CARD` and pins it by UUID in the CT. Strata, PolyStrata, Basalt, Maya, Xolotl and AirLLM are
 NVIDIA-only and use GPU 0 (or their `GPU_DEVICES`). Ollama and ComfyUI receive

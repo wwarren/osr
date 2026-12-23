@@ -207,7 +207,7 @@ _DEFAULTS = {
         # tool-capable. Their APIs say nothing per model, but each of these
         # servers parses "tools" and returns OpenAI tool_calls. A kind left
         # out is reported unknown. Blank: none.
-        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata",
+        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
     },
     "http": {
         # Seconds to establish a TCP connection to a backend. Short on purpose:
@@ -377,6 +377,13 @@ _DEFAULTS = {
         "hy4-flash-sq-128": "220B",
         "nemochonk-ultra": "95B",
         "nemochonk-compact": "95B",
+        # Magnitude's ids are GGUF files; they are looked up by the model's
+        # name alone, without repository, shard and quant (gguf_base_name).
+        # GLM-5.3-Flash and Qwen3.8-Flash-Next use the entries above.
+        "deepseek-v4.1-flash-1214": "552B",
+        "inkling-2-mini": "26B",
+        "inkling-2-small": "594B",
+        "nemotron-3.5-bolt-e4b": "7.5B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -735,6 +742,9 @@ SERVER_KINDS = {
                 "label": "Colibri", "openai": True},
     "polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY",
                    "label": "PolyStrata", "openai": True},
+    # Its API is under /inference, which is part of the entry's URL.
+    "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
+                  "label": "Magnitude", "openai": True},
 }
 OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # Capabilities a /v1/models entry can declare (Colibri's "capabilities") that
@@ -1409,8 +1419,29 @@ async def fetch_lmstudio_models(client: httpx.AsyncClient, server: str) -> tuple
     return server, None, last_error or "no LM Studio model API answered"
 
 
+# What a GGUF file name appends to the model's name: how it was quantized.
+GGUF_QUANT_TAG = re.compile(
+    r"[-.](?:ud|gsq-rco|qat|qad|mtp|int[48]|nvfp4|mxfp4|fp8|bf16|f16|f32|i?q\d(?:_[a-z0-9]+)*)$")
+
+
+def gguf_base_name(model_id: str) -> str:
+    """The model a GGUF id names, for [model_sizes]:
+    'hf:unsloth/GLM-5.3-Flash-GGUF/UD-IQ2_XXS/GLM-5.3-Flash-UD-IQ2_XXS-00001-of-00004.gguf'
+    -> 'glm-5.3-flash'. Only quantization tags are removed, so a changed model
+    (pruned, merged, a coder version) keeps a name of its own. '' for other ids."""
+    name = model_id.lower().rsplit("/", 1)[-1]
+    if not name.endswith(".gguf"):
+        return ""
+    name = re.sub(r"-\d{5}-of-\d{5}$", "", name[:-len(".gguf")])
+    while True:
+        shorter = GGUF_QUANT_TAG.sub("", name)
+        if shorter == name:
+            return name
+        name = shorter
+
+
 async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
-    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri or PolyStrata model IDs and capabilities at /v1/models."""
+    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude model IDs and capabilities at /v1/models."""
     try:
         response = await client.get(f"{server_base(server)}/v1/models",
                                     headers=backend_headers(server),
@@ -1447,6 +1478,8 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
             # and variants stay unknown unless the API or the id gives one.
             if not size:
                 size = MODEL_SIZES.get(str(model["id"]).lower())
+                if not size and server_kind(server) == "magnitude":
+                    size = MODEL_SIZES.get(gguf_base_name(str(model["id"])))
             # Field names used by OpenAI-style servers (vLLM-style
             # max_model_len included), then the served context that
             # llama-server and Strata-style servers give as meta.n_ctx
@@ -1469,6 +1502,10 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
                 raw["tools"] = True if not isinstance(outputs, list) or "text" in outputs else None
                 if str(model["id"]).lower() in NO_TOOL_MODELS.get(server_kind(server), ()):
                     raw["tools"] = None
+                # Magnitude says per model whether its chat template takes tools.
+                parameters = model.get("supported_parameters")
+                if server_kind(server) == "magnitude" and isinstance(parameters, list):
+                    raw["tools"] = "tools" in parameters
             entries.append(build_entry(server, raw, caps))
         return server, entries, None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

@@ -36,9 +36,9 @@ LITELLM_REQ="${REPO_DIR}/services/litellm-proxy/requirements.txt"
 LITELLM_LOCK="${REPO_DIR}/services/litellm-proxy/requirements.lock"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 # Default ports of the other server kinds are in kind_field (LM Studio 1234,
-# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093);
+# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093, Magnitude 10100);
 # LMSTUDIO_PORT, STRATA_PORT, BASALT_PORT, MAYA_PORT, XOLOTL_PORT, AVALON_PORT,
-# KINDI_PORT, COLIBRI_PORT and POLYSTRATA_PORT in the environment override them.
+# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT and MAGNITUDE_PORT in the environment override them.
 LMSTUDIO_PORT="${LMSTUDIO_PORT:-1234}"
 SERVER_TYPE="auto"   # --type ollama|<kind>|auto for add / set-tier (see server_kinds)
 MODEL_SERVER_MAX="${MODEL_SERVER_MAX:-20}"
@@ -102,11 +102,12 @@ Commands:
   discover                   Ask OSR to re-poll and print the live model inventory
   add <addr> [addr...]       Add server(s). Address may be IP, host:port or a URL.
                              LM Studio, Strata, Basalt, Maya, Xolotl, Avalon,
-                             Kindi, Colibri and PolyStrata are detected
+                             Kindi, Colibri, PolyStrata and Magnitude are detected
                              automatically, or use lmstudio://host /
                              strata://host / basalt://host / maya://host /
                              xolotl://host / avalon://host / kindi://host /
-                             colibri://host / polystrata://host or --type. A
+                             colibri://host / polystrata://host /
+                             magnitude://host or --type. A
                              Colibri started with an API key needs
                              colibri://host; a PolyStrata serving a
                              Qwen3.8-Flash-Next family answers like Strata and
@@ -175,6 +176,9 @@ Commands:
   set-polystrata-token [token|--off]
                              Bearer token for PolyStrata servers with an API key
                              (stored in secrets.env)
+  set-magnitude-token [token|--off]
+                             Bearer token for Magnitude servers (stored in
+                             secrets.env)
   set-api-key [key|--generate|--off]
                              Require "Authorization: Bearer <key>" on OSR
                              API (Open WebUI is given the same key)
@@ -207,7 +211,7 @@ Commands:
 
 Options:
   --tier <t[,t...]>          With 'add': also assign the new server(s) to these tiers
-  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata> With 'add' / 'set-tier': the server's API (default:
+  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude> With 'add' / 'set-tier': the server's API (default:
                              auto-detect by probing; ollama when --no-probe)
   --apply                    Apply + restart services after the change
   --commit[=msg]             Commit and push the change after applying
@@ -279,6 +283,7 @@ Examples (one or more for every command and option):
     manage-model-servers.sh set-kindi-token --off --apply
     manage-model-servers.sh set-colibri-token <token> --apply
     manage-model-servers.sh set-polystrata-token <token> --apply
+    manage-model-servers.sh set-magnitude-token <token> --apply
     manage-model-servers.sh set-webhook https://mm.example.lan/hooks/abc123 --apply
     manage-model-servers.sh set-webhook --channel alerts --username osr-monitor --apply
     manage-model-servers.sh set-webhook --verify-tls false --apply
@@ -319,9 +324,12 @@ valid_hostname_or_ip() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
 #   port   -- default port (overridable through the <KIND>_PORT variable)
 #   openai -- 1 for Strata-style servers (models at /v1/models, LiteLLM's
 #             openai provider), 0 for LM Studio (its own API and provider)
-server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata; }
+#   path   -- where that API's /v1 lives when it is not at the root. It is part
+#             of the stored entry (magnitude+http://host:10100/inference), so
+#             every consumer appends /v1/... as for the other kinds
+server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude; }
 kind_field() {
-  local spec key label port_var port_default openai value
+  local spec key label port_var port_default openai path value
   case "$1" in
     lmstudio) spec='LMSTUDIO_API_TOKEN|LM Studio|LMSTUDIO_PORT|1234|0' ;;
     strata)   spec='STRATA_API_KEY|Strata|STRATA_PORT|8080|1' ;;
@@ -332,14 +340,16 @@ kind_field() {
     kindi)    spec='KINDI_API_KEY|Kindi|KINDI_PORT|8093|1' ;;
     colibri)  spec='COLIBRI_API_KEY|Colibri|COLIBRI_PORT|8080|1' ;;
     polystrata) spec='POLYSTRATA_API_KEY|PolyStrata|POLYSTRATA_PORT|8080|1' ;;
+    magnitude) spec='MAGNITUDE_API_KEY|Magnitude|MAGNITUDE_PORT|10100|1|/inference' ;;
     *) return 1 ;;
   esac
-  IFS='|' read -r key label port_var port_default openai <<< "$spec"
+  IFS='|' read -r key label port_var port_default openai path <<< "$spec"
   case "$2" in
     key) printf '%s\n' "$key" ;;
     label) printf '%s\n' "$label" ;;
     port) value="${!port_var:-}"; printf '%s\n' "${value:-$port_default}" ;;
     openai) printf '%s\n' "$openai" ;;
+    path) printf '%s\n' "$path" ;;
     *) return 1 ;;
   esac
 }
@@ -355,7 +365,7 @@ is_server_kind() {
 }
 is_openai_kind() { is_server_kind "$1" && [[ "$(kind_field "$1" openai)" == 1 ]]; }
 openai_kinds() { local k; for k in $(server_kinds); do is_openai_kind "$k" && echo "$k"; done; return 0; }
-# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri or PolyStrata"
+# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude"
 kind_labels() {
   local out=Ollama k label last=""
   for k in $(server_kinds); do
@@ -463,6 +473,9 @@ normalize_addr() {
     base="http://${raw}:${port}"
   fi
   if is_server_kind "$kind"; then
+    # An address without a path gets the kind's own (Magnitude's /inference).
+    rest="${base#*://}"
+    [[ "$rest" == */* ]] || base+="$(kind_field "$kind" path)"
     printf '%s+%s\n' "$kind" "$base"
   else printf '%s\n' "$base"; fi
 }
@@ -474,8 +487,12 @@ detect_server_kind() {
      [[ "$body" == *'"models"'* ]]; then
     echo ollama; return 0
   fi
-  # Both services identify themselves at public /health without credentials.
-  if body="$(curl -fsS --max-time "$PROBE_TIMEOUT" "${base}/health" 2>/dev/null)"; then
+  # These services identify themselves at public /health without credentials.
+  # Magnitude's is at the root, although its API is under /inference.
+  if body="$(curl -fsS --max-time "$PROBE_TIMEOUT" "${base%/inference}/health" 2>/dev/null)"; then
+    if [[ "$body" =~ \"service\"[[:space:]]*:[[:space:]]*\"magnitude-acn\" ]]; then
+      echo magnitude; return 0
+    fi
     if [[ "$body" =~ \"service\"[[:space:]]*:[[:space:]]*\"strata\" ]]; then
       # PolyStrata serves through the same server. A model of its own engine
       # (a family upstream Strata does not have; its id is <family name>-<size>)

@@ -27,7 +27,7 @@ for f in "$targets"/*/install-target.sh; do
     assert_contains "${f#"$targets"/}: an ERR-trap rollback has the signal helper" "$v1_start" "$(cat "$f")"
   fi
 done
-for t in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata; do
+for t in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
   f=$targets/$t/install-target.sh
   # Basalt-Ada keeps Basalt's unit; its settings are BASALT_ADA_*.
   unit=$t; [[ $t != basalt-ada ]] || unit=basalt

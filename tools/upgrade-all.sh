@@ -166,9 +166,9 @@ declare -A OWN_PORTS=(
     [opencode]='/etc/opencode-target/settings OPENCODE_PORT=4096 OPENCODE_API_PORT=4097 8765'
     [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
 )
-TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata
+TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
               freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
-MODEL_TARGETS=" llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata "
+MODEL_TARGETS=" llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
 
 # Services and sockets that must be active afterwards if they were active before.
 # NAME=OLD: the unit was called OLD before it was renamed; either one being
@@ -186,6 +186,7 @@ declare -A UNITS=(
     # unit counts only when it was active before, like every unit here.
     [colibri]='colibri'
     [polystrata]='polystrata'
+    [magnitude]='magnitude'
     [comfyui]='comfyui'
     # FreeLLMAPI's CT is its container image, without systemd: none here. It is
     # checked by its /api/ping instead (collect_state, http:freellmapi-ping).
@@ -217,6 +218,7 @@ declare -A GUEST_DIR=(
     [maya]=maya-target-deploy
     [xolotl]=xolotl-target-deploy [avalon]=avalon-target-deploy [kindi]=kindi-target-deploy
     [colibri]=colibri-target-deploy [polystrata]=polystrata-target-deploy
+    [magnitude]=magnitude-target-deploy
     [airllm]=airllm-target-deploy [llamacpp]=llama-target-deploy [ollama]=ollama-target-deploy
     [comfyui]=comfyui-target-deploy [open-terminal]=open-terminal-deploy
 )
@@ -230,6 +232,7 @@ declare -A GUEST_FILES=(
     [kindi]='install-target.sh cuda-toolkit.sh kindi.service kindi-weights.txt upstream-commit.txt requirements-cpu.lock requirements-cuda.lock uv.lock'
     [colibri]='install-target.sh colibri.service model-select.sh'
     [polystrata]='install-target.sh polystrata.service families.sh'
+    [magnitude]='install-target.sh magnitude.service magnitude-release.txt model-select.sh'
     [airllm]='install-target.sh server.py requirements.txt requirements.lock airllm.env.example airllm-ollama-api.service README.md'
     [llamacpp]='install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example speculative.sh llama-server-launch.sh bridge.env.example dashboard.py monitor.html llama-dashboard.service'
     [ollama]='install-target.sh ollama.env.example ollama-target.conf README.md'
@@ -1340,8 +1343,9 @@ version_newer() {
 # Components installed from a public repository at a release this repository
 # pins (the one tested here). The run shows each pin beside the newest upstream
 # release and asks which to install; --pinned and --latest answer instead.
-# Kinds: pypi NAME; gh-release OWNER/REPO (the highest vX.Y.Z release that is
-# not a pre-release, else the newest release); gh-tag-commit OWNER/REPO (that,
+# Kinds: pypi NAME; gh-release OWNER/REPO [PREFIX] (the highest vX.Y.Z release
+# that is not a pre-release, else the newest release; PREFIX is what its tags
+# carry before the version); gh-tag-commit OWNER/REPO (that,
 # and the commit its tag names, which the installer checks); gh-branch
 # OWNER/REPO BRANCH (the branch's tip commit); npm PACKAGE (its latest tag).
 declare -A UPSTREAM=(
@@ -1356,6 +1360,7 @@ declare -A UPSTREAM=(
     [kindi]='gh-branch ahtx/kindi main'
     [colibri]='gh-branch JustVugg/colibri main'
     [polystrata]='gh-branch simplexai-labs/PolyStrata main'
+    [magnitude]='gh-release magnitudedev/magnitude @magnitudedev/cli@'
     [honcho]='gh-release plastic-labs/honcho'
     [deepseek-harness]='npm @deepseek-ai/dsh'
     [opencode]='npm @opencode/cli'
@@ -1397,6 +1402,7 @@ pinned_release() {
         strata) sed -n 's/^STRATA_DEFAULT_COMMIT=//p' "$f" ;;
         colibri) sed -n 's/^COLIBRI_DEFAULT_COMMIT=//p' "$f" ;;
         polystrata) sed -n 's/^POLYSTRATA_DEFAULT_COMMIT=//p' "$f" ;;
+        magnitude) sed -n 's/^version=//p' "$REPO_ROOT/targets/magnitude/magnitude-release.txt" ;;
         xolotl|avalon|kindi) cat -- "$REPO_ROOT/targets/$1/upstream-commit.txt" ;;
         honcho|opencode|freellmapi) repo_default "$1" ;;
         deepseek-harness) repo_default dsh ;;
@@ -1449,6 +1455,7 @@ case $1 in
             head -n 1 ;;
     open-terminal) kv /etc/open-terminal/release OPEN_TERMINAL_VERSION ;;
     strata|basalt|xolotl|avalon|kindi|colibri|polystrata) rev "/opt/$1" ;;
+    magnitude) readlink /opt/magnitude/cli/current ;;
     # Basalt-Ada keeps Basalt's checkout path in its CT.
     basalt-ada) rev /opt/basalt ;;
     maya|honcho) tag "/opt/$1" ;;
@@ -1523,10 +1530,12 @@ latest_release() {
             upstream_get "$GITHUB_API/repos/$repo/releases?per_page=50" &&
                 v=$(python3 -c '
 import json, re, sys
-rel = [r for r in json.load(sys.stdin) if not r.get("draft") and not r.get("prerelease")]
+prefix = sys.argv[1]
+rel = [dict(r, tag_name=r["tag_name"].removeprefix(prefix)) for r in json.load(sys.stdin)
+       if not r.get("draft") and not r.get("prerelease") and r["tag_name"].startswith(prefix)]
 sem = [r["tag_name"] for r in rel if re.fullmatch(r"v?\d+\.\d+\.\d+", r["tag_name"])]
 key = lambda tag: tuple(int(x) for x in tag.lstrip("v").split("."))
-print(max(sem, key=key) if sem else (rel[0]["tag_name"] if rel else ""))' <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
+print(max(sem, key=key) if sem else (rel[0]["tag_name"] if rel else ""))' "$ref" <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
         gh-branch) v=$ref ;;
     esac
     [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || return 1
@@ -1776,6 +1785,7 @@ decide_releases() {
             kindi) I_ENV[i]="KINDI_COMMIT=${REL_COMMIT[$t]}" ;;
             colibri) I_ENV[i]="COLIBRI_COMMIT=${REL_COMMIT[$t]}" ;;
             polystrata) I_ENV[i]="POLYSTRATA_COMMIT=${REL_COMMIT[$t]}" ;;
+            magnitude) I_ENV[i]="MAGNITUDE_VERSION=${REL_LATEST[$t]}" ;;
         esac
     done
 }

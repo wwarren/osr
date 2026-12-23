@@ -35,7 +35,8 @@ as the script runs, so a long `apply` shows its health checks as they happen.
 The page shows the command line it is about to run before you run it.
 
 **API keys** (top bar) lists every server kind that takes an API key (LM
-Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata): its
+Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata,
+Magnitude): its
 `secrets.env` variable, how many configured servers are of that kind and
 whether a key is stored. Each row sets, replaces or clears that kind's key
 (`set-<kind>-token`, applied afterwards unless you untick it). The page reads

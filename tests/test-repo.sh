@@ -159,7 +159,7 @@ describe upgrade_contract
 # rollback restores configuration as well as code, is health-checked, and
 # says when it failed too. The behaviour itself is exercised by each target's
 # own tests; this keeps a new or edited target from silently dropping a part.
-for name in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata; do
+for name in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
   t="${ROOT}/targets/${name}/install-target.sh"
   assert_ok "${name}: stages the settings of a good install" grep -q 'stage_record "\$[A-Z_]*ETC_DIR/installed-env" settings_env' "$t"
   assert_ok "${name}: publishes installed settings durably" grep -q 'publish_record "\$env_temporary" "\$[A-Z_]*ETC_DIR/installed-env"' "$t"
@@ -371,13 +371,46 @@ assert_ok "the router knows the polystrata kind" grep -q '"polystrata": {"prefix
 assert_ok "the monitor knows it" grep -q '"polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
 assert_ok "the installer offers the target with its key" grep -q "'polystrata|model|.*|polystrata+http://@IP@:@PORT@|polystrata|required:nvidia'" "$INSTALLER"
 for agent in hermes openclaw opencode; do
-  assert_ok "${agent} reaches polystrata servers" grep -q '"colibri", "polystrata")' "${ROOT}/targets/${agent}/provision-lxc.sh"
+  assert_ok "${agent} reaches polystrata servers" grep -q '"colibri", "polystrata"' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for agent in hermes openclaw opencode honcho; do
-  assert_ok "${agent} copies the PolyStrata key" grep -q 'COLIBRI_API_KEY|POLYSTRATA_API_KEY)' "${ROOT}/targets/${agent}/provision-lxc.sh"
+  assert_ok "${agent} copies the PolyStrata key" grep -q 'COLIBRI_API_KEY|POLYSTRATA_API_KEY' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
   assert_ok "${dispatch} sends PolyStrata its key" grep -q '"polystrata": "POLYSTRATA_API_KEY"' "${ROOT}/targets/${dispatch}"
+done
+
+describe magnitude_target
+# The Magnitude target installs a prebuilt release by checksum, never through
+# upstream's install.sh, and keeps it from updating itself.
+magnitude="${ROOT}/targets/magnitude"
+release="$(sed -n 's/^version=//p' "${magnitude}/magnitude-release.txt")"
+pin="$(sed -n 's/^source_commit=//p' "${magnitude}/magnitude-release.txt")"
+assert_eq "both archives are pinned by SHA-256" 2 "$(grep -cE '^(cli|engine)_sha256=[0-9a-f]{64}$' "${magnitude}/magnitude-release.txt")"
+assert_ok "the source commit is a full commit" test "${#pin}" -eq 40
+assert_ok "the README names the tested release" grep -q "\*\*${release}\*\*" "${magnitude}/README.md"
+assert_ok "and its commit" grep -q "$pin" "${magnitude}/README.md"
+for f in install-target.sh provision-lxc.sh; do
+  assert_ok "${f}'s help names the tested release" grep -q "MAGNITUDE_VERSION=${release} " "${magnitude}/${f}"
+done
+for wf in .github .gitea; do
+  assert_ok "${wf} CI checks the target against the pinned upstream code" \
+    grep -q 'targets/magnitude/test-pinned-upstream.py' "${ROOT}/${wf}/workflows/tests.yml"
+done
+assert_fail "upstream's install script is never run" grep -rqE 'magnitude\.dev/install' "${magnitude}" --include=*.sh
+assert_ok "its own updates are off" grep -qF 'config["autoDownloadUpdates"] = False' "${magnitude}/install-target.sh"
+assert_fail "the service cannot write its release" grep -q '^ReadWritePaths=.*/opt' "${magnitude}/magnitude.service"
+assert_ok "the router knows the magnitude kind" grep -q '"magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY"' "${ROOT}/services/osr-router/router.py"
+assert_ok "the monitor knows it" grep -q '"magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
+assert_ok "the installer offers the target with its key and API path" grep -q "'magnitude|model|.*|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel'" "$INSTALLER"
+for agent in hermes openclaw opencode; do
+  assert_ok "${agent} reaches magnitude servers" grep -q '"polystrata", "magnitude")' "${ROOT}/targets/${agent}/provision-lxc.sh"
+done
+for agent in hermes openclaw opencode honcho; do
+  assert_ok "${agent} copies the Magnitude key" grep -q 'POLYSTRATA_API_KEY|MAGNITUDE_API_KEY)' "${ROOT}/targets/${agent}/provision-lxc.sh"
+done
+for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
+  assert_ok "${dispatch} sends Magnitude its key" grep -q '"magnitude": "MAGNITUDE_API_KEY"' "${ROOT}/targets/${dispatch}"
 done
 
 describe venv_permissions

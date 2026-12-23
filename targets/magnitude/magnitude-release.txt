@@ -1,0 +1,12 @@
+# The Magnitude release this target was tested with: its Linux x64 CLI-only
+# payload and inference engine, as published in that release's
+# magnitude-release.json. install-target.sh checks size and SHA-256 of both.
+version=0.3.49
+source_commit=0db32981877ffe1b3c43e1a54e061568d1c84f7f
+cli_file=magnitude-cli-only-linux-x64-gnu.tar.gz
+cli_bytes=163631229
+cli_sha256=575f0e7fe359a8fb5c8418c9d027a97c472bb780c24fd21e17fa78ad6d34ea90
+engine_file=magnitude-icn-base-linux-x64-gnu.tar.gz
+engine_bytes=201576387
+engine_sha256=867c3206856f130c90304d7c4510f215664f78aff7cb1c7e45a754441e83dc2c
+native_build=0.1.0+src.06a2c8584d1055e7d48a563b

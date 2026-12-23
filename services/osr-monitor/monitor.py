@@ -202,6 +202,9 @@ SERVER_KINDS = {
                 "label": "Colibri", "openai": True},
     "polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY",
                    "label": "PolyStrata", "openai": True},
+    # Its API is under /inference, which is part of the entry's URL.
+    "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
+                  "label": "Magnitude", "openai": True},
 }
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
              for kind, spec in SERVER_KINDS.items()}

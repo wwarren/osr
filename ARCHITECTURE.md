@@ -44,6 +44,7 @@ flowchart LR
         o2["LM Studio<br/>:1234"]
         o3["Strata / PolyStrata / Basalt / Maya / Xolotl / Avalon / Colibri<br/>:8080"]
         o4["Kindi<br/>:8093"]
+        o5["Magnitude<br/>:10100 /inference"]
     end
     term["Open Terminal LXC<br/>gateway :8000, a workspace per user"]
     hermes["Hermes Agent LXC<br/>API server :8642"]
@@ -259,7 +260,7 @@ latest available release by default, or a version pinned in
 No listener. Every `interval_seconds` (15) it probes each distinct host in
 `MODEL_SERVERS`/`BACKEND_*` once, labelling alerts with its tiers: Ollama on
 `/api/tags`, other kinds on `/v1/models` with their token. Strata-style
-servers (Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri) count as down while that
+servers (Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude) count as down while that
 list is empty (a Colibri parked without a model does not listen at all), and
 any rejected token counts as down. It also probes LiteLLM,
 the router's `/healthz` and Open WebUI's `/health`. A state change needs
@@ -652,7 +653,7 @@ unchanged. No agent coordination API is added to the router.
 | Gitea deploy token, Mattermost webhook | `/app/router/secrets.env` (0640 root:osr-router) | Never committed; moved out of `env/router.env` by `commit`/`apply` |
 | `LITELLM_MASTER_KEY` | `secrets.env` | Generated; the router's key for the local LiteLLM, never sent elsewhere |
 | `ROUTER_API_KEY` (= Open WebUI `OPENAI_API_KEYS`) | `secrets.env` | Generated on new installs; `set-api-key` |
-| `LMSTUDIO_API_TOKEN`, `STRATA_API_KEY`, `BASALT_API_KEY`, `MAYA_API_KEY`, `XOLOTL_API_KEY`, `AVALON_API_KEY`, `KINDI_API_KEY`, `COLIBRI_API_KEY`, `POLYSTRATA_API_KEY` | `secrets.env` | `set-<kind>-token`; sent only to that kind; LiteLLM reads `os.environ/...` |
+| `LMSTUDIO_API_TOKEN`, `STRATA_API_KEY`, `BASALT_API_KEY`, `MAYA_API_KEY`, `XOLOTL_API_KEY`, `AVALON_API_KEY`, `KINDI_API_KEY`, `COLIBRI_API_KEY`, `POLYSTRATA_API_KEY`, `MAGNITUDE_API_KEY` | `secrets.env` | `set-<kind>-token`; sent only to that kind; LiteLLM reads `os.environ/...` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | `secrets.env` | `set-cloud-key`; never forwarded to clients |
 | Codex/Claude Code logins, gateway virtual keys | Not kept by OSR | Sent per request and passed through to the subscription gateway |
 | Target API keys | `/etc/<target>-target/api-key` (0600) in each target CT; also Xolotl's `/etc/xolotl/xolotl-ds41.json`, Avalon's `/etc/avalon/api-key`, Kindi's `/etc/kindi/kindi.conf` (0640, service group) and Colibri's `/etc/colibri-target/secrets.env` (0600, read by systemd as `COLI_API_KEY`) | Generated in the CT; never in a unit, log or the router's process list |
@@ -831,6 +832,7 @@ APIs. Ollama entries are plain base URLs; other kinds use a prefix.
 | Kindi | `kindi+http://host:8093` | `/v1/models` | `openai/` | `KINDI_API_KEY` |
 | Colibri | `colibri+http://host:8080` | `/v1/models` | `openai/` | `COLIBRI_API_KEY` |
 | PolyStrata | `polystrata+http://host:8080` | `/v1/models` | `openai/` | `POLYSTRATA_API_KEY` |
+| Magnitude | `magnitude+http://host:10100/inference` | `/v1/models` | `openai/` | `MAGNITUDE_API_KEY` |
 
 ### 15.1 The kind table
 
@@ -858,7 +860,7 @@ exceeds the available context size (M tokens)". So the router counts
 `context_length / parallel` unless `[discovery] lmstudio_unified_kv = true`
 says every LM Studio host loads with the setting on.
 
-### 15.3 Strata-style servers (Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri)
+### 15.3 Strata-style servers (Strata, PolyStrata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude)
 
 * **Discovery:** model ID, image support (`input_modalities` or
   `architecture.input_modalities`), residency (`status`), `parameter_size` if
@@ -880,8 +882,16 @@ says every LM Studio host loads with the setting on.
   (`gemma-4-26b-a4b-…`, `deepseek-v4-flash-…`; Xolotl's `deepseek-v4.1-flash`
   is not one), with its own kind and key. A PolyStrata serving a
   Qwen3.8-Flash-Next family or Qwen3.6 answers as Strata and is added as
-  `polystrata://`. Strata also has older fingerprints. A
+  `polystrata://`. Magnitude says `"service": "magnitude-acn"` on its public
+  `/health`. Strata also has older fingerprints. A
   keyed server that cannot identify itself is added as `kind://host`.
+* **Path:** Magnitude's API is at `/inference/v1`. The path is part of its
+  entry, so the router, monitor, LiteLLM and the agents' dispatchers append
+  `/v1/...` as for every other kind; only address parsing and detection know it.
+* **Magnitude's ids** are GGUF files (`hf:<owner>/<repo>/<file>.gguf`). When the
+  id names no size, `gguf_base_name` removes path, shard and quant, and
+  `[model_sizes]` is asked for the rest. Tool support comes from the model's
+  `supported_parameters`.
 * **Keep-alive** is never sent.
 
 ---
@@ -907,6 +917,7 @@ creates an unprivileged CT and passes GPU devices through, and a guest-side
 | [Avalon](targets/avalon/README.md) | `avalon`, :8080 | Qwen3.8-Flash-Next llama.cpp fork; ROCm (RDNA 3) or CUDA; pinned weights |
 | [Kindi](targets/kindi/README.md) | `kindi`, :8093 | Ternary-Bonsai-2 2B–27B (or Nanbeige 33B) on NVIDIA from Kepler or the CPU; CUDA 10.2, CuPy 9.6, pinned weights |
 | [Colibri](targets/colibri/README.md) | `colibri`, :8080 | Large MoE models, experts across GPU, RAM and NVMe; CPU, CUDA or Vulkan (AMD, Intel Arc); built from a pinned commit; the operator places the model |
+| [Magnitude](targets/magnitude/README.md) | `magnitude`, :10100 | Open models from 1.7B to 594B, quant chosen for the CT, experts across GPU, RAM and NVMe; CPU, CUDA or Vulkan; a prebuilt release pinned by SHA-256 |
 
 Target units run as their own accounts with limited writable paths and no
 capabilities; GPU nodes are group-accessible, not root-owned; Strata-style
@@ -914,7 +925,7 @@ keys are generated in the CT and kept out of unit files. Supported CT releases
 are in the [installation guide's table](INSTALLATION.md#lxc-distribution-support).
 
 **GPUs.** Driver setup precedes CT creation. The installer asks each target
-that also runs on AMD Radeon or Intel Arc (Ollama, llama.cpp, Avalon, Colibri, ComfyUI),
+that also runs on AMD Radeon or Intel Arc (Ollama, llama.cpp, Avalon, Colibri, Magnitude, ComfyUI),
 and Kindi, which of the host's GPUs it gets (`tools/setup-host-gpu.sh
 --list`), then checks or installs the driver once per chosen card (`--card`)
 and once for the NVIDIA-only targets, so targets on one host can use different
@@ -950,7 +961,7 @@ hangup the output goes to `/var/log/osr-install-interrupted.log`
 recorded setting, and additionally compares services, listening ports and the
 router's view of the target before and after each one.
 
-Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi and Colibri save the last good settings and
+Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude save the last good settings and
 reuse them unless non-empty overrides are given; an interrupted first install
 resumes its pending settings, and an existing install without a readable
 record requires explicit values. Their upgrades take an exclusive lock,
@@ -1312,14 +1323,14 @@ other targets.
 * `tests/test-repo.sh` checks repository invariants: unit hardening, no secrets
   in `env/`, UTF-8, embedded copies in sync, Honcho's copy of the Hermes
   dispatcher, Maya's update switch, pinned weights and commits (Xolotl, Avalon,
-  Kindi, Colibri, PolyStrata), LiteLLM locks and the upgrade contract.
+  Kindi, Colibri, PolyStrata, Magnitude), LiteLLM locks and the upgrade contract.
 * `.gitea/workflows/tests.yml` runs the suites with `--strict` (its job
   container must run as root), ShellCheck on every repository shell file and
   ruff, with separate router, bridge, LiteLLM and Open Terminal venvs and
   Node.js for DeepSeek Harness's `configure.mjs` tests.
   `.github/workflows/tests.yml` is an identical copy for GitHub Actions, where
   the suites run through `sudo`. The `strata-upstream`,
-  `maya-upstream`, `xolotl-upstream`, `avalon-upstream`, `kindi-upstream`, `colibri-upstream`, `polystrata-upstream`,
+  `maya-upstream`, `xolotl-upstream`, `avalon-upstream`, `kindi-upstream`, `colibri-upstream`, `polystrata-upstream`, `magnitude-upstream`,
   `freellmapi-upstream` and `honcho-upstream` jobs each fetch one pinned upstream, kept separate so a
   GitHub outage cannot hide the main results.
 * `tests/test-upgrade-all.sh` keeps `upgrade-all.sh`'s deploy file lists equal

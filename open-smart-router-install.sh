@@ -851,6 +851,8 @@ valid_ollama_addr() {
   [[ "$raw" == colibri://* ]] && raw="${raw#colibri://}"
   raw="${raw#polystrata+}"
   [[ "$raw" == polystrata://* ]] && raw="${raw#polystrata://}"
+  raw="${raw#magnitude+}"
+  [[ "$raw" == magnitude://* ]] && raw="${raw#magnitude://}"
   if [[ "$raw" == http://* || "$raw" == https://* ]]; then
     valid_http_url "$raw"; return $?
   fi
@@ -864,7 +866,7 @@ valid_ollama_addr() {
 }
 # Normalise any accepted form to a base URL with an explicit port.
 # Stored form: http://host:port for Ollama or a kind-prefixed URL for
-# LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri and PolyStrata, matching the manager, router and monitor.
+# LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata and Magnitude, matching the manager, router and monitor.
 normalize_ollama_url() {
   local raw="${1%/}" prefix="" port="$OLLAMA_PORT"
   if [[ "$raw" == lmstudio+* ]]; then
@@ -903,14 +905,21 @@ normalize_ollama_url() {
     prefix="polystrata+"; raw="${raw#polystrata+}"; port="${POLYSTRATA_PORT:-8080}"
   elif [[ "$raw" == polystrata://* ]]; then
     prefix="polystrata+"; raw="${raw#polystrata://}"; port="${POLYSTRATA_PORT:-8080}"
+  elif [[ "$raw" == magnitude+* ]]; then
+    prefix="magnitude+"; raw="${raw#magnitude+}"; port="${MAGNITUDE_PORT:-10100}"
+  elif [[ "$raw" == magnitude://* ]]; then
+    prefix="magnitude+"; raw="${raw#magnitude://}"; port="${MAGNITUDE_PORT:-10100}"
   fi
   if [[ "$raw" == http://* || "$raw" == https://* ]]; then
-    printf '%s%s\n' "$prefix" "$raw"
+    :
   elif [[ "$raw" == *:* ]]; then
-    printf '%shttp://%s\n' "$prefix" "$raw"
+    raw="http://${raw}"
   else
-    printf '%shttp://%s:%s\n' "$prefix" "$raw" "$port"
+    raw="http://${raw}:${port}"
   fi
+  # Magnitude's API is at /inference/v1, so its entry carries that path.
+  if [[ "$prefix" == magnitude+ && "${raw#*://}" != */* ]]; then raw+=/inference; fi
+  printf '%s%s\n' "$prefix" "$raw"
 }
 # Comma-separated 1-based server numbers, each within range.
 valid_tier_selection() {
@@ -1031,6 +1040,7 @@ target_table() {
     'airllm|model|AirLLM: one model larger than RAM/VRAM, streamed from disk (slow)|http://@IP@:11434||:nvidia' \
     'kindi|model|Kindi (Ternary-Bonsai-2 2B-27B) on a small or old NVIDIA GPU (Kepler to RTX 50), or the CPU|kindi+http://@IP@:@PORT@|kindi|optional:nvidia' \
     'colibri|model|Colibri: large MoE models with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan); you place the model|colibri+http://@IP@:@PORT@|colibri|optional:nvidia,amd,intel' \
+    'magnitude|model|Magnitude: open models from 1.7B to 594B, the quant chosen for this CT and experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan)|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel' \
     'llamacpp|model|llama.cpp llama-server behind an Ollama bridge (CUDA, or Vulkan on AMD/Intel Arc)|http://@IP@:11434||required:nvidia,amd,intel' \
     'strata|model|Strata (Qwen3.8-Flash-Next) on an NVIDIA GPU|strata+http://@IP@:@PORT@|strata|required:nvidia' \
     'polystrata|model|PolyStrata: Qwen3.8-Flash-Next or one of 14 experimental families (GLM, DeepSeek, Gemma 4, Qwen3.6, ...) on an NVIDIA GPU|polystrata+http://@IP@:@PORT@|polystrata|required:nvidia' \
@@ -1076,7 +1086,8 @@ llamacpp_model_given() {
 # AVALON_BACKEND (rocm: AMD, cuda: NVIDIA). Kindi uses an NVIDIA GPU when
 # present, needs one with KINDI_BACKEND=cuda and none with cpu. Colibri uses a
 # GPU when given one (CUDA on NVIDIA, Vulkan on AMD or Intel Arc), needs one
-# with COLIBRI_BACKEND=cuda or vulkan and none with cpu. Ollama and
+# with COLIBRI_BACKEND=cuda or vulkan and none with cpu; Magnitude likewise with
+# MAGNITUDE_BACKEND=gpu or cpu (it picks CUDA or Vulkan itself). Ollama and
 # ComfyUI follow GPU (nvidia, amd or intel picks one; no or none runs on the CPU).
 target_gpu_spec() {
   local need vendors gens
@@ -1105,6 +1116,11 @@ target_gpu_spec() {
       case "${COLIBRI_BACKEND:-auto}" in
         cuda) need=required vendors=nvidia ;;
         vulkan) need=required vendors=amd,intel ;;
+        cpu) need="" ;;
+      esac ;;
+    magnitude)
+      case "${MAGNITUDE_BACKEND:-auto}" in
+        gpu) need=required ;;
         cpu) need="" ;;
       esac ;;
     ollama|comfyui)
@@ -1243,6 +1259,21 @@ prompt_colibri_model() {
     "$(( (rootfs > 10 ? rootfs - 10 : 0) * 1073741824 ))"
 }
 
+# Magnitude's model: auto (its own recommendation for the CT), one of its
+# catalog, a Hugging Face GGUF, or none. Unattended runs download none unless
+# MAGNITUDE_MODEL is set.
+prompt_magnitude_model() {
+  [[ " ${TARGETS:-} " == *' magnitude '* ]] || return 0
+  local helper="${TARGETS_DIR}/magnitude/model-select.sh" interactive=true rootfs="${MAGNITUDE_ROOTFS_GB:-160}"
+  [[ -r $helper ]] || { echo "Missing $helper." >&2; return 1; }
+  # shellcheck source=targets/magnitude/model-select.sh
+  source "$helper"
+  [[ ${NONINTERACTIVE:-false} != true ]] || interactive=false
+  [[ $rootfs =~ ^[0-9]+$ ]] || rootfs=160
+  # As its provisioner counts: about 6 GiB for the system and two releases.
+  magnitude_choose_model "$interactive" "$(( (rootfs > 6 ? rootfs - 6 : 0) * 1073741824 ))"
+}
+
 # prompt_target_gpus: for each selected target that runs on AMD Radeon or Intel
 # Arc (Ollama, llama.cpp, ComfyUI), and for Kindi, ask which of the host's GPUs it gets; the
 # answer is <PREFIX>_GPU_CARD (a PCI address, or none: the CPU). Targets that
@@ -1344,7 +1375,7 @@ run_host_gpu_tool() {
   local -a gpu_args=("$@")
   if [[ ",$vendors," == *,amd,* ]]; then
     for name in $targets; do
-      case "$name" in colibri|llamacpp) ;; *) render_only=0; break ;; esac
+      case "$name" in colibri|magnitude|llamacpp) ;; *) render_only=0; break ;; esac
     done
     (( ! render_only )) || gpu_args+=(--amd-render-only)
   fi
@@ -1583,13 +1614,26 @@ target_gpu_env() {
           if [[ -z "${GPU_DEVICES:-}" && -n "$render" ]]; then echo "GPU_DEVICES=${render}"; fi ;;
         *) [[ "$colibri_backend" != auto ]] || echo "COLIBRI_BACKEND=cpu" ;;
       esac ;;
+    magnitude)
+      if [[ $state != ready ]]; then
+        [[ "${MAGNITUDE_BACKEND:-auto}" != auto ]] || echo "MAGNITUDE_BACKEND=cpu"
+        return 0
+      fi
+      # Without a node the provisioner resolves the chosen address itself.
+      [[ -z "${GPU_DEVICES:-}" ]] || return 0
+      [[ -z "$pci" ]] || echo "GPU_CARD=${pci}"
+      if [[ $vendor == nvidia && -n "$minor" ]]; then
+        echo "GPU_DEVICES=/dev/nvidia${minor} /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools"
+      elif [[ $vendor != nvidia && -n "$render" ]]; then
+        echo "GPU_DEVICES=${render}"
+      fi ;;
   esac
 }
 
-# Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi and Colibri take a template; the others choose or prompt for theirs.
+# Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude take a template; the others choose or prompt for theirs.
 target_needs_template() {
   [[ "$1" == strata || "$1" == polystrata || "$1" == basalt || "$1" == basalt-ada || "$1" == maya || "$1" == xolotl ||
-     "$1" == avalon || "$1" == kindi || "$1" == colibri ]]
+     "$1" == avalon || "$1" == kindi || "$1" == colibri || "$1" == magnitude ]]
 }
 
 # The newer NVIDIA repositories do not carry the targets' CUDA defaults.
@@ -1648,7 +1692,7 @@ normalize_target_selection() {
 target_menu_group() {
   case "$1" in
     gitea|mattermost) echo 'Services (CPU): configuration and alerts; created before OSR.' ;;
-    ollama|airllm|kindi|colibri) echo 'Model servers (CPU or optional GPU):' ;;
+    ollama|airllm|kindi|colibri|magnitude) echo 'Model servers (CPU or optional GPU):' ;;
     honcho) echo 'Memory infrastructure (CPU): created before agents.' ;;
     freellmapi) echo 'Cloud gateway (CPU): prompts leave your network; never chosen by auto.' ;;
     *)
@@ -1761,6 +1805,11 @@ valid_colibri_template() { valid_strata_template "$1"; }
 # floors (8192 MiB, 40 GiB) - for the engine; the model needs more.
 valid_colibri_memory_mb() { [[ $1 =~ ^[1-9][0-9]{3,8}$ ]] && (( $1 >= 8192 )); }
 valid_colibri_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{1,5}$ ]] && (( $1 >= 40 )); }
+# Magnitude: prebuilt for glibc 2.35, so the same releases. The floors are its
+# provisioner's, for the engine; the model needs more.
+valid_magnitude_template() { valid_strata_template "$1"; }
+valid_magnitude_memory_mb() { [[ $1 =~ ^[1-9][0-9]{3,8}$ ]] && (( $1 >= 8192 )); }
+valid_magnitude_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{1,5}$ ]] && (( $1 >= 20 )); }
 # PolyStrata: Strata's setup.sh and CUDA toolkit fallback, so Strata's releases.
 valid_polystrata_template() { valid_strata_template "$1"; }
 # Basalt: Debian 13 or Ubuntu 26.04, current releases with GCC 13+ and long-term support.
@@ -1837,7 +1886,7 @@ host_gpu_cuda_arch() {
 # Colibri's toolkit lane (Debian 13 also has the Mesa its Vulkan lane wants).
 gpu_target_template_order() {
   case "$1" in
-    strata|polystrata|kindi|colibri) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
+    strata|polystrata|kindi|colibri|magnitude) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
     avalon) echo ubuntu-24.04 ubuntu-22.04 ;;
     basalt) echo debian-13 ubuntu-26.04 ;;
     basalt-ada) echo debian-13 ubuntu-26.04 ubuntu-24.04 ;;
@@ -1976,6 +2025,10 @@ prompt_target_settings() {
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Debian 13 or 12, Ubuntu 24.04 or 22.04; Debian 13 for Vulkan; downloaded if missing)" \
           "$template_var" "$default" valid_colibri_template || return 1
+      elif [[ $name == magnitude ]]; then
+        [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
+        prompt_until_valid "    Template (Debian 13 or 12, Ubuntu 24.04 or 22.04; Debian 13 for an AMD or Intel GPU; downloaded if missing)" \
+          "$template_var" "$default" valid_magnitude_template || return 1
       elif [[ $name == polystrata ]]; then
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Ubuntu 22.04/24.04 or Debian 12/13; downloaded if missing)" \
@@ -2025,6 +2078,20 @@ prompt_target_settings() {
       fi
       prompt_until_valid "    Disk (GiB, 40 or more; the model's files go on it)" COLIBRI_ROOTFS_GB \
         "${COLIBRI_ROOTFS_GB:-160}" valid_colibri_rootfs_gb || return 1
+    fi
+    if [[ $name == magnitude ]]; then
+      host_mib="$(host_memory_mib)"
+      echo "    Magnitude keeps what does not fit the GPU in RAM, and the rest on disk. After GPU"
+      echo "    selection you choose a model; downloads run from 1 GB (LFM3 1.7B) over 15-35 GB"
+      echo "    (Qwen3.6 35B-A3B) to 511 GB (DeepSeek V4.1 Flash)."
+      [[ -z $host_mib ]] || echo "    This host has ${host_mib} MiB; leave some for Proxmox."
+      prompt_until_valid "    RAM (MiB, 8192 or more)" MAGNITUDE_MEMORY_MB "${MAGNITUDE_MEMORY_MB:-65536}" \
+        valid_magnitude_memory_mb || return 1
+      if [[ -n $host_mib ]] && (( MAGNITUDE_MEMORY_MB > host_mib )); then
+        echo "    WARNING: ${MAGNITUDE_MEMORY_MB} MiB is more than this host's ${host_mib} MiB." >&2
+      fi
+      prompt_until_valid "    Disk (GiB, 20 or more; the models go on it)" MAGNITUDE_ROOTFS_GB \
+        "${MAGNITUDE_ROOTFS_GB:-160}" valid_magnitude_rootfs_gb || return 1
     fi
     if [[ $name == polystrata ]]; then
       prompt_polystrata_model || return 1
@@ -2630,9 +2697,9 @@ prompt_polystrata_message_cache() {
 }
 
 # target_default_port NAME: the API port a model target serves by default
-# (Kindi keeps its own 8093; the other Strata-style targets, Colibri included,
-# use 8080).
-target_default_port() { if [[ $1 == kindi ]]; then echo 8093; else echo 8080; fi; }
+# (Kindi keeps its own 8093 and Magnitude its 10100; the other Strata-style
+# targets, Colibri included, use 8080).
+target_default_port() { case $1 in kindi) echo 8093 ;; magnitude) echo 10100 ;; *) echo 8080 ;; esac; }
 # target_server_entry NAME: the router's server entry for a model target.
 target_server_entry() {
   local name="$1" prefix ip_var entry port_var
@@ -2679,6 +2746,7 @@ target_drafting_settings() {
     basalt-ada) echo BASALT_ADA_MTP BASALT_ADA_DRAFTER ;;
     llamacpp) echo LLAMA_MTP LLAMA_DRAFTER LLAMA_DRAFT_MODEL LLAMA_DRAFT_MODEL_URL ;;
     colibri) echo COLIBRI_MTP COLIBRI_DRAFTER ;;
+    magnitude) echo MAGNITUDE_DRAFTER ;;
     avalon) echo AVALON_MTP AVALON_DRAFTER ;;
     maya) echo MAYA_DRAFT ;;
     kindi) echo KINDI_SPEC ;;
@@ -2814,6 +2882,12 @@ run_target_provisioner() {
     # Answered here already: none (declined or unattended) keeps the
     # provisioner from suggesting the model a second time.
     [[ "$name" != colibri ]] || export COLIBRI_MODEL_ID="${colibri_model_id:-none}"
+    if [[ "$name" == magnitude ]]; then
+      # Answered here already, too: none keeps the provisioner from asking.
+      export MAGNITUDE_MODEL="${MAGNITUDE_MODEL:-none}"
+      [[ -z ${MAGNITUDE_MEMORY_MB:-} ]] || export MEMORY_MB="$MAGNITUDE_MEMORY_MB"
+      [[ -z ${MAGNITUDE_ROOTFS_GB:-} ]] || export ROOTFS_GB="$MAGNITUDE_ROOTFS_GB"
+    fi
     # The router's MEMORY is unset above; Strata gets the RAM chosen for its CT.
     [[ "$name" != strata || -z ${STRATA_MEMORY_MB:-} ]] || export MEMORY_MB="$STRATA_MEMORY_MB"
     [[ "$name" != basalt || -z ${BASALT_MEMORY_MB:-} ]] || export MEMORY_MB="$BASALT_MEMORY_MB"
@@ -3308,7 +3382,7 @@ prompt_model_servers() {
   for (( i = 1; i <= MODEL_SERVER_COUNT; i++ )); do
     local var="MODEL_SERVER_${i}"
     default_addr="${!var:-}"
-    prompt_until_valid "  Server ${i} (IP, host:port, URL, lmstudio://host, strata://host, basalt://host, maya://host, xolotl://host, avalon://host, kindi://host, colibri://host or polystrata://host)" \
+    prompt_until_valid "  Server ${i} (IP, host:port, URL, lmstudio://host, strata://host, basalt://host, maya://host, xolotl://host, avalon://host, kindi://host, colibri://host, polystrata://host or magnitude://host)" \
       raw "$default_addr" valid_ollama_addr || return 1
     MODEL_SERVERS+=("$(normalize_ollama_url "$raw")")
   done
@@ -4178,6 +4252,7 @@ prompt_polystrata_kv_cache || exit 1
 prompt_polystrata_message_cache || exit 1
 prepare_host_gpu || exit 1
 prompt_colibri_model || exit 1
+prompt_magnitude_model || exit 1
 # Root SSH between the cluster's nodes, for later upgrades from any node.
 prepare_cluster_ssh || exit 1
 # Gitea and Mattermost, if selected, are created now: the prompts below take
@@ -4557,7 +4632,7 @@ _DEFAULTS = {
         # tool-capable. Their APIs say nothing per model, but each of these
         # servers parses "tools" and returns OpenAI tool_calls. A kind left
         # out is reported unknown. Blank: none.
-        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata",
+        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
     },
     "http": {
         # Seconds to establish a TCP connection to a backend. Short on purpose:
@@ -4727,6 +4802,13 @@ _DEFAULTS = {
         "hy4-flash-sq-128": "220B",
         "nemochonk-ultra": "95B",
         "nemochonk-compact": "95B",
+        # Magnitude's ids are GGUF files; they are looked up by the model's
+        # name alone, without repository, shard and quant (gguf_base_name).
+        # GLM-5.3-Flash and Qwen3.8-Flash-Next use the entries above.
+        "deepseek-v4.1-flash-1214": "552B",
+        "inkling-2-mini": "26B",
+        "inkling-2-small": "594B",
+        "nemotron-3.5-bolt-e4b": "7.5B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -5085,6 +5167,9 @@ SERVER_KINDS = {
                 "label": "Colibri", "openai": True},
     "polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY",
                    "label": "PolyStrata", "openai": True},
+    # Its API is under /inference, which is part of the entry's URL.
+    "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
+                  "label": "Magnitude", "openai": True},
 }
 OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # Capabilities a /v1/models entry can declare (Colibri's "capabilities") that
@@ -5759,8 +5844,29 @@ async def fetch_lmstudio_models(client: httpx.AsyncClient, server: str) -> tuple
     return server, None, last_error or "no LM Studio model API answered"
 
 
+# What a GGUF file name appends to the model's name: how it was quantized.
+GGUF_QUANT_TAG = re.compile(
+    r"[-.](?:ud|gsq-rco|qat|qad|mtp|int[48]|nvfp4|mxfp4|fp8|bf16|f16|f32|i?q\d(?:_[a-z0-9]+)*)$")
+
+
+def gguf_base_name(model_id: str) -> str:
+    """The model a GGUF id names, for [model_sizes]:
+    'hf:unsloth/GLM-5.3-Flash-GGUF/UD-IQ2_XXS/GLM-5.3-Flash-UD-IQ2_XXS-00001-of-00004.gguf'
+    -> 'glm-5.3-flash'. Only quantization tags are removed, so a changed model
+    (pruned, merged, a coder version) keeps a name of its own. '' for other ids."""
+    name = model_id.lower().rsplit("/", 1)[-1]
+    if not name.endswith(".gguf"):
+        return ""
+    name = re.sub(r"-\d{5}-of-\d{5}$", "", name[:-len(".gguf")])
+    while True:
+        shorter = GGUF_QUANT_TAG.sub("", name)
+        if shorter == name:
+            return name
+        name = shorter
+
+
 async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
-    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri or PolyStrata model IDs and capabilities at /v1/models."""
+    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude model IDs and capabilities at /v1/models."""
     try:
         response = await client.get(f"{server_base(server)}/v1/models",
                                     headers=backend_headers(server),
@@ -5797,6 +5903,8 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
             # and variants stay unknown unless the API or the id gives one.
             if not size:
                 size = MODEL_SIZES.get(str(model["id"]).lower())
+                if not size and server_kind(server) == "magnitude":
+                    size = MODEL_SIZES.get(gguf_base_name(str(model["id"])))
             # Field names used by OpenAI-style servers (vLLM-style
             # max_model_len included), then the served context that
             # llama-server and Strata-style servers give as meta.n_ctx
@@ -5819,6 +5927,10 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
                 raw["tools"] = True if not isinstance(outputs, list) or "text" in outputs else None
                 if str(model["id"]).lower() in NO_TOOL_MODELS.get(server_kind(server), ()):
                     raw["tools"] = None
+                # Magnitude says per model whether its chat template takes tools.
+                parameters = model.get("supported_parameters")
+                if server_kind(server) == "magnitude" and isinstance(parameters, list):
+                    raw["tools"] = "tools" in parameters
             entries.append(build_entry(server, raw, caps))
         return server, entries, None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -7756,6 +7868,9 @@ SERVER_KINDS = {
                 "label": "Colibri", "openai": True},
     "polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY",
                    "label": "PolyStrata", "openai": True},
+    # Its API is under /inference, which is part of the entry's URL.
+    "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
+                  "label": "Magnitude", "openai": True},
 }
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
              for kind, spec in SERVER_KINDS.items()}
@@ -8276,6 +8391,10 @@ PYEOF
         printf '      model: openai/%s\n' "$tag"
         printf '      api_base: %s/v1\n' "${url#polystrata+}"
         printf '      api_key: none\n'
+      elif [[ "$url" == magnitude+* ]]; then
+        printf '      model: openai/%s\n' "$tag"
+        printf '      api_base: %s/v1\n' "${url#magnitude+}"
+        printf '      api_key: none\n'
       else
         printf '      model: ollama/%s\n' "$tag"
         printf '      api_base: %s\n' "$url"
@@ -8431,7 +8550,7 @@ tools_strict = false
 # OpenAI tool_calls (Colibri on every chat engine but Inkling and OLMoE, whose
 # support stays unknown). Remove a kind to report its models' tool support as
 # unknown again. Blank: none.
-tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata
+tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude
 
 [http]
 # Seconds to open a connection to a backend. This is how long a dead host can
@@ -8643,6 +8762,14 @@ hy4-flash-sq-96 = 220B
 hy4-flash-sq-128 = 220B
 nemochonk-ultra = 95B
 nemochonk-compact = 95B
+# Magnitude's ids are GGUF files (hf:<owner>/<repo>/<file>.gguf). They are
+# looked up here by the model's name alone, without repository, shard number
+# and quant, so one line covers every quant. GLM-5.3-Flash and
+# Qwen3.8-Flash-Next use the lines above; names with a size need none.
+deepseek-v4.1-flash-1214 = 552B
+inkling-2-mini = 26B
+inkling-2-small = 594B
+nemotron-3.5-bolt-e4b = 7.5B
 INIEOF
 
 cat > "${REPO_DIR}/services/osr-monitor/monitor.ini" <<'INIEOF'
@@ -8653,7 +8780,7 @@ cat > "${REPO_DIR}/services/osr-monitor/monitor.ini" <<'INIEOF'
 interval_seconds = 15
 timeout_seconds = 5
 # Path appended to each Ollama backend URL for the health probe. LM Studio,
-# Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri and PolyStrata are probed on /v1/models with
+# Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata and Magnitude are probed on /v1/models with
 # their own keys when set, and are skipped by the keep-alive pinner. They count
 # as down while that list is empty (their engine is not running), and so does a
 # Colibri that is parked until a model is placed.
@@ -8802,9 +8929,9 @@ LITELLM_REQ="${REPO_DIR}/services/litellm-proxy/requirements.txt"
 LITELLM_LOCK="${REPO_DIR}/services/litellm-proxy/requirements.lock"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 # Default ports of the other server kinds are in kind_field (LM Studio 1234,
-# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093);
+# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093, Magnitude 10100);
 # LMSTUDIO_PORT, STRATA_PORT, BASALT_PORT, MAYA_PORT, XOLOTL_PORT, AVALON_PORT,
-# KINDI_PORT, COLIBRI_PORT and POLYSTRATA_PORT in the environment override them.
+# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT and MAGNITUDE_PORT in the environment override them.
 LMSTUDIO_PORT="${LMSTUDIO_PORT:-1234}"
 SERVER_TYPE="auto"   # --type ollama|<kind>|auto for add / set-tier (see server_kinds)
 MODEL_SERVER_MAX="${MODEL_SERVER_MAX:-20}"
@@ -8868,11 +8995,12 @@ Commands:
   discover                   Ask OSR to re-poll and print the live model inventory
   add <addr> [addr...]       Add server(s). Address may be IP, host:port or a URL.
                              LM Studio, Strata, Basalt, Maya, Xolotl, Avalon,
-                             Kindi, Colibri and PolyStrata are detected
+                             Kindi, Colibri, PolyStrata and Magnitude are detected
                              automatically, or use lmstudio://host /
                              strata://host / basalt://host / maya://host /
                              xolotl://host / avalon://host / kindi://host /
-                             colibri://host / polystrata://host or --type. A
+                             colibri://host / polystrata://host /
+                             magnitude://host or --type. A
                              Colibri started with an API key needs
                              colibri://host; a PolyStrata serving a
                              Qwen3.8-Flash-Next family answers like Strata and
@@ -8941,6 +9069,9 @@ Commands:
   set-polystrata-token [token|--off]
                              Bearer token for PolyStrata servers with an API key
                              (stored in secrets.env)
+  set-magnitude-token [token|--off]
+                             Bearer token for Magnitude servers (stored in
+                             secrets.env)
   set-api-key [key|--generate|--off]
                              Require "Authorization: Bearer <key>" on OSR
                              API (Open WebUI is given the same key)
@@ -8973,7 +9104,7 @@ Commands:
 
 Options:
   --tier <t[,t...]>          With 'add': also assign the new server(s) to these tiers
-  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata> With 'add' / 'set-tier': the server's API (default:
+  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude> With 'add' / 'set-tier': the server's API (default:
                              auto-detect by probing; ollama when --no-probe)
   --apply                    Apply + restart services after the change
   --commit[=msg]             Commit and push the change after applying
@@ -9045,6 +9176,7 @@ Examples (one or more for every command and option):
     manage-model-servers.sh set-kindi-token --off --apply
     manage-model-servers.sh set-colibri-token <token> --apply
     manage-model-servers.sh set-polystrata-token <token> --apply
+    manage-model-servers.sh set-magnitude-token <token> --apply
     manage-model-servers.sh set-webhook https://mm.example.lan/hooks/abc123 --apply
     manage-model-servers.sh set-webhook --channel alerts --username osr-monitor --apply
     manage-model-servers.sh set-webhook --verify-tls false --apply
@@ -9085,9 +9217,12 @@ valid_hostname_or_ip() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
 #   port   -- default port (overridable through the <KIND>_PORT variable)
 #   openai -- 1 for Strata-style servers (models at /v1/models, LiteLLM's
 #             openai provider), 0 for LM Studio (its own API and provider)
-server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata; }
+#   path   -- where that API's /v1 lives when it is not at the root. It is part
+#             of the stored entry (magnitude+http://host:10100/inference), so
+#             every consumer appends /v1/... as for the other kinds
+server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude; }
 kind_field() {
-  local spec key label port_var port_default openai value
+  local spec key label port_var port_default openai path value
   case "$1" in
     lmstudio) spec='LMSTUDIO_API_TOKEN|LM Studio|LMSTUDIO_PORT|1234|0' ;;
     strata)   spec='STRATA_API_KEY|Strata|STRATA_PORT|8080|1' ;;
@@ -9098,14 +9233,16 @@ kind_field() {
     kindi)    spec='KINDI_API_KEY|Kindi|KINDI_PORT|8093|1' ;;
     colibri)  spec='COLIBRI_API_KEY|Colibri|COLIBRI_PORT|8080|1' ;;
     polystrata) spec='POLYSTRATA_API_KEY|PolyStrata|POLYSTRATA_PORT|8080|1' ;;
+    magnitude) spec='MAGNITUDE_API_KEY|Magnitude|MAGNITUDE_PORT|10100|1|/inference' ;;
     *) return 1 ;;
   esac
-  IFS='|' read -r key label port_var port_default openai <<< "$spec"
+  IFS='|' read -r key label port_var port_default openai path <<< "$spec"
   case "$2" in
     key) printf '%s\n' "$key" ;;
     label) printf '%s\n' "$label" ;;
     port) value="${!port_var:-}"; printf '%s\n' "${value:-$port_default}" ;;
     openai) printf '%s\n' "$openai" ;;
+    path) printf '%s\n' "$path" ;;
     *) return 1 ;;
   esac
 }
@@ -9121,7 +9258,7 @@ is_server_kind() {
 }
 is_openai_kind() { is_server_kind "$1" && [[ "$(kind_field "$1" openai)" == 1 ]]; }
 openai_kinds() { local k; for k in $(server_kinds); do is_openai_kind "$k" && echo "$k"; done; return 0; }
-# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri or PolyStrata"
+# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude"
 kind_labels() {
   local out=Ollama k label last=""
   for k in $(server_kinds); do
@@ -9229,6 +9366,9 @@ normalize_addr() {
     base="http://${raw}:${port}"
   fi
   if is_server_kind "$kind"; then
+    # An address without a path gets the kind's own (Magnitude's /inference).
+    rest="${base#*://}"
+    [[ "$rest" == */* ]] || base+="$(kind_field "$kind" path)"
     printf '%s+%s\n' "$kind" "$base"
   else printf '%s\n' "$base"; fi
 }
@@ -9240,8 +9380,12 @@ detect_server_kind() {
      [[ "$body" == *'"models"'* ]]; then
     echo ollama; return 0
   fi
-  # Both services identify themselves at public /health without credentials.
-  if body="$(curl -fsS --max-time "$PROBE_TIMEOUT" "${base}/health" 2>/dev/null)"; then
+  # These services identify themselves at public /health without credentials.
+  # Magnitude's is at the root, although its API is under /inference.
+  if body="$(curl -fsS --max-time "$PROBE_TIMEOUT" "${base%/inference}/health" 2>/dev/null)"; then
+    if [[ "$body" =~ \"service\"[[:space:]]*:[[:space:]]*\"magnitude-acn\" ]]; then
+      echo magnitude; return 0
+    fi
     if [[ "$body" =~ \"service\"[[:space:]]*:[[:space:]]*\"strata\" ]]; then
       # PolyStrata serves through the same server. A model of its own engine
       # (a family upstream Strata does not have; its id is <family name>-<size>)

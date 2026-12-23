@@ -5,7 +5,7 @@
 
 export const TIERS = ['fast', 'medium', 'large', 'xlarge'];
 export const KINDS = ['ollama', 'lmstudio', 'strata', 'basalt', 'maya', 'xolotl',
-  'avalon', 'kindi', 'colibri', 'polystrata'];
+  'avalon', 'kindi', 'colibri', 'polystrata', 'magnitude'];
 export const TOKEN_KINDS = KINDS.filter((k) => k !== 'ollama');
 export const PROVIDERS = ['openai', 'anthropic', 'gemini'];
 
