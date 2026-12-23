@@ -178,6 +178,7 @@ STORAGE=${STORAGE:-}
 IP_CIDR=${IP_CIDR:-}
 GATEWAY=${GATEWAY:-}
 CT_HOSTNAME=${CT_HOSTNAME:-strata-target}
+STRATA_TARGET_TAG=${STRATA_TARGET_TAG:-strata}
 BRIDGE=${BRIDGE:-vmbr0}
 CORES=${CORES:-8}
 MEMORY_MB=${MEMORY_MB:-65536}
@@ -250,6 +251,7 @@ strata_engine=$(strata_family_engine "$STRATA_FAMILY" || true)
 valid_ip_cidr "$IP_CIDR" || die 'IP_CIDR must be dhcp or a valid IPv4 address/CIDR.'
 if [[ $IP_CIDR != dhcp ]]; then ipv4 "$GATEWAY" || die 'GATEWAY must be a valid IPv4 address for a static IP.'; fi
 [[ $CT_HOSTNAME =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die 'CT_HOSTNAME must be a DNS label.'
+[[ $STRATA_TARGET_TAG == strata || $STRATA_TARGET_TAG == strata-avx ]] || die 'Invalid STRATA_TARGET_TAG.'
 [[ $BRIDGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid BRIDGE.'
 for name in CORES MEMORY_MB ROOTFS_GB STRATA_CONTEXT; do positive_int "$name" "${!name}"; done
 (( MEMORY_MB >= 32768 )) || die 'MEMORY_MB must be at least 32768 for Strata.'
@@ -283,7 +285,7 @@ fi
 [[ $STRATA_READY_TIMEOUT =~ ^[1-9][0-9]{0,5}$ ]] || die 'STRATA_READY_TIMEOUT must be a positive number of seconds.'
 [[ $STRATA_ALLOW_NO_KEY =~ ^(true|false)$ ]] || die 'STRATA_ALLOW_NO_KEY must be true or false.'
 
-source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source_dir=${STRATA_SOURCE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}
 # Where to send a host without an NVIDIA driver (the router installer runs it too).
 gpu_hint=" Without an NVIDIA driver on this host, run: bash ${source_dir%/*/*}/tools/setup-host-gpu.sh"
 for file in install-target.sh strata.service families.sh; do
@@ -373,7 +375,7 @@ net="name=eth0,bridge=$BRIDGE,ip=$IP_CIDR,firewall=1"
 [[ -z $VLAN_TAG ]] || net+=",tag=$VLAN_TAG"
 create=(pct create "$CT_ID" "$TEMPLATE" --hostname "$CT_HOSTNAME" --ostype "$ostype"
     --unprivileged 1 --features nesting=1 --cores "$CORES" --memory "$MEMORY_MB" --swap "$SWAP_MB"
-    --rootfs "$STORAGE:$ROOTFS_GB" --net0 "$net" --onboot "$ONBOOT" --tags 'ai;ai-model;osr-target;strata'
+    --rootfs "$STORAGE:$ROOTFS_GB" --net0 "$net" --onboot "$ONBOOT" --tags "ai;ai-model;osr-target;$STRATA_TARGET_TAG"
     --description "Strata inference target; OpenAI API on TCP $STRATA_PORT")
 [[ -z $NAMESERVER ]] || create+=(--nameserver "$NAMESERVER")
 [[ -z $SSH_PUBLIC_KEY ]] || create+=(--ssh-public-keys "$SSH_PUBLIC_KEY")

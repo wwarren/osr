@@ -1833,6 +1833,7 @@ cmd_set_model() {
 
   local -a servers=()
   while IFS= read -r url || [[ -n "$url" ]]; do
+    # shellcheck disable=SC2190  # an indexed array here; another function has an associative one
     [[ -n "$url" ]] && servers+=("$url")
   done < <(get_tier "$tier")
   if (( ${#servers[@]} == 0 )); then
@@ -1915,6 +1916,7 @@ cmd_add_model() {
   (( $# > 0 )) && named=true
   listing="$(tier_servers_arg "$tier" "$@")" || exit 1
   while IFS= read -r url; do
+    # shellcheck disable=SC2190  # an indexed array here; another function has an associative one
     [[ -n "$url" ]] && servers+=("$url")
   done <<< "$listing"
   (( ${#servers[@]} > 0 )) \
@@ -2175,15 +2177,28 @@ repair_venv_access() {
 }
 
 # --- safe apply ---------------------------------------------------------------
+# Print a Python that has PyYAML, which the YAML check needs; fails when there
+# is none. Debian's python3 may lack it; a working LiteLLM venv always has it.
+# Goes by what the interpreter prints, not only by its exit status, so one that
+# runs nothing cannot pass for a parser.
+config_python() {
+  local py
+  for py in python3 "${LITELLM_DIR}/venv/bin/python"; do
+    if [[ "$("$py" -c 'import yaml; yaml.safe_load; print("yaml-ok")' 2>/dev/null)" == yaml-ok ]]; then
+      printf '%s\n' "$py"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Validate every file apply-config.sh is about to install. Prints one line per
-# problem; returns 1 if there was any. Nothing on the running system changes.
+# problem; returns 1 if there was any, or if there is no PyYAML to check with.
+# Nothing on the running system changes.
 validate_config() {
-  local py=python3
-  # The YAML check needs PyYAML. Debian's python3 may lack it; LiteLLM's venv
-  # always has it. (Without either, only a basic structural check runs.)
-  if ! python3 -c 'import yaml' 2>/dev/null && [[ -x "${LITELLM_DIR}/venv/bin/python" ]]; then
-    py="${LITELLM_DIR}/venv/bin/python"
-  fi
+  local py
+  # Without a parser the other files are still checked, and the YAML is an error.
+  py="$(config_python)" || py=python3
   "$py" - "$REPO_DIR" <<'PYEOF'
 import configparser, json, re, sys
 from pathlib import Path
@@ -2314,8 +2329,8 @@ text = (repo / rel).read_text() if (repo / rel).is_file() else None
 if text is None:
     err(rel, "missing")
 elif yaml is None:
-    if not re.search(r"^model_list:", text, re.M):
-        err(rel, "no model_list (PyYAML unavailable; only a basic check was possible)")
+    err(rel, "cannot be checked: neither python3 nor the LiteLLM venv has PyYAML "
+             "(on Debian: apt-get install python3-yaml)")
 else:
     try:
         doc = yaml.safe_load(text)
@@ -2655,7 +2670,7 @@ openwebui_restore_db() {
 }
 
 cmd_apply() {
-  local svc pair old new snapshot failed webui_from=""
+  local svc pair old new snapshot failed webui_from="" venv_built=false
   local -a affected=() legacy_pairs=() legacy_running=() renamed=() rollback=()
   if $DRY_RUN; then echo "  [dry-run] would apply config and restart services"; return 0; fi
   # Checked with -f, not -x: seeding through the Gitea contents API does not
@@ -2665,16 +2680,32 @@ cmd_apply() {
   tidy_env
   sync_kindi_timeouts
 
+  # An interrupted apply may have left the venv of the one before it.
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
+  # Validation needs PyYAML. Where only a missing or broken LiteLLM venv would
+  # have it, build that venv now instead of further down: refusing to run would
+  # keep apply from repairing it.
+  if ! config_python >/dev/null; then
+    echo "No PyYAML to validate the configuration with; installing LiteLLM into ${LITELLM_DIR}/venv first..."
+    litellm_keep_venv
+    if litellm_install && config_python >/dev/null; then
+      venv_built=true
+    else
+      litellm_restore_venv || true
+      note "  WARNING: LiteLLM install failed; the configuration cannot be validated."
+    fi
+  fi
+
   echo "Validating configuration..."
   if ! validate_config; then
-    note "Configuration is invalid; nothing was applied or restarted."
+    if $venv_built; then litellm_restore_venv || true; fi
+    note "Configuration is invalid or could not be checked; nothing was applied or restarted."
     return 1
   fi
 
-  # An interrupted apply may have left the venv of the one before it.
-  rm -rf -- "${LITELLM_DIR}/venv.prev"
   ensure_litellm_key
   mapfile -t affected < <(affected_services)
+  if $venv_built; then affected+=(litellm-proxy); fi
   local budget_before="" budget_after=""
   [[ ! -f "${ROUTER_DIR}/router.ini" ]] ||
     budget_before="$(ROUTER_INI="${ROUTER_DIR}/router.ini" kindi_timeout_seconds 2>/dev/null)" || budget_before=""
@@ -2704,7 +2735,7 @@ cmd_apply() {
   # extra, which crash-loops. Build its own venv before the unit is restarted.
   if ! litellm_venv_ok; then
     echo "LiteLLM venv missing or out of date; installing into ${LITELLM_DIR}/venv..."
-    litellm_keep_venv
+    $venv_built || litellm_keep_venv
     if litellm_install && litellm_venv_ok; then
       echo "  installed litellm $(litellm_installed_version)"
       affected+=(litellm-proxy)

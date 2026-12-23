@@ -256,6 +256,7 @@ lacks 'Warning: Qwen4'
 # The recommendation follows the card's size, then RAM and disk.
 # nvidia-smi is asked by PCI address: its own index (here the Ada card's 0)
 # need not match the device number (/dev/nvidia1).
+# shellcheck disable=SC2034  # read by the sourced model-select.sh
 BASALT_NVIDIA_PROC=$nvproc
 nvidia-smi() {
     case $1 in

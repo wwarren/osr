@@ -13,6 +13,10 @@
 # this can be wired straight into CI. Suites skip cases they cannot run here
 # (most end-to-end cases need root); the result lists them. With --strict, or
 # when CI=true, a skip fails the run, so CI cannot pass without running them.
+#
+# Suites run without stdin or a terminal, so an unfed prompt fails instead of
+# blocking. One that runs longer than SUITE_TIMEOUT seconds (default 1800) is
+# stopped and fails; the run goes on with the next suite.
 
 set -uo pipefail
 
@@ -20,6 +24,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/.." && pwd)"
 EXTRACT="${HERE}/lib/extract-functions.py"
 SKIP_PARSER="${HERE}/lib/parse-skips.py"
+RUN_SUITE="${HERE}/lib/run-suite.py"
+SUITE_TIMEOUT="${SUITE_TIMEOUT:-1800}"
 
 # suite-name : script-under-test : test-file
 SUITES=(
@@ -133,6 +139,7 @@ if $list_only; then
 fi
 
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
+[[ "$SUITE_TIMEOUT" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "SUITE_TIMEOUT must be a whole number of seconds, 1 to 999999" >&2; exit 2; }
 
 # ── coverage: which extracted functions have a `describe` block ───────────────
 uncovered_total=0
@@ -180,7 +187,7 @@ trap 'rm -f -- "$suite_out"' EXIT
 run_suite() {
   local name=$1 rc line reports
   shift
-  "$@" 2>&1 | tee "$suite_out"
+  python3 "$RUN_SUITE" "$SUITE_TIMEOUT" "$@" 2>&1 | tee "$suite_out"
   rc=${PIPESTATUS[0]}
   reports="$(python3 "$SKIP_PARSER" "$suite_out")" || return 1
   if [[ -n "$reports" ]]; then

@@ -18,14 +18,17 @@ hcom, then upgrades them in dependency order: router, Open WebUI, Gitea and Matt
 ComfyUI and Open Terminal, Honcho, the agents, MQTT, Circuit Breaker, monitoring (whose
 reconfigure rediscovers the targets), hcom (agents before the observer). Once an upgrade run starts, it adds the `hcom` tag to each detected
 hcom CT that lacks it, keeping its other tags. `--list` and `--dry-run` leave
-tags alone. Each component goes through its own supported path, so nothing about its
+tags alone. Finding hcom means running a check inside each CT, so with `--only`
+only CTs whose hcom the list can select are checked (and tagged): every CT for
+`hcom`, one CT for its ID or `hcom@ID`, and none for a target name such as
+`llamacpp`. Each component goes through its own supported path, so nothing about its
 settings or rollback changes:
 
 | Component | Upgraded with | Settings kept by |
 |---|---|---|
 | Router | `update-router-services.sh --host --no-push`, pushed once checks pass | Updater never touches `env/*.env`, tiers, `litellm_config.yaml`, ini files or secrets |
 | Open WebUI | `set-webui-version <pin> --apply` (never a downgrade) | `apply`'s snapshot and `webui.db` backup |
-| llama.cpp, AirLLM, Ollama, Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI | Current files pushed to `/root/<target>-target-deploy`, then `install-target.sh --upgrade` (ComfyUI keeps a release newer than its pin; a llama.cpp target without the monitor dashboard gets it, as the plan and summary say). No model question, as for every other model target; with `--colibri-model`, an interactive run asks for each Colibri CT whether to serve another model afterwards (default no), and a yes shows the model menu and runs `install-target.sh --model` after its upgrade | Each target's settings record or env files; the served Colibri model unless `--colibri-model` chooses another |
+| llama.cpp, AirLLM, Ollama, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI | Current files pushed to `/root/<target>-target-deploy` (both Strata variants use `/root/strata-target-deploy`; strata-avx compiles its engine again for a new Strata commit, which takes 10 to 40 minutes with the service stopped), then `install-target.sh --upgrade` (ComfyUI keeps a release newer than its pin; a llama.cpp target without the monitor dashboard gets it, as the plan and summary say). No model question, as for every other model target; with `--colibri-model`, an interactive run asks for each Colibri CT whether to serve another model afterwards (default no), and a yes shows the model menu and runs `install-target.sh --model` after its upgrade | Each target's settings record or env files; the served Colibri model unless `--colibri-model` chooses another |
 | Open Terminal | Current files pushed, installer rerun (running workspaces restart on their next request); then its Open WebUI connection is enabled for all users (needs the admin token; skipped without it) | Its recorded port, passed back; workspace limits kept by the installer; `OPEN_TERMINAL_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) | Accounts, router token and webhook are kept by their installers |
 | Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
@@ -40,7 +43,8 @@ root SSH to the other nodes, as Proxmox itself uses. The installer sets that up
 ([Cluster SSH](INSTALLATION.md#cluster-ssh)); check or repair it at any time with
 `bash tools/setup-cluster-ssh.sh`. When a node holding OSR CTs does not answer,
 the run names it before planning and, on a terminal, offers to run that tool
-for it, then checks again. Proxmox's `pct` acts only on CTs of its own node, so the run puts `tools/pct-cluster.sh` first on `PATH` as `pct`, for
+for it, then checks again. With `--only`, just the nodes of the selected CTs
+and the router are checked. Proxmox's `pct` acts only on CTs of its own node, so the run puts `tools/pct-cluster.sh` first on `PATH` as `pct`, for
 itself and every provisioner it runs. That wrapper runs the real `pct` on the
 node that holds each CT: here for a local CT, otherwise over SSH with the
 options Proxmox VE 9 uses (BatchMode, the node name as `HostKeyAlias`, the
@@ -90,7 +94,7 @@ MQTT's row is the CT's Mosquitto package, which follows Debian.
 | Open WebUI | `services/open-webui/requirements.txt` | PyPI `open-webui` | `set-webui-version` |
 | Ollama, llama.cpp, Honcho | the installer's (provisioner's) default | highest `vX.Y.Z` GitHub release, no pre-releases | `OLLAMA_VERSION`, `LLAMA_CPP_REF`, `HONCHO_REF` |
 | ComfyUI, Open Terminal | default tag and its reviewed commit | the same, with the commit the tag names now | `*_VERSION` and `*_COMMIT`; Open Terminal resolves a newer release's Python dependencies with pip when they differ from its lock |
-| Strata, PolyStrata, Xolotl, Avalon, Kindi, Colibri | the tested commit | the tip of `main` | `*_COMMIT` |
+| Strata, strata-avx, PolyStrata, Xolotl, Avalon, Kindi, Colibri | the tested commit | the tip of `main` | `*_COMMIT` (both Strata variants use `STRATA_COMMIT` in their guests) |
 | Magnitude | the tested release, by SHA-256 | highest `@magnitudedev/cli@X.Y.Z` GitHub release, checked against its own manifest | `MAGNITUDE_VERSION` |
 | DeepSeek Harness, OpenCode | the provisioner's default | npm `latest` tag | `DSH_VERSION`, `OPENCODE_VERSION` |
 | FreeLLMAPI | the provisioner's tested release | highest `vX.Y.Z` GitHub release | `FREELLMAPI_VERSION` (its image tag) |

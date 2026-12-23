@@ -116,7 +116,7 @@ authenticate; a keyed server that cannot identify itself is added as
 |---|---|---|---|
 | Ollama (also llama.cpp bridge, AirLLM) | 11434 | — | Keep-alive pinned by the monitor |
 | LM Studio | 1234 | `set-lmstudio-token` | Resident models preferred; `lmstudio_loaded_only = true` never triggers a just-in-time load. Names differ (`qwen/qwen3-14b`); set LM Studio's own idle TTL. Context counts per request: `context_length / parallel` unless `lmstudio_unified_kv = true` |
-| Strata | 8080 | `set-strata-token` | Must listen on a reachable address (below); `strata://host:11434` for that port |
+| Strata | 8080 | `set-strata-token` | Must listen on a reachable address (below); `strata://host:11434` for that port. A [strata-avx](targets/strata-avx/README.md) CT is a Strata server too; all Strata servers share the one key |
 | Basalt | 8080 | `set-basalt-token` | Model ID `BASALT_ALIAS` (default `qwen3.8-flash-next`). A [Basalt-Ada](targets/basalt-ada/README.md) CT is a Basalt server too (`BASALT_ADA_ALIAS`, e.g. `qwen4-35b-a3b`); all Basalt servers share the one key |
 | Maya | 8080 | `set-maya-token` | Model ID `glm-5.3-flash` |
 | Xolotl | 8080 | `set-xolotl-token` | `XOLOTL_MODEL_NAME` (default `deepseek-v4.1-flash`, sized 552B) |

@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -227,8 +227,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-three targets in menu order" \
-  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
+assert_eq "lists the twenty-four installable targets" \
+  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -251,6 +251,8 @@ assert_eq "and has no GPU requirement" "" "$(target_field honcho gpu)"
 assert_eq "and runs without a GPU" "" "$(target_field openclaw gpu)"
 assert_eq "service phase" service "$(target_field gitea phase)"
 assert_eq "router entry template" "strata+http://@IP@:@PORT@" "$(target_field strata entry)"
+assert_eq "AVX target uses the Strata router protocol" "strata+http://@IP@:@PORT@" "$(target_field strata-avx entry)"
+assert_eq "AVX target shares the Strata API key" strata "$(target_field strata-avx key)"
 assert_eq "key kind" basalt "$(target_field basalt key)"
 assert_eq "Basalt-Ada registers as a Basalt server, with Basalt's key" basalt "$(target_field basalt-ada key)"
 assert_eq "Basalt-Ada router entry template" "basalt+http://@IP@:@PORT@" "$(target_field basalt-ada entry)"
@@ -480,22 +482,22 @@ assert_contains "and said" "llamacpp uses the only GPU it can: 0000:03:00.0" "$(
 TARGETS=comfyui
 prompt_target_gpus > "$_out" 2>&1 <<< $'\n'
 assert_eq "a target that can do without is still asked (card or CPU)" 0000:03:00.0 "$COMFYUI_GPU_CARD"
-_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards" | sed '/0000:07:00.0/d')"
+_gpu_reset; export FAKE_GPU_LIST; FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards" | sed '/0000:07:00.0/d')"
 TARGETS=basalt-ada
 prompt_target_gpus > "$_out" 2>&1 </dev/null
 assert_eq "Basalt-Ada takes the host's one Ada card, not GPU 0" 0000:05:00.0 "$BASALT_ADA_GPU_CARD"
 assert_contains "and says which" "basalt-ada uses the only GPU it can: 0000:05:00.0" "$(cat "$_out")"
-_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+_gpu_reset; export FAKE_GPU_LIST; FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
 TARGETS=basalt-ada
 prompt_target_gpus > "$_out" 2>&1 <<< $'2\n'
 assert_eq "with two Ada cards it asks" 0000:07:00.0 "$BASALT_ADA_GPU_CARD"
 assert_not_contains "its menu has no CPU" "none: run on the CPU" "$(cat "$_out")"
 assert_not_contains "nor the Blackwell card" "0000:01:00.0  NVIDIA" "$(sed -n '/basalt-ada use/,$p' "$_out")"
-_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+_gpu_reset; export FAKE_GPU_LIST; FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
 TARGETS=basalt-ada
 NONINTERACTIVE=true prompt_target_gpus > "$_out" 2>&1 </dev/null
 assert_eq "unattended, the first Ada card" 0000:05:00.0 "$BASALT_ADA_GPU_CARD"
-_gpu_reset; export FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
+_gpu_reset; export FAKE_GPU_LIST; FAKE_GPU_LIST="$(sed 's/^/GPU_CARD=/' <<< "$_ada_cards")"
 BASALT_ADA_GPU_CARD=none TARGETS=basalt-ada
 assert_contains "none is refused" "BASALT_ADA_GPU_CARD=none: basalt-ada needs a GPU" "$(prompt_target_gpus 2>&1 <<< '')"
 BASALT_ADA_GPU_CARD=0000:01:00.0
@@ -827,6 +829,7 @@ unset MODEL_ALIAS MODEL_DOWNLOAD_URL
 
 describe target_needs_template
 assert_ok "Strata takes a template" target_needs_template strata
+assert_ok "strata-avx takes a template" target_needs_template strata-avx
 assert_ok "Maya takes a template" target_needs_template maya
 assert_ok "Xolotl takes a template" target_needs_template xolotl
 assert_ok "Avalon takes a template" target_needs_template avalon
@@ -855,17 +858,17 @@ assert_fail "OpenCode uses the router's" target_needs_template opencode
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 24 bogus "ollama,bogus"; do
+for _sel in 0 25 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
 
 describe normalize_target_selection
-assert_eq "names and numbers, in menu order" "gitea ollama kindi strata hermes" "$(normalize_target_selection 'hermes,3, 9,1,5')"
-assert_eq "each target once" ollama "$(normalize_target_selection '3,ollama')"
+assert_eq "names and numbers, in menu order" "ollama kindi strata hermes gitea" "$(normalize_target_selection 'hermes,3, 7,1,21')"
+assert_eq "each target once" ollama "$(normalize_target_selection '1,ollama')"
 assert_eq "none is empty" "" "$(normalize_target_selection none)"
 assert_eq "blank is empty" "" "$(normalize_target_selection '')"
 
@@ -885,28 +888,30 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'24\n8,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'25\n6,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
-assert_contains "the menu lists the model servers" "14) xolotl" "$(cat "$_out")"
-assert_contains "Avalon among them" "15) avalon" "$(cat "$_out")"
-assert_contains "PolyStrata follows Strata among the GPU servers" "10) polystrata" "$(sed -n '/GPU required/,$p' "$_out")"
-assert_contains "Basalt-Ada follows Basalt" "12) basalt-ada" "$(sed -n '/GPU required/,$p' "$_out")"
-assert_contains "Kindi with the CPU or optional-GPU servers" "5) kindi" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
-assert_contains "and Colibri" "6) colibri" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
-assert_contains "and Magnitude" "7) magnitude" "$(sed -n '/CPU or optional GPU/,/GPU required/p' "$_out")"
-assert_contains "the menu lists the companions" "17) hermes" "$(cat "$_out")"
-assert_contains "ComfyUI among them" "22) comfyui" "$(cat "$_out")"
-assert_contains "OpenClaw is grouped with agents" "18) openclaw" "$(cat "$_out")"
+assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
+assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
+assert_contains "strata-avx follows Strata" "8) strata-avx" "$(cat "$_out")"
+assert_contains "PolyStrata follows strata-avx" "9) polystrata" "$(cat "$_out")"
+assert_contains "Basalt-Ada follows Basalt" "11) basalt-ada" "$(cat "$_out")"
+assert_contains "Kindi is an inference engine" "3) kindi" "$(cat "$_out")"
+assert_contains "and Colibri" "4) colibri" "$(cat "$_out")"
+assert_contains "and Magnitude" "5) magnitude" "$(cat "$_out")"
+assert_contains "ComfyUI is an inference engine" "15) comfyui" "$(cat "$_out")"
+assert_contains "FreeLLMAPI is an inference engine" "16) freellmapi" "$(cat "$_out")"
+assert_contains "Hermes is an agent harness" "17) hermes" "$(cat "$_out")"
+assert_contains "OpenClaw follows Hermes" "18) openclaw" "$(cat "$_out")"
 assert_contains "DeepSeek Harness has its own menu choice" "19) deepseek-harness" "$(cat "$_out")"
 assert_contains "OpenCode follows the other agents" "20) opencode" "$(cat "$_out")"
-assert_contains "FreeLLMAPI is last, so earlier numbers stay" "23) freellmapi" "$(cat "$_out")"
-assert_contains "under its own heading" "Cloud gateway (CPU): prompts leave your network; never chosen by auto." "$(cat "$_out")"
-assert_contains "and Open Terminal after them" "21) open-terminal" "$(cat "$_out")"
-assert_contains "memory comes before agents" "Memory infrastructure (CPU)" "$(cat "$_out")"
-assert_contains "the GPU model group is explicit" "Model servers (GPU required by default)" "$(cat "$_out")"
-assert_contains "the CPU model group is explicit" "Model servers (CPU or optional GPU)" "$(cat "$_out")"
-assert_contains "the services come first" "Services (CPU): configuration and alerts" "$(cat "$_out")"
-assert_contains "starting with Gitea" "1) gitea" "$(cat "$_out")"
+assert_contains "Gitea is an accessory" "21) gitea" "$(cat "$_out")"
+assert_contains "Mattermost follows Gitea" "22) mattermost" "$(cat "$_out")"
+assert_contains "Honcho is an accessory" "23) honcho" "$(cat "$_out")"
+assert_contains "Open Terminal is an accessory" "24) open-terminal" "$(cat "$_out")"
+assert_contains "standalone accessories are explained" "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately" "$(cat "$_out")"
+assert_contains "inference heading" "Inference engines (model, image, and cloud):" "$(cat "$_out")"
+assert_contains "agent heading" "Agent harnesses:" "$(cat "$_out")"
+assert_contains "accessories heading" "Accessories (configuration, alerts, memory, and tools):" "$(cat "$_out")"
 INSTALL_TARGETS=""; INSTALL_GITEA=true; INSTALL_MATTERMOST=true
 prompt_target_selection > /dev/null 2>&1 <<< $'\n'
 assert_eq "INSTALL_GITEA / INSTALL_MATTERMOST pre-select the services" "gitea mattermost" "$TARGETS"
@@ -1464,22 +1469,32 @@ else
 fi
 
 describe target_menu_group
-assert_eq "services" 'Services (CPU): configuration and alerts; created before OSR.' "$(target_menu_group gitea)"
-assert_eq "CPU model servers" 'Model servers (CPU or optional GPU):' "$(target_menu_group airllm)"
-assert_eq "GPU model servers" 'Model servers (GPU required by default):' "$(target_menu_group llamacpp)"
-assert_eq "Honcho alone" 'Memory infrastructure (CPU): created before agents.' "$(target_menu_group honcho)"
+assert_eq "inference engine" 'Inference engines (model, image, and cloud):' "$(target_menu_group airllm)"
+assert_eq "image engine" "$(target_menu_group airllm)" "$(target_menu_group comfyui)"
+assert_eq "cloud gateway" "$(target_menu_group airllm)" "$(target_menu_group freellmapi)"
+assert_eq "Honcho accessory" 'Accessories (configuration, alerts, memory, and tools):' "$(target_menu_group honcho)"
+assert_eq "Open Terminal accessory" "$(target_menu_group honcho)" "$(target_menu_group open-terminal)"
+assert_eq "service accessory" "$(target_menu_group honcho)" "$(target_menu_group gitea)"
 assert_eq "the agents" "$(target_menu_group hermes)" "$(target_menu_group openclaw)"
 assert_eq "DeepSeek Harness is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group deepseek-harness)"
 assert_eq "OpenCode is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group opencode)"
-assert_contains "Open Terminal's group" "Open WebUI tools" "$(target_menu_group open-terminal)"
-assert_contains "ComfyUI's group" "Image generation" "$(target_menu_group comfyui)"
 _groups=""
-while IFS='|' read -r _name _; do _groups+="$(target_menu_group "$_name")"$'\n'; done < <(target_table)
-assert_contains "FreeLLMAPI's group says where prompts go" "prompts leave your network" "$(target_menu_group freellmapi)"
-assert_eq "every target has a group, and each group is one run of the menu" 8 \
+while IFS='|' read -r _name _; do _groups+="$(target_menu_group "$_name")"$'\n'; done < <(target_menu_table)
+assert_eq "every target has a group, and each group is one run of the menu" 3 \
   "$(printf '%s' "$_groups" | uniq | grep -c .)"
 assert_eq "no target falls outside a group" 0 "$(printf '%s' "$_groups" | grep -c '^$')"
 unset _groups _name
+
+describe target_category
+assert_eq "a model server" inference-engines "$(target_category ollama)"
+assert_eq "an agent" agent-harnesses "$(target_category hermes)"
+assert_eq "a service" accessories "$(target_category gitea)"
+assert_fail "unknown target has no category" target_category bogus
+
+describe target_menu_table
+assert_eq "menu keeps every installable target" "$(target_table | cut -d'|' -f1 | sort)" \
+  "$(target_menu_table | cut -d'|' -f1 | sort)"
+assert_ok "succeeds, so a caller under set -e and pipefail goes on" target_menu_table
 
 describe valid_comfyui_variant
 assert_ok "klein-4b" valid_comfyui_variant klein-4b
@@ -1826,6 +1841,10 @@ assert_ok "the provisioner's minimum" valid_strata_memory_mb 32768
 assert_fail "less than 32768" valid_strata_memory_mb 16384
 assert_fail "not a number" valid_strata_memory_mb 88G
 assert_fail "empty" valid_strata_memory_mb ""
+describe valid_strata_avx_rootfs_gb
+assert_ok "the provisioner's minimum" valid_strata_avx_rootfs_gb 100
+assert_fail "less than 100" valid_strata_avx_rootfs_gb 99
+assert_fail "not a number" valid_strata_avx_rootfs_gb 160G
 
 describe host_memory_mib
 _meminfo="$(mktemp)"; printf 'MemTotal:       98304000 kB\n' > "$_meminfo"
@@ -2217,6 +2236,21 @@ mock_reset_log
 run_target_provisioner basalt
 assert_not_contains "unset KV settings are not invented" "basalt-kv" "$(mock_calls)"
 assert_not_contains "nor drafting settings" "drafting-env" "$(mock_calls)"
+describe run_target_provisioner_strata_avx
+_avx_env="$(
+  mkdir -p "$_tt/avx/strata-avx"
+  printf '#!/usr/bin/env bash\nenv | grep -E "^(STRATA_|TEMPLATE=)" | sort\n' > "$_tt/avx/strata-avx/provision-lxc.sh"
+  TARGETS_DIR="$_tt/avx" STRATA_AVX_CT_ID=913 STRATA_AVX_IP_CIDR=192.0.2.93/24 STRATA_AVX_STORAGE=gpu-store
+  STRATA_AVX_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+  STRATA_AVX_CONTEXT=131072 STRATA_AVX_PORT=8081 STRATA_AVX_READY_TIMEOUT=1200
+  export STRATA_FAMILY=qwen STRATA_MODEL=IQ2_XS STRATA_KV=k8v4 STRATA_PORT=11434 STRATA_MESSAGE_CACHE=true
+  export STRATA_COMMIT=1111111111111111111111111111111111111111
+  run_target_provisioner strata-avx
+)"
+assert_eq "gets its own settings and none of the Strata target's" \
+  "$(printf '%s\n' STRATA_AVX_CONTEXT=131072 STRATA_AVX_PORT=8081 STRATA_AVX_READY_TIMEOUT=1200 \
+     TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst)" "$_avx_env"
+unset _avx_env
 describe run_target_provisioner_basalt_ada
 BASALT_ADA_CT_ID=925; BASALT_ADA_IP_CIDR=192.0.2.105/24; BASALT_ADA_STORAGE=gpu-store
 BASALT_ADA_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
@@ -2279,6 +2313,12 @@ eval "$_saved_run_ct"
 unset _saved_run_ct _router_secrets BASALT_ADA_CT_ID BASALT_ADA_IP_CIDR BASALT_ADA_STORAGE BASALT_ADA_TEMPLATE GPU_RESULT_BASALT_ADA
 describe router_basalt_key
 assert_eq "no router CT, no key" "" "$(CT_ID='' router_basalt_key)"
+describe router_strata_key
+assert_eq "no router CT, no key" "" "$(CT_ID='' router_strata_key)"
+assert_eq "reads the router's own Strata key" strata-key-0123456789 "$(
+  printf 'POLYSTRATA_API_KEY=other\nSTRATA_API_KEY=strata-key-0123456789\n' > "$_tt/strata-secrets.env"
+  run_ct() { "${@:1:$#-1}" "$_tt/strata-secrets.env"; }
+  CT_ID=910; router_strata_key)"
 describe target_drafting_settings
 assert_eq "Strata's drafting settings" "STRATA_MTP STRATA_DRAFTER" "$(target_drafting_settings strata)"
 assert_eq "PolyStrata's drafting settings" "POLYSTRATA_MTP POLYSTRATA_DRAFTER" "$(target_drafting_settings polystrata)"
@@ -2688,6 +2728,12 @@ pct() {
   echo "pct $*" >> "$MOCK_LOG"
   if [[ $1 == exec && $2 == 912 && $4 == cat ]]; then
     [[ -n ${FAKE_NO_KEY:-} ]] || echo sk-strata-generated
+  elif [[ $1 == exec && $2 == 913 && $4 == cat ]]; then
+    echo sk-strata-avx-generated
+  elif [[ $1 == exec && $2 == 913 && $4 == git ]]; then
+    printf '%s\n' "${FAKE_STRATA_HEAD:-}"
+  elif [[ $1 == exec && $2 == 913 && $4 == sh ]]; then
+    cat > "$_tt/seeded-strata-key"
   elif [[ $1 == exec && $2 == 925 && $4 == cat ]]; then
     printf '%s\n' "${FAKE_BASALT_KEY:-router-basalt-key-0123456789}"
   elif [[ $1 == exec && $2 == 910 ]]; then
@@ -2701,6 +2747,22 @@ assert_ok "Strata's key is handed to the router" register_target_key strata
 assert_contains "with set-strata-token in the router CT" "pct exec 910 -- /usr/local/bin/manage-model-servers set-strata-token" "$(mock_calls)"
 assert_eq "on stdin, twice (token and confirmation)" $'sk-strata-generated\nsk-strata-generated' "$(cat "$_stdin")"
 assert_not_contains "never as an argument" "sk-strata-generated" "$(mock_calls)"
+_saved_router_strata_key="$(declare -f router_strata_key)"
+router_strata_key() { echo shared-strata-key-0123456789; }
+STRATA_AVX_CT_ID=913
+mock_reset_log
+assert_ok "strata-avx adopts an existing router key" register_target_key strata-avx
+assert_eq "the key is seeded through stdin" shared-strata-key-0123456789 "$(cat "$_tt/seeded-strata-key")"
+assert_contains "then its guest rebuilds its keyed run config" \
+  'pct exec 913 -- bash /root/strata-target-deploy/install-target.sh --upgrade' "$(mock_calls)"
+assert_eq "the shared key is registered" $'shared-strata-key-0123456789\nshared-strata-key-0123456789' "$(cat "$_stdin")"
+mock_reset_log
+FAKE_STRATA_HEAD=2222222222222222222222222222222222222222
+assert_ok "a CT at a chosen commit adopts the key too" register_target_key strata-avx
+assert_contains "and stays at that commit" \
+  "pct exec 913 -- env STRATA_COMMIT=${FAKE_STRATA_HEAD} bash /root/strata-target-deploy/install-target.sh --upgrade" "$(mock_calls)"
+unset FAKE_STRATA_HEAD
+eval "$_saved_router_strata_key"; unset _saved_router_strata_key STRATA_AVX_CT_ID
 FAKE_NO_KEY=1
 assert_fail "an unreadable key is reported" register_target_key strata
 assert_contains "with the command to run instead" "set-strata-token --apply" "$(register_target_key strata 2>&1)"

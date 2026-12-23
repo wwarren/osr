@@ -24,7 +24,6 @@ What install-target.sh, colibri.service and OSR rely on:
 
 import configparser
 import io
-import json
 import os
 from pathlib import Path
 import re

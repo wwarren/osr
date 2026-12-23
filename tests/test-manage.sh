@@ -17,6 +17,12 @@ source "${HERE}/lib/assert.sh"
 source "${HERE}/lib/mocks.sh"
 
 [[ -f "$SCRIPT" ]] || { echo "script not found: $SCRIPT" >&2; exit 1; }
+# validate_config and every apply need it: one clear error, not a list of
+# assertions that failed for the wrong reason.
+python3 -c 'import yaml' 2>/dev/null || {
+  echo "ERROR: this suite needs PyYAML for python3 (pip install -r tests/requirements-dev.txt)" >&2
+  exit 1
+}
 
 FUNCS="$(mktemp)"
 python3 "${HERE}/lib/extract-functions.py" "$SCRIPT" > "$FUNCS" || exit 1
@@ -1078,10 +1084,8 @@ assert_eq "a second sync changes nothing" "" "$(sync_kindi_timeouts)"
 describe regenerate_litellm
 regenerate_litellm >/dev/null 2>&1
 assert_eq "regenerating keeps one retry policy" "1" "$(grep -c '^  model_group_retry_policy:' "$LITELLM_YAML")"
-if python3 -c 'import yaml' >/dev/null 2>&1; then
-  sed -i '/^  model_group_retry_policy:$/a\    no-such-tier:\n      TimeoutErrorRetries: 0' "$LITELLM_YAML"
-  assert_fail "a retry policy for a tier without deployments is refused" validate_config
-fi
+sed -i '/^  model_group_retry_policy:$/a\    no-such-tier:\n      TimeoutErrorRetries: 0' "$LITELLM_YAML"
+assert_fail "a retry policy for a tier without deployments is refused" validate_config
 env_set MODEL_SERVERS "http://10.0.0.51:11434"
 env_set BACKEND_FAST "http://10.0.0.51:11434"
 regenerate_litellm >/dev/null 2>&1
@@ -1661,7 +1665,41 @@ openwebui_install >/dev/null 2>&1
 assert_file_contains "patches the pinned image picker after pip" "--patch-only --webui-venv ${OPENWEBUI_DIR}/venv" "${WORK}/pip.log"
 
 # ── safe apply ────────────────────────────────────────────────────────────────
+# A python3 without PyYAML: export PYTHONPATH="$NO_YAML".
+NO_YAML="${WORK}/no-yaml"; mkdir -p "$NO_YAML"
+echo 'raise ModuleNotFoundError("No module named yaml")' > "${NO_YAML}/yaml.py"
+# A LiteLLM venv whose python has PyYAML even then.
+make_yaml_litellm_venv() {
+  make_fake_litellm_venv 1.114.2
+  cat > "${LITELLM_DIR}/venv/bin/python" <<PYEOF
+#!/usr/bin/env bash
+[[ "\$*" == *importlib.metadata* ]] && { cat "${LITELLM_DIR}/version"; exit 0; }
+[[ "\$*" == *proxy_server* ]] && exit 0
+exec env -u PYTHONPATH python3 "\$@"
+PYEOF
+}
+
+describe config_python
+rm -rf "$LITELLM_DIR"
+assert_eq "python3 when it has PyYAML" "python3" "$(config_python)"
+export PYTHONPATH="$NO_YAML"
+assert_fail "no parser anywhere" config_python
+make_fake_litellm_venv 1.114.2
+assert_fail "an interpreter that only exits 0 is not a parser" config_python
+make_yaml_litellm_venv
+assert_eq "else the LiteLLM venv" "${LITELLM_DIR}/venv/bin/python" "$(config_python)"
+
 describe validate_config
+reset_repo
+assert_ok "a sane repo validates with the venv's parser" validate_config
+printf 'model_list: [\n' > "$LITELLM_YAML"
+assert_contains "which finds broken YAML" "not valid YAML" "$(validate_config)"
+rm -rf "$LITELLM_DIR"; reset_repo
+assert_fail "without a parser even a sane repo is refused" validate_config
+assert_contains "and says why" "neither python3 nor the LiteLLM venv has PyYAML" "$(validate_config)"
+printf 'not a key value line\n' >> "$ENV_FILE"
+assert_contains "the other files are still checked" "not KEY=value" "$(validate_config)"
+unset PYTHONPATH
 reset_repo
 assert_ok "a sane repo validates" validate_config
 printf 'model_list: [\n' > "$LITELLM_YAML"
@@ -2054,6 +2092,46 @@ out="$(cmd_apply 2>&1)"; rc=$?
 assert_ne "invalid config fails" "0" "$rc"
 assert_contains "and says nothing was applied" "nothing was applied" "$out"
 assert_eq "no restart was attempted" "0" "$(mock_call_count 'restart ')"
+
+# No PyYAML anywhere: the LiteLLM venv is built before the validation.
+export PYTHONPATH="$NO_YAML"
+reset_repo; make_yaml_litellm_venv
+cp "${LITELLM_DIR}/venv/bin/python" "${WORK}/yaml-python"
+break_litellm_venv() {     # its python has no PyYAML until pip has run ($1: pip's status)
+  make_fake_litellm_venv 1.114.2
+  cat > "${LITELLM_DIR}/venv/bin/pip" <<PIPEOF
+#!/usr/bin/env bash
+echo "pip \$*" >> "${WORK}/litellm-pip.log"
+(( $1 == 0 )) || exit $1
+rm -f "${LITELLM_DIR}/venv/bin/python"
+cp "${WORK}/yaml-python" "${LITELLM_DIR}/venv/bin/python"
+PIPEOF
+}
+break_litellm_venv 0; install_runtime
+mock_reset_log
+out="$(cmd_apply 2>&1)"; rc=$?
+assert_eq "apply repairs a venv without PyYAML" "0" "$rc"
+assert_contains "before validating" "No PyYAML to validate the configuration with" "$out"
+assert_eq "installing it once" "1" "$(grep -c 'pip install' "${WORK}/litellm-pip.log")"
+assert_ok "and restarts LiteLLM on it" mock_called "systemctl restart litellm-proxy.service"
+
+break_litellm_venv 0; install_runtime
+printf 'model_list: [\n' > "$LITELLM_YAML"
+mock_reset_log
+out="$(cmd_apply 2>&1)"; rc=$?
+assert_eq "the new venv's parser refuses broken YAML" "1" "$rc"
+assert_contains "naming the problem" "not valid YAML" "$out"
+assert_fail "the previous venv is back" config_python
+assert_eq "and nothing restarted" "0" "$(mock_call_count 'restart ')"
+
+reset_repo; break_litellm_venv 1; install_runtime
+mock_reset_log
+out="$(cmd_apply 2>&1)"; rc=$?
+assert_eq "no parser and a failed install: apply refuses" "1" "$rc"
+assert_contains "and says it could not check" "cannot be checked" "$out"
+assert_not_contains "apply-config did not run without a check" "apply-config ran" "$out"
+assert_eq "nor any restart" "0" "$(mock_call_count 'restart ')"
+unset PYTHONPATH
 reset_repo; make_fake_litellm_venv 1.114.2; install_runtime
 
 # Unhealthy after restart: roll back to the previous files.

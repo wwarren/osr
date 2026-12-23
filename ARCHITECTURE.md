@@ -478,7 +478,9 @@ Seeded at `install/manage-model-servers.sh` and symlinked to
 * **`apply` validates, snapshots, applies, health-checks and restores on
   failure**, restarting only services whose inputs changed and syncing the
   LiteLLM and Open WebUI venvs with their requirements (backing up `webui.db` and keeping
-  the previous LiteLLM venv for the rollback).
+  the previous LiteLLM venv for the rollback). Validation needs PyYAML, from
+  `python3` or the LiteLLM venv. With neither, `apply` builds that venv first,
+  and refuses to apply if there is still no parser.
 * `commit` pushes with the deploy token through a temporary 0600 credential
   file in the remote's URL scheme (git will not match `https://` credentials to
   `http://`), with prompting disabled so a bad token fails at once.
@@ -909,6 +911,7 @@ creates an unprivileged CT and passes GPU devices through, and a guest-side
 | [AirLLM](targets/airllm/README.md) | Ollama API, :11434 | Disk-streamed HF model; slow, single generation |
 | [Ollama](targets/ollama/README.md) | Ollama API, :11434 | Community-script CT adopted into a hardened service |
 | [Strata](targets/strata/README.md) | `strata`, :8080 | Qwen3.8-Flash-Next |
+| [strata-avx](targets/strata-avx/README.md) | `strata`, :8080 | Qwen4-35B-A3B with an AVX CPU floor and local CUDA build |
 | [PolyStrata](targets/polystrata/README.md) | `polystrata`, :8080 | Strata's descendant: Qwen3.8-Flash-Next on the Strata engine or 14 experimental families (GLM, DeepSeek, Gemma 4, Qwen3.6, ...) on its own; family and size from `families.sh`, checked against the pinned `setup.py` |
 | [Basalt](targets/basalt/README.md) | `basalt`, :8080 | Blackwell/CUDA 13, `.basalt` pack |
 | [Basalt-Ada](targets/basalt-ada/README.md) | `basalt`, :8080 | Basalt's Ada Lovelace fork (sm_89), Basalt's layout in its CT; Qwen4-35B-A3B packs sized for 8 to 24 GB cards |

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify the mmctl JSON parser, team migration and channel separation without a server.
 set -Eeuo pipefail
+exec </dev/null
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 eval "$(python3 "$here/../../tests/lib/extract-functions.py" "$here/configure-agent-handoffs.sh" --only find_field,ensure_team)"
 [[ $(printf '%s' '[{"id":"one","name":"agent-handoffs"},{"id":"two","name":"health"}]' |
@@ -14,6 +15,7 @@ output=$(bash "$here/configure-agent-handoffs.sh" --dry-run)
 if HCOM_MATTERMOST_CHANNEL=osr-monitor bash "$here/configure-agent-handoffs.sh" --dry-run 2>/dev/null; then exit 1; fi
 if MATTERMOST_CHANNEL=health HCOM_MATTERMOST_CHANNEL=health bash "$here/configure-agent-handoffs.sh" --dry-run 2>/dev/null; then exit 1; fi
 if HCOM_MATTERMOST_CHANNEL='unsafe channel' bash "$here/configure-agent-handoffs.sh" --dry-run 2>/dev/null; then exit 1; fi
+# shellcheck disable=SC2034  # team and admin are read by the sourced functions
 team=osr admin=admin has_osr=0 team_creates=0
 mm() {
   case "$*" in

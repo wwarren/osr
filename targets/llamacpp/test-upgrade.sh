@@ -3,6 +3,7 @@
 # tree. git, cmake, systemctl, curl, python3 and friends are stubs; nothing is
 # built, installed system-wide, downloaded or restarted.
 set -Eeuo pipefail
+exec </dev/null
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 

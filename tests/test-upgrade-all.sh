@@ -39,9 +39,13 @@ for n, line in enumerate(lines):
 print(" ".join(sorted(names)))
 PY
 }
-for target in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude airllm llamacpp ollama comfyui open-terminal; do
+for target in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude airllm llamacpp ollama comfyui open-terminal; do
     listed=$(tables eval "printf '%s\n' \${GUEST_FILES[$target]} | sort | tr '\n' ' '")
-    expected=$(pushed_files "$target" | tr ' ' '\n' | sort | tr '\n' ' ')
+    if [[ $target == strata-avx ]]; then
+        expected=$(pushed_files strata | tr ' ' '\n' | sort | tr '\n' ' ')
+    else
+        expected=$(pushed_files "$target" | tr ' ' '\n' | sort | tr '\n' ' ')
+    fi
     assert_eq "$target deploys the provisioner's files" "$expected" "$listed"
     for file in $listed; do
         [[ -f $ROOT/targets/$target/$file ]] || _fail "$target/$file exists" "a file" "missing"
@@ -331,6 +335,16 @@ assert_not_contains '--only filters' $'ollama\t' "$out"
 run_tool '' --list --skip 251
 assert_not_contains '--skip filters by CT ID' $'strata\t' "$out"
 
+describe 'strata-avx'
+reset_mock
+conf 253 'ai;ai-model;osr-target;strata-avx'; state 253 strata
+run_tool '' --yes --only strata-avx --pinned
+assert_eq 'its upgrade succeeds' 0 "$rc"
+assert_file_contains 'with its own installer, not Strata'"'"'s' \
+  "push 253 $ROOT/targets/strata-avx/install-target.sh /root/strata-target-deploy/install-target.sh --perms 0755" "$tmp/mock/pct.log"
+assert_file_contains 'run in its CT' 'INSTALL 253 env bash /root/strata-target-deploy/install-target.sh --upgrade' "$tmp/mock/installs.log"
+assert_not_contains 'and the Strata CT is left alone' 'INSTALL 251' "$(cat "$tmp/mock/installs.log")"
+
 describe 'dry run'
 reset_mock
 run_tool '' --dry-run
@@ -555,13 +569,35 @@ printf 'target=opencode\nnative=false\n' > "$tmp/mock/291.hcom"
 run_tool '' --list --only hcom
 assert_contains 'hcom tag finds a CT without other target tags' $'hcom\t291\tpve1\ttarget=opencode' "$out"
 rm "$tmp/nodes/pve1/lxc/291.conf"
+# --only probes for hcom just the CTs whose hcom item it can select.
+hcom_checked() { sed -n 's/^Status: Checking CT \([0-9]*\) for hcom .*/\1/p' <<< "$out" | paste -sd' ' -; }
+: > "$tmp/mock/pct.log"
+run_tool '' --list --only strata
+assert_eq '--only a target checks no CT for hcom' '' "$(hcom_checked)"
+assert_not_contains 'and runs no hcom probe' 'osr-hcom-relay' "$(cat "$tmp/mock/pct.log")"
+assert_contains 'and still finds the target' $'strata\t251' "$out"
+run_tool '' --list --only hermes@282
+assert_eq '--only name@ID of a target checks no CT for hcom' '' "$(hcom_checked)"
+run_tool '' --list --only strata,282
+assert_eq '--only a CT ID checks that CT for hcom' 282 "$(hcom_checked)"
+assert_contains 'and finds its hcom' $'hcom\t282' "$out"
+run_tool '' --list --only hcom@290
+assert_eq '--only hcom@ID checks that CT' 290 "$(hcom_checked)"
+assert_contains 'and finds its observer' $'hcom\t290' "$out"
+run_tool '' --list --only hcom
+assert_eq '--only hcom checks every CT' '251 252 280 282 290' "$(hcom_checked)"
+run_tool '' --list --skip hcom
+assert_eq '--skip leaves the search complete' '251 252 280 282 290' "$(hcom_checked)"
 run_tool '' --dry-run --only hcom
 assert_not_contains '--dry-run leaves hcom tags alone' 'hcom' "$(sed -n 's/^tags: //p' "$tmp/nodes/pve1/lxc/282.conf")"
 run_tool '' --yes --only strata --pinned
+assert_not_contains '--only a target leaves other CTs alone' ' set 282 --tags' "$(cat "$tmp/mock/pct.log")"
+only_strata=(--yes --skip 'router,open-webui,ollama,hermes,mqtt,hcom' --pinned)   # a full search
+run_tool '' "${only_strata[@]}"
 assert_contains 'an actual run tags a detected agent' 'tags: ai;ai-tools;osr-target;hermes;hcom' "$(cat "$tmp/nodes/pve1/lxc/282.conf")"
 assert_contains 'an actual run tags a detected observer' 'tags: ai;ai-tools;osr-target;mqtt;hcom' "$(cat "$tmp/nodes/pve1/lxc/290.conf")"
 tag_sets=$(grep -c ' set \(282\|290\) --tags' "$tmp/mock/pct.log")
-run_tool '' --yes --only strata --pinned
+run_tool '' "${only_strata[@]}"
 assert_eq 'a later run does not set the hcom tags again' "$tag_sets" "$(grep -c ' set \(282\|290\) --tags' "$tmp/mock/pct.log")"
 run_tool '' --dry-run --skip router
 assert_contains 'Open WebUI moves to the pin' "set-webui-version $(sed -n 's/^open-webui==//p' "$ROOT/services/open-webui/requirements.txt")" "$out"
@@ -1557,6 +1593,29 @@ rm -f "$tmp/mock/down-pve2"
 rm -f "$tmp/mock/ssh-tool.log"
 OSR_CLUSTER_SSH_TOOL=$tmp/cluster-ssh-tool run_tool 'n\n' --only strata
 assert_not_contains 'nothing to offer when every node answers' 'do not answer as root over SSH' "$out"
+
+describe '--only checks the nodes of the selected CTs and the router'
+nodes_checked() { sed -n 's/^Status: Checking cluster node \([^ ]*\) .*/\1/p' <<< "$out" | sort | paste -sd' ' -; }
+reset_mock
+conf 282 'ai;ai-tools;osr-target;hermes' pve2; state 282 hermes-gateway
+printf 'target=hermes\nnative=false\n' > "$tmp/mock/282.hcom"
+touch "$tmp/mock/down-pve2"
+OSR_CLUSTER_SSH_TOOL=$tmp/cluster-ssh-tool run_tool 'n\n' --only strata --pinned
+assert_eq 'another node is not checked' pve1 "$(nodes_checked)"
+assert_not_contains 'nor offered for repair' 'do not answer as root over SSH' "$out"
+assert_contains 'and the target is planned' 'install-target.sh --upgrade' "$(grep '^strata  *251' <<< "$out")"
+for only in hermes 282 hermes@282 hcom hcom@282 strata,hermes; do
+    run_tool '' --dry-run --only "$only"
+    assert_contains "--only $only names its node" 'do not answer as root over SSH: pve2' "$out"
+done
+run_tool '' --dry-run --only strata,hermes --skip hermes
+assert_eq 'a skipped target does not count' pve1 "$(nodes_checked)"
+run_tool '' --dry-run
+assert_contains 'without --only every node is checked' 'do not answer as root over SSH: pve2' "$out"
+conf 280 'ai;ai-tools;osr-router;openwebui' pve2; state 280 osr-router
+run_tool '' --dry-run --only strata
+assert_contains 'the router node is always checked' 'do not answer as root over SSH: pve2' "$out"
+rm -f "$tmp/mock/down-pve2"
 
 describe 'one run at a time in the cluster'
 reset_mock

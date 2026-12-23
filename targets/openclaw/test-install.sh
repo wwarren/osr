@@ -75,6 +75,7 @@ pass 'invalid endpoint, model, context, output budget, versions, Node lines, por
 
 # A user switch retains cwd; OpenClaw's SQLite reader reuses it when spawning
 # Node. Starting the installer in /root would otherwise fail with EACCES.
+# shellcheck disable=SC1090,SC2034  # run_as_oc is extracted from the installer and reads these
 (
   source <(sed -n '/^run_as_oc() {/,/^}/p' "$script")
   OC_USER=openclaw

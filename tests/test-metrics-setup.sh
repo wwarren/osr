@@ -3,6 +3,7 @@
 # systemctl, wget, chown, promtool and gpg, writing under a scratch directory
 # (OSR_METRICS_ROOT) instead of /. Nothing is installed and no network is used.
 set -uo pipefail
+exec </dev/null
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/.." && pwd)"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise CUDA compiler discovery without installing CUDA or touching system paths.
 set -Eeuo pipefail
+exec </dev/null
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }

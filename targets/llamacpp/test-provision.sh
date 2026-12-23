@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Portable, non-mutating input/command validation. No PVE, root, or GPU required.
 set -Eeuo pipefail
+exec </dev/null
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 provision="$script_dir/provision-lxc.sh"
 nvidia_installer="$script_dir/../../tools/install-nvidia-driver.sh"

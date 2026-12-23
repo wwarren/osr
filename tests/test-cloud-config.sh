@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check cloud deployments survive regeneration and credentials stay outside git.
 set -euo pipefail
+exec </dev/null
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp_root="$(realpath "${TMPDIR:-/tmp}")"

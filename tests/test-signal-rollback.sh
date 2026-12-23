@@ -27,11 +27,13 @@ for f in "$targets"/*/install-target.sh; do
     assert_contains "${f#"$targets"/}: an ERR-trap rollback has the signal helper" "$v1_start" "$(cat "$f")"
   fi
 done
-for t in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
+for t in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
   f=$targets/$t/install-target.sh
   # Basalt-Ada keeps Basalt's unit; its settings are BASALT_ADA_*.
   unit=$t; [[ $t != basalt-ada ]] || unit=basalt
   prefix=${t^^}; prefix=${prefix//-/_}
+  # strata-avx keeps Strata's unit and settings in its own CT.
+  [[ $t != strata-avx ]] || { unit=strata; prefix=STRATA; }
   assert_eq "$t carries the shared upgrade guard" "$(block "$targets/upgrade-guard.sh" "$v2_start" "$v2_end")" "$(block "$f" "$v2_start" "$v2_end")"
   upgrade=$(awk '/^do_upgrade\(\)/{c=1} c{print} c && /^}/{exit}' "$f")
   order=$(grep -oE 'upgrade_guard (on|rollback|off)|systemctl stop [a-z]+\.service$|\( apply_checkout|\( restore_runtime' <<< "$upgrade" | paste -sd'|')

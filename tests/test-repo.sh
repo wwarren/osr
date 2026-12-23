@@ -93,6 +93,17 @@ assert_eq "the CRLF scan ran" "0" "$rc"
 assert_eq "no CRLF text files" "" "$crlf"
 assert_file_contains "root .gitattributes forces LF" "eol=lf" "${ROOT}/.gitattributes"
 
+describe suite_stdin_guard
+# A suite without the guard hands the terminal to the scripts it runs, and one
+# unfed prompt then blocks it forever.
+suite_files="$(find "${ROOT}/tests" "${ROOT}/targets" -name 'test-*.sh' -type f | sort)"
+assert_ne "the suite scan finds files" "" "$suite_files"
+unguarded=""
+while IFS= read -r suite_file; do
+  grep -qE '^exec </dev/null([[:space:]]|$)' "$suite_file" || unguarded+="${suite_file#"$ROOT"/} "
+done <<< "$suite_files"
+assert_eq "every shell suite closes stdin (exec </dev/null)" "" "$unguarded"
+
 describe text_encoding
 # A UTF-8 file re-saved through Windows-1252 can acquire double-encoded text.
 # Scan tracked text, including this test file, without embedding those bytes.
@@ -159,7 +170,7 @@ describe upgrade_contract
 # rollback restores configuration as well as code, is health-checked, and
 # says when it failed too. The behaviour itself is exercised by each target's
 # own tests; this keeps a new or edited target from silently dropping a part.
-for name in strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
+for name in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
   t="${ROOT}/targets/${name}/install-target.sh"
   assert_ok "${name}: stages the settings of a good install" grep -q 'stage_record "\$[A-Z_]*ETC_DIR/installed-env" settings_env' "$t"
   assert_ok "${name}: publishes installed settings durably" grep -q 'publish_record "\$env_temporary" "\$[A-Z_]*ETC_DIR/installed-env"' "$t"
@@ -212,6 +223,22 @@ for dir in "${ROOT}"/targets/*/; do
   # one fails its self-test; a failed migration is restored from that backup
   # (restore.sh), and tools/upgrade-all.sh snapshots the CT beforehand.
   case $name in hermes|openclaw|honcho|gitea|mattermost|circuitbreaker) continue ;; esac
+  if [[ $name == strata-avx ]]; then
+    for file in families.sh strata.service; do
+      assert_ok "strata-avx has Strata's ${file}" cmp -s "${ROOT}/targets/strata/${file}" "${dir}${file}"
+    done
+    assert_eq "strata-avx pins Strata's commit" \
+      "$(grep '^STRATA_DEFAULT_COMMIT=' "${ROOT}/targets/strata/install-target.sh")" \
+      "$(grep '^STRATA_DEFAULT_COMMIT=' "${dir}install-target.sh")"
+    # The AVX guest changes setup invocation and defaults only. Its upgrade
+    # and rollback paths are the same functions exercised by Strata's tests.
+    for function_name in do_upgrade snapshot_runtime restore_runtime clear_snapshot apply_checkout; do
+      assert_eq "strata-avx shares Strata's ${function_name} behavior" \
+        "$(python3 "${ROOT}/tests/lib/extract-functions.py" "${ROOT}/targets/strata/install-target.sh" --only "$function_name" | tail -n +2)" \
+        "$(python3 "${ROOT}/tests/lib/extract-functions.py" "$dir/install-target.sh" --only "$function_name" | tail -n +2)"
+    done
+    continue
+  fi
   # Code lines of the target's tests (comments do not count as a test).
   tests_code="cat '${dir}'test-*.sh | grep -vE '^[[:space:]]*#'"
   upgrader="${dir}install-target.sh"
@@ -475,6 +502,13 @@ for dir in "${ROOT}"/targets/*/; do
 done
 for name in "${TARGET_ORDER[@]}"; do
   provisioner="${ROOT}/targets/${name}/provision-lxc.sh"
+  if [[ $name == strata || $name == strata-avx ]]; then
+    plan=$(CT_ID=241 TEMPLATE=local:vztmpl/debian-13-standard_13.0-1_amd64.tar.zst \
+      STORAGE=local-lvm IP_CIDR=192.0.2.41/24 GATEWAY=192.0.2.1 \
+      PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false bash "$provisioner" --dry-run 2>&1)
+    assert_contains "${name} tags its CT" "osr-target\\;${name}" "$plan"
+    continue
+  fi
   lists="$( { grep -oE -- "--tags '[^']*'" "$provisioner" | sed -E "s/^--tags '(.*)'$/\1/"
               grep -oE 'var_tags=[^" ]*' "$provisioner" | sed 's/^var_tags=//'
               grep -oE 'pve_ensure_tags "\$CT_ID" [a-z0-9 -]*' "$provisioner" |

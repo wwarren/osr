@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The shared NVIDIA LXC flow against fake host and CT commands.
 set -Eeuo pipefail
+exec </dev/null
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$here/nvidia-lxc.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/nvidia-lxc-test.XXXXXX")

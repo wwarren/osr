@@ -1034,8 +1034,8 @@ require_companion_credentials() {
 # preference; generations limit the cards (see target_gpu_spec).
 target_table() {
   printf '%s\n' \
-    'gitea|service|Gitea: the configuration repository (configured for OSR)|||' \
-    'mattermost|service|Mattermost: health alerts (team, channel and webhook made for you)|||' \
+    'gitea|service|Gitea: the configuration repository (created before OSR)|||' \
+    'mattermost|service|Mattermost: health alerts, channel and webhook (created before OSR)|||' \
     'ollama|model|Ollama from the PVE community script (NVIDIA, AMD or Intel Arc GPU when present)|http://@IP@:11434||optional:nvidia,amd,intel' \
     'airllm|model|AirLLM: one model larger than RAM/VRAM, streamed from disk (slow)|http://@IP@:11434||:nvidia' \
     'kindi|model|Kindi (Ternary-Bonsai-2 2B-27B) on a small or old NVIDIA GPU (Kepler to RTX 50), or the CPU|kindi+http://@IP@:@PORT@|kindi|optional:nvidia' \
@@ -1043,20 +1043,21 @@ target_table() {
     'magnitude|model|Magnitude: open models from 1.7B to 594B, the quant chosen for this CT and experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan)|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel' \
     'llamacpp|model|llama.cpp llama-server behind an Ollama bridge (CUDA, or Vulkan on AMD/Intel Arc)|http://@IP@:11434||required:nvidia,amd,intel' \
     'strata|model|Strata (Qwen3.8-Flash-Next) on an NVIDIA GPU|strata+http://@IP@:@PORT@|strata|required:nvidia' \
+    'strata-avx|model|Strata AVX: Qwen4-35B-A3B on an AVX-only CPU and NVIDIA RTX 20 or newer GPU|strata+http://@IP@:@PORT@|strata|required:nvidia:rtx20,rtx30,rtx40,rtx50' \
     'polystrata|model|PolyStrata: Qwen3.8-Flash-Next or one of 14 experimental families (GLM, DeepSeek, Gemma 4, Qwen3.6, ...) on an NVIDIA GPU|polystrata+http://@IP@:@PORT@|polystrata|required:nvidia' \
     'basalt|model|Basalt on a Blackwell GPU (CUDA 13)|basalt+http://@IP@:@PORT@|basalt|required:nvidia:rtx50' \
     'basalt-ada|model|Basalt-Ada (Qwen4-35B-A3B) on an Ada Lovelace GPU: RTX 40 or RTX Ada, 8 GB or more (CUDA 13)|basalt+http://@IP@:@PORT@|basalt|required:nvidia:rtx40' \
     'maya|model|Project Maya (GLM-5.3-Flash) on an NVIDIA GPU|maya+http://@IP@:@PORT@|maya|required:nvidia' \
     'xolotl|model|Xolotl (DeepSeek-V4.1-Flash, 552B) on a 24 GB NVIDIA GPU; ~372 GB download|xolotl+http://@IP@:@PORT@|xolotl|required:nvidia' \
     'avalon|model|Avalon (Qwen3.8-Flash-Next, llama.cpp fork) on a 16-20 GB AMD RX 7000 (ROCm) or NVIDIA GPU; ~90 GiB download|avalon+http://@IP@:@PORT@|avalon|required:amd,nvidia:rdna3,rtx20,rtx30,rtx40,rtx50' \
-    'honcho|companion|Honcho AI: agent and per-user memory and MCP tools; CPU, with its own embedding model|||' \
+    'honcho|companion|Honcho AI: agent and per-user memory and MCP tools; created before agents|||' \
     'hermes|companion|Hermes Agent: offered in Open WebUI as the model hermes-agent|||' \
     'openclaw|companion|OpenClaw: agent offered in Open WebUI as the model openclaw|||' \
     'deepseek-harness|companion|DeepSeek Harness: agent Web UI in its own LXC, using OSR models|||' \
     'opencode|companion|OpenCode: coding agent with its own web UI, also offered in Open WebUI as the model opencode|||' \
     'open-terminal|companion|Open Terminal: a private workspace per user, for Open WebUI and the agents|||' \
     'comfyui|companion|ComfyUI: image generation for Open WebUI (NVIDIA, AMD or Intel Arc GPU when present)|||optional:nvidia,amd,intel' \
-    'freellmapi|gateway|FreeLLMAPI: free cloud tiers behind one key, offered as freellmapi/<id> and used only when named (needs Proxmox VE 9.1)|||'
+    'freellmapi|gateway|FreeLLMAPI: free cloud tiers behind one key, used only when named; prompts leave your network (needs Proxmox VE 9.1)|||'
 }
 # target_field NAME FIELD: one column of the table (phase, label, entry, key, gpu).
 target_field() {
@@ -1630,9 +1631,9 @@ target_gpu_env() {
   esac
 }
 
-# Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude take a template; the others choose or prompt for theirs.
+# Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude take a template; the others choose or prompt for theirs.
 target_needs_template() {
-  [[ "$1" == strata || "$1" == polystrata || "$1" == basalt || "$1" == basalt-ada || "$1" == maya || "$1" == xolotl ||
+  [[ "$1" == strata || "$1" == strata-avx || "$1" == polystrata || "$1" == basalt || "$1" == basalt-ada || "$1" == maya || "$1" == xolotl ||
      "$1" == avalon || "$1" == kindi || "$1" == colibri || "$1" == magnitude ]]
 }
 
@@ -1661,7 +1662,7 @@ target_cuda_env() {
 # by commas or spaces.
 valid_target_selection() {
   local sel="${1//,/ }" token count
-  count="$(target_table | wc -l)"
+  count="$(target_menu_table | wc -l)"
   [[ -z "${sel// /}" || "${sel// /}" == none ]] && return 0
   for token in $sel; do
     if [[ "$token" =~ ^[0-9]+$ ]]; then
@@ -1671,13 +1672,13 @@ valid_target_selection() {
     fi
   done
 }
-# normalize_target_selection SEL: the selected names, in table order, once each.
+# normalize_target_selection SEL: the selected names, in menu order, once each.
 normalize_target_selection() {
   local sel="${1//,/ }" token wanted=" " name i=0
   [[ "${sel// /}" == none ]] && sel=""
   for token in $sel; do
     if [[ "$token" =~ ^[0-9]+$ ]]; then
-      token="$(target_table | awk -F'|' -v n="$((10#$token))" 'NR == n {print $1}')"
+      token="$(target_menu_table | awk -F'|' -v n="$((10#$token))" 'NR == n {print $1}')"
     fi
     wanted+="${token} "
   done
@@ -1685,26 +1686,35 @@ normalize_target_selection() {
   while IFS='|' read -r name _; do
     i=$((i + 1))
     if [[ "$wanted" == *" ${name} "* ]]; then picked+=("$name"); fi
-  done < <(target_table)
+  done < <(target_menu_table)
   printf '%s\n' "${picked[*]:-}"
 }
 
-target_menu_group() {
+target_category() {
   case "$1" in
-    gitea|mattermost) echo 'Services (CPU): configuration and alerts; created before OSR.' ;;
-    ollama|airllm|kindi|colibri|magnitude) echo 'Model servers (CPU or optional GPU):' ;;
-    honcho) echo 'Memory infrastructure (CPU): created before agents.' ;;
-    freellmapi) echo 'Cloud gateway (CPU): prompts leave your network; never chosen by auto.' ;;
-    *)
-      case "$(target_field "$1" phase)" in
-        model) echo 'Model servers (GPU required by default):' ;;
-        companion)
-          case "$1" in
-            hermes|openclaw|deepseek-harness|opencode) echo 'Agents (CPU): OSR-backed, with optional Honcho memory.' ;;
-            open-terminal) echo 'Open WebUI tools (CPU):' ;;
-            comfyui) echo 'Image generation (GPU optional):' ;;
-          esac ;;
-      esac ;;
+    ollama|airllm|kindi|colibri|magnitude|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
+      echo inference-engines ;;
+    hermes|openclaw|deepseek-harness|opencode) echo agent-harnesses ;;
+    gitea|mattermost|honcho|open-terminal) echo accessories ;;
+    *) return 1 ;;
+  esac
+}
+# Keep provisioning phases in target_table; arrange only the selection menu.
+target_menu_table() {
+  local category name row
+  for category in inference-engines agent-harnesses accessories; do
+    while IFS= read -r row; do
+      name="${row%%|*}"
+      if [[ "$(target_category "$name")" == "$category" ]]; then printf '%s\n' "$row"; fi
+    done < <(target_table)
+  done
+}
+target_menu_group() {
+  case "$(target_category "$1")" in
+    inference-engines) echo 'Inference engines (model, image, and cloud):' ;;
+    agent-harnesses) echo 'Agent harnesses:' ;;
+    accessories) echo 'Accessories (configuration, alerts, memory, and tools):' ;;
+    *) return 1 ;;
   esac
 }
 prompt_target_selection() {
@@ -1744,7 +1754,8 @@ prompt_target_selection() {
     [[ "$group" == "$prev_group" ]] || echo "$group"
     printf '  %d) %-14s %s\n' "$i" "$name" "$label"
     prev_group="$group"
-  done < <(target_table)
+  done < <(target_menu_table)
+  echo "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately; see INFERENCE_TARGETS.md."
   echo "Target-specific settings (GPU_DEVICES, BACKEND, STRATA_MODEL, BASALT_MODEL, HERMES_MODEL, OPENCLAW_MODEL, OPENCODE_MODEL, COMFYUI_MODEL_URL, ...) are read"
   echo "from the environment as each target's README describes."
   prompt_until_valid "Targets to create (numbers or names, comma-separated; none)" \
@@ -1886,7 +1897,7 @@ host_gpu_cuda_arch() {
 # Colibri's toolkit lane (Debian 13 also has the Mesa its Vulkan lane wants).
 gpu_target_template_order() {
   case "$1" in
-    strata|polystrata|kindi|colibri|magnitude) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
+    strata|strata-avx|polystrata|kindi|colibri|magnitude) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
     avalon) echo ubuntu-24.04 ubuntu-22.04 ;;
     basalt) echo debian-13 ubuntu-26.04 ;;
     basalt-ada) echo debian-13 ubuntu-26.04 ubuntu-24.04 ;;
@@ -2007,7 +2018,7 @@ prompt_target_settings() {
     fi
     if target_needs_template "$name"; then
       default="${!template_var:-}"
-      if [[ $name == strata ]]; then
+      if [[ $name == strata || $name == strata-avx ]]; then
         [[ -n "$default" ]] || default="${TEMPLATE_REF:-}"
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         [[ "$NONINTERACTIVE" == true ]] || show_strata_template_alternatives "$default"
@@ -2064,6 +2075,16 @@ prompt_target_settings() {
         echo "    WARNING: ${STRATA_MEMORY_MB} MiB is more than this host's ${host_mib} MiB." >&2
       fi
     fi
+    if [[ $name == strata-avx ]]; then
+      host_mib="$(host_memory_mib)"
+      echo "    strata-avx builds Qwen4-35B-A3B UD-IQ4_XS with an AVX CPU floor."
+      echo "    Strata's setup estimates about 33 GB of RAM for this model."
+      [[ -z $host_mib ]] || echo "    This host has ${host_mib} MiB; leave some for Proxmox."
+      prompt_until_valid "    RAM (MiB, 32768 or more)" STRATA_AVX_MEMORY_MB "${STRATA_AVX_MEMORY_MB:-65536}" \
+        valid_strata_memory_mb || return 1
+      prompt_until_valid "    Disk (GiB, 100 or more)" STRATA_AVX_ROOTFS_GB "${STRATA_AVX_ROOTFS_GB:-160}" \
+        valid_strata_avx_rootfs_gb || return 1
+    fi
     if [[ $name == colibri ]]; then
       host_mib="$(host_memory_mib)"
       echo "    After GPU selection, you can choose whether to download a suggested Colibri model."
@@ -2115,6 +2136,7 @@ prompt_target_settings() {
 # valid_strata_memory_mb MIB: Strata's CT memory, 32768 MiB or more (its
 # provisioner's minimum).
 valid_strata_memory_mb() { [[ $1 =~ ^[1-9][0-9]{4,8}$ ]] && (( $1 >= 32768 )); }
+valid_strata_avx_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{2,5}$ ]] && (( $1 >= 100 )); }
 # host_memory_mib: this host's RAM in MiB (MemTotal), or nothing when it cannot
 # be read. HOST_MEMINFO overrides /proc/meminfo (tests).
 host_memory_mib() {
@@ -2130,7 +2152,7 @@ target_parallel_var() {
   case "$1" in
     ollama) echo OLLAMA_NUM_PARALLEL ;;
     llamacpp) echo PARALLEL_SLOTS ;;
-    strata|polystrata|basalt|basalt-ada|maya|avalon|xolotl) echo "$(target_var_prefix "$1")_PARALLEL" ;;
+    strata|strata-avx|polystrata|basalt|basalt-ada|maya|avalon|xolotl) echo "$(target_var_prefix "$1")_PARALLEL" ;;
     *) return 1 ;;
   esac
 }
@@ -2180,7 +2202,7 @@ target_context_var() {
   case "$1" in
     ollama) echo OLLAMA_CONTEXT_LENGTH ;;
     llamacpp) echo LLAMACPP_CONTEXT ;;
-    strata|polystrata|basalt|basalt-ada|maya|xolotl|avalon|kindi) echo "$(target_var_prefix "$1")_CONTEXT" ;;
+    strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|kindi) echo "$(target_var_prefix "$1")_CONTEXT" ;;
     *) return 1 ;;
   esac
 }
@@ -2285,7 +2307,7 @@ context_recommendation() {
       avalon) ceiling="$(avalon_auto_context "$vram")" ;;
       kindi) ceiling="$(kindi_auto_context "$vram")" ;;
       xolotl) if (( vram >= 24000 )); then ceiling=131072; else ceiling=65536; fi ;;
-      strata|polystrata|basalt|basalt-ada|maya)
+      strata|strata-avx|polystrata|basalt|basalt-ada|maya)
         if (( vram >= 24000 )); then ceiling=131072
         elif (( vram >= 12000 )); then ceiling=65536
         else ceiling=32768; fi ;;
@@ -2741,6 +2763,7 @@ preset_target_model_servers() {
 target_drafting_settings() {
   case $1 in
     strata) echo STRATA_MTP STRATA_DRAFTER ;;
+    strata-avx) echo STRATA_AVX_MTP STRATA_AVX_DRAFTER ;;
     polystrata) echo POLYSTRATA_MTP POLYSTRATA_DRAFTER ;;
     basalt) echo BASALT_MTP BASALT_DRAFTER ;;
     basalt-ada) echo BASALT_ADA_MTP BASALT_ADA_DRAFTER ;;
@@ -2849,6 +2872,17 @@ run_target_provisioner() {
     [[ "$name" != strata || -z ${STRATA_FAMILY:-} ]] || export STRATA_FAMILY
     [[ "$name" != strata || -z ${STRATA_MODEL:-} ]] || export STRATA_MODEL
     [[ "$name" != strata || -z ${STRATA_MESSAGE_CACHE:-} ]] || export STRATA_MESSAGE_CACHE
+    if [[ "$name" == strata-avx ]]; then
+      # Its provisioner also takes the shared STRATA_* names (standalone runs).
+      # Here those are the Strata target's presets, which must not reach this CT.
+      unset STRATA_FAMILY STRATA_MODEL STRATA_CONTEXT STRATA_PARALLEL STRATA_KV STRATA_MESSAGE_CACHE \
+        STRATA_MTP STRATA_DRAFTER STRATA_VISION STRATA_PORT STRATA_READY_TIMEOUT STRATA_COMMIT STRATA_REF
+      for setting in STRATA_AVX_MODEL STRATA_AVX_KV STRATA_AVX_MTP STRATA_AVX_DRAFTER \
+          STRATA_AVX_VISION STRATA_AVX_PORT STRATA_AVX_COMMIT STRATA_AVX_REF \
+          STRATA_AVX_READY_TIMEOUT STRATA_AVX_MEMORY_MB STRATA_AVX_ROOTFS_GB; do
+        [[ -z ${!setting:-} ]] || export "${setting?}"
+      done
+    fi
     if [[ "$name" == polystrata ]]; then
       local polystrata_setting
       for polystrata_setting in POLYSTRATA_FAMILY POLYSTRATA_MODEL POLYSTRATA_KV POLYSTRATA_MESSAGE_CACHE; do
@@ -3002,11 +3036,19 @@ router_basalt_key() {
   return 0
 }
 
+router_strata_key() {
+  [[ -n ${CT_ID:-} ]] || return 0
+  run_ct awk -F= '$1 == "STRATA_API_KEY" { sub(/^[^=]*=/, ""); print; exit }' /app/router/secrets.env \
+    </dev/null 2>/dev/null | tr -d '\r\n'
+  return 0
+}
+
 # register_target_key NAME: give the router a Strata-style target's generated
 # key (set-<kind>-token reads it from stdin, twice, so it never is an argument).
 # Targets without a key need nothing.
 register_target_key() {
-  local name="$1" kind id key shared_key
+  local name="$1" kind id key shared_key commit
+  local -a keep_commit=()
   kind="$(target_field "$name" key)" || return 1
   [[ -n "$kind" ]] || return 0
   id="$(target_setting "$name" CT_ID)"
@@ -3021,6 +3063,28 @@ register_target_key() {
     if [[ -n $shared_key && $key != "$shared_key" ]]; then
       echo "WARNING: ${name} CT ${id} has a different key from the router's BASALT_API_KEY; the shared router key was not changed." >&2
       return 1
+    fi
+  fi
+  if [[ $kind == strata ]]; then
+    shared_key="$(router_strata_key)"
+    if [[ -n $shared_key && $key != "$shared_key" ]]; then
+      # The router uses one STRATA_API_KEY for every strata:// server. Seed the
+      # new CT through stdin, then let its guest installer rewrite its run
+      # config and restart with the shared key before registering it.
+      if ! printf '%s\n' "$shared_key" | pct exec "$id" -- sh -c \
+          'umask 077; cat > /etc/strata-target/api-key' >/dev/null; then
+        echo "WARNING: could not give ${name} CT ${id} the router's Strata key." >&2
+        return 1
+      fi
+      # Name the installed commit: without one --upgrade moves to the tested
+      # default, undoing a STRATA_COMMIT, STRATA_AVX_COMMIT or *_REF preset.
+      commit="$(pct exec "$id" -- git -c safe.directory=/opt/strata -C /opt/strata rev-parse HEAD </dev/null 2>/dev/null | tr -d '\r\n')" || commit=""
+      [[ ! $commit =~ ^[0-9a-f]{40}$ ]] || keep_commit=(env "STRATA_COMMIT=$commit")
+      if ! pct exec "$id" -- "${keep_commit[@]}" bash /root/strata-target-deploy/install-target.sh --upgrade; then
+        echo "WARNING: ${name} CT ${id} could not restart with the router's Strata key." >&2
+        return 1
+      fi
+      key=$shared_key
     fi
   fi
   printf '%s\n%s\n' "$key" "$key" | run_ct /usr/local/bin/manage-model-servers "set-${kind}-token"
@@ -10726,6 +10790,7 @@ cmd_set_model() {
 
   local -a servers=()
   while IFS= read -r url || [[ -n "$url" ]]; do
+    # shellcheck disable=SC2190  # an indexed array here; another function has an associative one
     [[ -n "$url" ]] && servers+=("$url")
   done < <(get_tier "$tier")
   if (( ${#servers[@]} == 0 )); then
@@ -10808,6 +10873,7 @@ cmd_add_model() {
   (( $# > 0 )) && named=true
   listing="$(tier_servers_arg "$tier" "$@")" || exit 1
   while IFS= read -r url; do
+    # shellcheck disable=SC2190  # an indexed array here; another function has an associative one
     [[ -n "$url" ]] && servers+=("$url")
   done <<< "$listing"
   (( ${#servers[@]} > 0 )) \
@@ -11068,15 +11134,28 @@ repair_venv_access() {
 }
 
 # --- safe apply ---------------------------------------------------------------
+# Print a Python that has PyYAML, which the YAML check needs; fails when there
+# is none. Debian's python3 may lack it; a working LiteLLM venv always has it.
+# Goes by what the interpreter prints, not only by its exit status, so one that
+# runs nothing cannot pass for a parser.
+config_python() {
+  local py
+  for py in python3 "${LITELLM_DIR}/venv/bin/python"; do
+    if [[ "$("$py" -c 'import yaml; yaml.safe_load; print("yaml-ok")' 2>/dev/null)" == yaml-ok ]]; then
+      printf '%s\n' "$py"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Validate every file apply-config.sh is about to install. Prints one line per
-# problem; returns 1 if there was any. Nothing on the running system changes.
+# problem; returns 1 if there was any, or if there is no PyYAML to check with.
+# Nothing on the running system changes.
 validate_config() {
-  local py=python3
-  # The YAML check needs PyYAML. Debian's python3 may lack it; LiteLLM's venv
-  # always has it. (Without either, only a basic structural check runs.)
-  if ! python3 -c 'import yaml' 2>/dev/null && [[ -x "${LITELLM_DIR}/venv/bin/python" ]]; then
-    py="${LITELLM_DIR}/venv/bin/python"
-  fi
+  local py
+  # Without a parser the other files are still checked, and the YAML is an error.
+  py="$(config_python)" || py=python3
   "$py" - "$REPO_DIR" <<'PYEOF'
 import configparser, json, re, sys
 from pathlib import Path
@@ -11207,8 +11286,8 @@ text = (repo / rel).read_text() if (repo / rel).is_file() else None
 if text is None:
     err(rel, "missing")
 elif yaml is None:
-    if not re.search(r"^model_list:", text, re.M):
-        err(rel, "no model_list (PyYAML unavailable; only a basic check was possible)")
+    err(rel, "cannot be checked: neither python3 nor the LiteLLM venv has PyYAML "
+             "(on Debian: apt-get install python3-yaml)")
 else:
     try:
         doc = yaml.safe_load(text)
@@ -11548,7 +11627,7 @@ openwebui_restore_db() {
 }
 
 cmd_apply() {
-  local svc pair old new snapshot failed webui_from=""
+  local svc pair old new snapshot failed webui_from="" venv_built=false
   local -a affected=() legacy_pairs=() legacy_running=() renamed=() rollback=()
   if $DRY_RUN; then echo "  [dry-run] would apply config and restart services"; return 0; fi
   # Checked with -f, not -x: seeding through the Gitea contents API does not
@@ -11558,16 +11637,32 @@ cmd_apply() {
   tidy_env
   sync_kindi_timeouts
 
+  # An interrupted apply may have left the venv of the one before it.
+  rm -rf -- "${LITELLM_DIR}/venv.prev"
+  # Validation needs PyYAML. Where only a missing or broken LiteLLM venv would
+  # have it, build that venv now instead of further down: refusing to run would
+  # keep apply from repairing it.
+  if ! config_python >/dev/null; then
+    echo "No PyYAML to validate the configuration with; installing LiteLLM into ${LITELLM_DIR}/venv first..."
+    litellm_keep_venv
+    if litellm_install && config_python >/dev/null; then
+      venv_built=true
+    else
+      litellm_restore_venv || true
+      note "  WARNING: LiteLLM install failed; the configuration cannot be validated."
+    fi
+  fi
+
   echo "Validating configuration..."
   if ! validate_config; then
-    note "Configuration is invalid; nothing was applied or restarted."
+    if $venv_built; then litellm_restore_venv || true; fi
+    note "Configuration is invalid or could not be checked; nothing was applied or restarted."
     return 1
   fi
 
-  # An interrupted apply may have left the venv of the one before it.
-  rm -rf -- "${LITELLM_DIR}/venv.prev"
   ensure_litellm_key
   mapfile -t affected < <(affected_services)
+  if $venv_built; then affected+=(litellm-proxy); fi
   local budget_before="" budget_after=""
   [[ ! -f "${ROUTER_DIR}/router.ini" ]] ||
     budget_before="$(ROUTER_INI="${ROUTER_DIR}/router.ini" kindi_timeout_seconds 2>/dev/null)" || budget_before=""
@@ -11597,7 +11692,7 @@ cmd_apply() {
   # extra, which crash-loops. Build its own venv before the unit is restarted.
   if ! litellm_venv_ok; then
     echo "LiteLLM venv missing or out of date; installing into ${LITELLM_DIR}/venv..."
-    litellm_keep_venv
+    $venv_built || litellm_keep_venv
     if litellm_install && litellm_venv_ok; then
       echo "  installed litellm $(litellm_installed_version)"
       affected+=(litellm-proxy)

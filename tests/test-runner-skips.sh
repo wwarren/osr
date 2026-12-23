@@ -2,7 +2,8 @@
 # Exercise run-tests.sh itself: every suite runs its own file under its own
 # interpreter, and the strict gate fails on each skip format the runner knows
 # (shell skip/SKIP/skipped: lines, pytest summaries, unittest summaries) while
-# an ordinary run passes and lists the skip. No pytest installation is needed.
+# an ordinary run passes and lists the skip. A suite that prompts, never ends or
+# leaves a process behind cannot block the run. No pytest installation is needed.
 #
 # Messages printed here must not look like skip reports themselves, because
 # the outer run-tests.sh parses this suite's output too.
@@ -69,7 +70,7 @@ fi
 sandbox="$tmp/sandbox"
 mkdir -p "$sandbox/tests/lib"
 cp "$here/run-tests.sh" "$sandbox/tests/"
-cp "$here/lib/parse-skips.py" "$here/lib/extract-functions.py" "$sandbox/tests/lib/"
+cp "$here/lib/parse-skips.py" "$here/lib/extract-functions.py" "$here/lib/run-suite.py" "$sandbox/tests/lib/"
 fake_shell() {  # fake_shell FILE OUTPUT: a passing shell suite printing OUTPUT
   printf '#!/usr/bin/env bash\nprintf %%b %q\n' "$2" > "$sandbox/tests/$1"
 }
@@ -140,6 +141,46 @@ if out="$(runner "$sandbox/tests/run-tests.sh" gitea --strict)"; then
   pass '--strict passes a suite that ran every case'
 else
   fail '--strict rejected a suite without skips' "$out"
+fi
+
+# ── 3. no suite can block the run ─────────────────────────────────────────────
+# The outer timeout only stops a broken runner from hanging this suite.
+bounded() { env -u CI SUITE_TIMEOUT="$1" timeout 60 bash "$sandbox/tests/run-tests.sh" "$2" 2>&1; }
+
+# This stdin stays open and never delivers a line, like an idle terminal.
+mkfifo "$tmp/idle"
+exec {idle}<>"$tmp/idle"
+printf '#!/usr/bin/env bash\nread -r x || { echo "stdin closed"; exit 0; }\n' > "$sandbox/tests/test-update.sh"
+if out="$(bounded 5 update <&"$idle")" && [[ $out == *'stdin closed'* ]]; then
+  pass 'a suite never reads the stdin of the runner'
+else
+  fail 'a suite could read the stdin of the runner' "$out"
+fi
+printf '#!/usr/bin/env bash\nif (: </dev/tty) 2>/dev/null; then echo "has a terminal"; exit 1; fi\n' > "$sandbox/tests/test-update.sh"
+if out="$(bounded 30 update)"; then
+  pass 'a suite has no terminal to prompt on'
+else
+  fail 'a suite could open /dev/tty' "$out"
+fi
+# The blocked process is a grandchild inside $(...), as in a provisioner test.
+printf '#!/usr/bin/env bash\nx=$(bash -c "sleep 300; :")\n' > "$sandbox/tests/test-update.sh"
+if out="$(bounded 1 update)"; then
+  fail 'a suite over the time limit passed' "$out"
+elif [[ $out == *'FAIL timed out after 1s'* && $out == *'FAILED suites:'*update* ]]; then
+  pass 'a suite over the time limit is stopped and reported as failed'
+else
+  fail 'a suite over the time limit was not reported' "$out"
+fi
+printf '#!/usr/bin/env bash\nsleep 300 &\necho done\n' > "$sandbox/tests/test-update.sh"
+if out="$(bounded 30 update)"; then
+  pass 'a process left behind by a suite does not hold up the run'
+else
+  fail 'a process left behind by a suite held up the run' "$out"
+fi
+if out="$(bounded soon update)"; then
+  fail 'an invalid SUITE_TIMEOUT was accepted' "$out"
+else
+  pass 'an invalid SUITE_TIMEOUT is refused'
 fi
 
 (( failures == 0 )) || { printf '%d runner check(s) failed\n' "$failures"; exit 1; }

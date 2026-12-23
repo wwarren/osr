@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise only the installer configuration helpers; never execute installation.
 set -Eeuo pipefail
+exec </dev/null
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # shellcheck disable=SC1090

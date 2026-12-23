@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Non-root checks for the real file rollback and dry-run contracts.
 set -Eeuo pipefail
+exec </dev/null
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$here/install-state.sh"
 stage=$(mktemp -d)

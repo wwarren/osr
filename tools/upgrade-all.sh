@@ -106,7 +106,8 @@ Options:
   --dry-run             show the plan (and the router's pending diff); change nothing
   --list                list the components found and exit
   --only LIST           only these: comma-separated target names, CT IDs or
-                        name@ID (router, open-webui and hcom are names too)
+                        name@ID (router, open-webui and hcom are names too);
+                        other CTs are not searched for hcom
   --skip LIST           everything except these
   --node LIST           only CTs on these cluster nodes (comma-separated)
   -y, --yes             unattended: no questions; provisioners keep their
@@ -166,9 +167,9 @@ declare -A OWN_PORTS=(
     [opencode]='/etc/opencode-target/settings OPENCODE_PORT=4096 OPENCODE_API_PORT=4097 8765'
     [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
 )
-TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
+TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
               freellmapi comfyui open-terminal honcho hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
-MODEL_TARGETS=" llamacpp airllm ollama strata basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
+MODEL_TARGETS=" llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
 
 # Services and sockets that must be active afterwards if they were active before.
 # NAME=OLD: the unit was called OLD before it was renamed; either one being
@@ -179,7 +180,7 @@ declare -A UNITS=(
     [llamacpp]='llama-server llama-ollama-bridge llama-dashboard'
     [airllm]='airllm-ollama-api'
     [ollama]='ollama'
-    [strata]='strata' [basalt]='basalt' [maya]='maya' [xolotl]='xolotl' [avalon]='avalon' [kindi]='kindi'
+    [strata]='strata' [strata-avx]='strata' [basalt]='basalt' [maya]='maya' [xolotl]='xolotl' [avalon]='avalon' [kindi]='kindi'
     # Basalt-Ada keeps Basalt's unit name in its CT.
     [basalt-ada]='basalt'
     # A Colibri without a model is parked (its unit inactive by design), so its
@@ -214,7 +215,7 @@ declare -A UNITS=(
 # Targets upgraded inside their CT: the deployment directory and the files
 # their provisioner copies there (tests/test-upgrade-all.sh keeps them equal).
 declare -A GUEST_DIR=(
-    [strata]=strata-target-deploy [basalt]=basalt-target-deploy [basalt-ada]=basalt-ada-target-deploy
+    [strata]=strata-target-deploy [strata-avx]=strata-target-deploy [basalt]=basalt-target-deploy [basalt-ada]=basalt-ada-target-deploy
     [maya]=maya-target-deploy
     [xolotl]=xolotl-target-deploy [avalon]=avalon-target-deploy [kindi]=kindi-target-deploy
     [colibri]=colibri-target-deploy [polystrata]=polystrata-target-deploy
@@ -224,6 +225,7 @@ declare -A GUEST_DIR=(
 )
 declare -A GUEST_FILES=(
     [strata]='install-target.sh strata.service families.sh'
+    [strata-avx]='install-target.sh strata.service families.sh'
     [basalt]='install-target.sh cuda-toolkit.sh basalt.service'
     [basalt-ada]='install-target.sh cuda-toolkit.sh basalt.service'
     [maya]='install-target.sh maya.service cuda-toolkit.sh'
@@ -367,7 +369,8 @@ node_problem() {
 # offer_cluster_ssh: before anything is planned, find the nodes that hold OSR
 # CTs (or the router) but do not answer as root over SSH. On a terminal, offer
 # to check and repair them with tools/setup-cluster-ssh.sh, then look again;
-# otherwise say how. Their CTs are not run while they stay unreachable.
+# otherwise say how. Their CTs are not run while they stay unreachable. With
+# --only, only the nodes of the CTs it selects (and the router's) are looked at.
 offer_cluster_ssh() {
     local id node list
     local -a bad=()
@@ -379,7 +382,12 @@ offer_cluster_ssh() {
         seen[$node]=1
         node_usable "$id" || [[ ${NODE_STATE[$node]:-} != unreachable ]] || bad+=("$node")
     done < <(tagged_cts osr-router
-             for id in $(tagged_cts osr-target); do on_listed_node "$id" "$NODES" && printf '%s\n' "$id"; done)
+             for id in $(tagged_cts osr-target); do
+                 if [[ -n $ONLY ]]; then
+                     item_wanted "$(target_name "$id")" "$id" || item_wanted hcom "$id" || continue
+                 fi
+                 on_listed_node "$id" "$NODES" && printf '%s\n' "$id"
+             done)
     (( ${#bad[@]} )) || return 0
     list=$(IFS=,; printf '%s' "${bad[*]}")
     note ''
@@ -439,6 +447,13 @@ tagged_cts() {  # tagged_cts TAG: every CT in the cluster with that tag, by ID
         id=${conf##*/}; id=${id%.conf}
         [[ " $(conf_tags "$conf") " == *" $1 "* ]] && printf '%s\n' "$id"
     done | sort -n
+}
+target_name() {  # target_name ID: the first known target name among a CT's tags
+    local name tags
+    tags=" $(conf_tags "$PVE_LXC_DIR/$1.conf") "
+    for name in "${TARGET_ORDER[@]}"; do
+        if [[ $tags == *" $name "* ]]; then printf '%s\n' "$name"; return 0; fi
+    done
 }
 single_tagged() {  # single_tagged TAG: the one CT with that tag, else nothing
     local -a ids
@@ -605,7 +620,7 @@ PROBE
 
 discover() {
     local -a routers=() all_routers tagged candidates order=() observers=()
-    local id t name tags info i described
+    local id t info i described
     mapfile -t all_routers < <(tagged_cts osr-router)
     # The router is used for checks even when --node leaves it out of the
     # run. Only when several OSR installations share the cluster does --node
@@ -632,15 +647,11 @@ discover() {
         add_item open-webui "$ROUTER_CT"
     fi
 
-    # The first known target name among a CT's tags says what it is.
     declare -A target_of=()
     mapfile -t tagged < <(tagged_cts osr-target)
     for id in "${tagged[@]}"; do
-        tags=" $(conf_tags "$PVE_LXC_DIR/$id.conf") "
-        for name in "${TARGET_ORDER[@]}"; do
-            if [[ $tags == *" $name "* ]]; then target_of[$id]=$name; break; fi
-        done
-        [[ -n ${target_of[$id]:-} ]] || note "CT $id is tagged osr-target but names no target this script knows; it is left alone."
+        target_of[$id]=$(target_name "$id")
+        [[ -n ${target_of[$id]} ]] || note "CT $id is tagged osr-target but names no target this script knows; it is left alone."
     done
     for t in "${TARGET_ORDER[@]}"; do
         for id in "${tagged[@]}"; do
@@ -651,10 +662,13 @@ discover() {
     # hcom lives inside existing CTs (agents, or an observer that may share the
     # broker CT), so look for its relay unit in every running OSR CT. Include
     # CTs already tagged hcom even if their other target tags have gone missing.
+    # The probe enters each CT, so with --only just the CTs whose hcom item the
+    # list can select are probed: all of them for hcom, else the CTs it names.
     mapfile -t candidates < <({ printf '%s\n' "${tagged[@]}" "${all_routers[@]}"
                                  tagged_cts hcom
                                  sed 's/[, ][, ]*/\n/g' <<< "${HCOM_EXTRA_CTS:-}"; } | sed '/^$/d' | sort -nu)
     for id in "${candidates[@]}"; do
+        [[ -z $ONLY ]] || list_selects hcom "$id" "$ONLY" || continue
         on_listed_node "$id" "$NODES" && node_usable "$id" || continue
         status "Checking CT $id for hcom ..."
         ct_running "$id" || continue
@@ -680,23 +694,27 @@ reorder_items() {
     I_RESULT=("${new_result[@]}"); I_NOTE=("${new_note[@]}")
 }
 
-# in_list ITEM LIST: does the comma-separated LIST name this item?
-in_list() {
-    local i=$1 word
+# list_selects TARGET ID LIST: does the comma-separated LIST name TARGET in CT
+# ID, as its name, its CT ID or name@ID?
+list_selects() {
+    local word
     local -a words
-    IFS=', ' read -r -a words <<< "$2"
+    IFS=', ' read -r -a words <<< "$3"
     for word in "${words[@]}"; do
         [[ -n $word ]] || continue
-        if [[ $word == "${I_TARGET[$i]}" || $word == "${I_CT[$i]}" || $word == "$(item_label "$i")" ]]; then return 0; fi
+        if [[ $word == "$1" || $word == "$2" || $word == "$1@$2" ]]; then return 0; fi
     done
     return 1
+}
+item_wanted() {  # item_wanted TARGET ID: do --only and --skip leave TARGET in CT ID in the run?
+    if [[ -n $ONLY ]] && ! list_selects "$1" "$2" "$ONLY"; then return 1; fi
+    [[ -z $SKIP ]] || ! list_selects "$1" "$2" "$SKIP"
 }
 
 apply_filters() {
     local i
     for i in "${!I_TARGET[@]}"; do
-        if [[ -n $ONLY ]] && ! in_list "$i" "$ONLY"; then I_RESULT[i]=filtered; fi
-        if [[ -n $SKIP ]] && in_list "$i" "$SKIP"; then I_RESULT[i]=filtered; fi
+        item_wanted "${I_TARGET[$i]}" "${I_CT[$i]}" || I_RESULT[i]=filtered
         on_listed_node "${I_CT[$i]}" "$NODES" || I_RESULT[i]=filtered
     done
 }
@@ -1147,7 +1165,8 @@ run_hcom() {
 }
 
 # Repair tags for every discovered hcom installation on an actual run, even
-# when its component is kept or skipped. This runs only after plan confirmation.
+# when its component is kept or skipped. (With --only, discovery looks for hcom
+# just in the CTs the list can select.) This runs only after plan confirmation.
 tag_hcom_cts() {
     local i
     for i in "${!I_TARGET[@]}"; do
@@ -1355,6 +1374,7 @@ declare -A UPSTREAM=(
     [comfyui]='gh-tag-commit Comfy-Org/ComfyUI'
     [open-terminal]='gh-tag-commit open-webui/open-terminal'
     [strata]='gh-branch Niko1221/Strata main'
+    [strata-avx]='gh-branch Niko1221/Strata main'
     [xolotl]='gh-branch Indras-Mirror/Xolotl main'
     [avalon]='gh-branch freriadoc/Avalon main'
     [kindi]='gh-branch ahtx/kindi main'
@@ -1399,7 +1419,7 @@ pinned_release() {
         llamacpp) sed -n 's/^readonly LLAMA_CPP_DEFAULT_REF=//p' "$f" ;;
         comfyui) sed -n 's/^readonly COMFYUI_DEFAULT_VERSION=//p' "$f" ;;
         open-terminal) sed -n 's/^DEFAULT_VERSION=//p' "$f" ;;
-        strata) sed -n 's/^STRATA_DEFAULT_COMMIT=//p' "$f" ;;
+        strata|strata-avx) sed -n 's/^STRATA_DEFAULT_COMMIT=//p' "$f" ;;
         colibri) sed -n 's/^COLIBRI_DEFAULT_COMMIT=//p' "$f" ;;
         polystrata) sed -n 's/^POLYSTRATA_DEFAULT_COMMIT=//p' "$f" ;;
         magnitude) sed -n 's/^version=//p' "$REPO_ROOT/targets/magnitude/magnitude-release.txt" ;;
@@ -1454,6 +1474,7 @@ case $1 in
         sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /opt/comfyui-target/current/comfyui_version.py 2>/dev/null |
             head -n 1 ;;
     open-terminal) kv /etc/open-terminal/release OPEN_TERMINAL_VERSION ;;
+    strata-avx) rev /opt/strata ;;
     strata|basalt|xolotl|avalon|kindi|colibri|polystrata) rev "/opt/$1" ;;
     magnitude) readlink /opt/magnitude/cli/current ;;
     # Basalt-Ada keeps Basalt's checkout path in its CT.
@@ -1635,16 +1656,16 @@ installed_list() {
 # installed_at_latest TARGET: all CTs being considered already run the newest
 # upstream release. Commit-based targets report the short commit instead.
 installed_at_latest() {
-    local t=$1 i v found=false
+    local t=$1 i v any=false
     [[ -n ${REL_LATEST[$t]:-} ]] || return 1
     for i in "${!I_TARGET[@]}"; do
         [[ ${I_TARGET[$i]} == "$t" && -z ${I_RESULT[$i]} ]] || continue
-        found=true
+        any=true
         v=${I_INSTALLED[$i]:-?}
         [[ ${v#v} == "${REL_LATEST[$t]#v}" ||
            ( -n ${REL_COMMIT[$t]:-} && $v == "${REL_COMMIT[$t]:0:12}" ) ]] || return 1
     done
-    $found
+    $any
 }
 
 # choose_release TARGET: REL_CHOICE pinned, latest or keep (for Hermes, latest
@@ -1779,7 +1800,7 @@ decide_releases() {
             llamacpp) I_ENV[i]="LLAMA_CPP_REF=${REL_LATEST[$t]}" ;;
             comfyui) I_ENV[i]="COMFYUI_VERSION=${REL_LATEST[$t]} COMFYUI_COMMIT=${REL_COMMIT[$t]}" ;;
             open-terminal) I_ENV[i]="OPEN_TERMINAL_VERSION=${REL_LATEST[$t]} OPEN_TERMINAL_COMMIT=${REL_COMMIT[$t]}" ;;
-            strata) I_ENV[i]="STRATA_COMMIT=${REL_COMMIT[$t]}" ;;
+            strata|strata-avx) I_ENV[i]="STRATA_COMMIT=${REL_COMMIT[$t]}" ;;
             xolotl) I_ENV[i]="XOLOTL_COMMIT=${REL_COMMIT[$t]}" ;;
             avalon) I_ENV[i]="AVALON_COMMIT=${REL_COMMIT[$t]}" ;;
             kindi) I_ENV[i]="KINDI_COMMIT=${REL_COMMIT[$t]}" ;;
@@ -2022,9 +2043,9 @@ clean_token() {
 # was shown (an Enter pressed while the plan was built), so that they are not
 # taken for its answer.
 drop_typeahead() {
-    local fd=$1 junk
+    local fd=$1
     [[ -t $fd ]] || return 0
-    while IFS= read -rs -t 0 -u "$fd" && IFS= read -rs -t 0.1 -u "$fd" junk; do :; done
+    while IFS= read -rs -t 0 -u "$fd" && IFS= read -rs -t 0.1 -u "$fd" _; do :; done
 }
 
 # read_token FD ENTER_MEANS: ask on FD until the token is accepted, refused
@@ -2485,7 +2506,8 @@ main() {
 
     note "Repository: $REPO_ROOT ($REPO_REV); running on node $LOCAL_NODE"
     if ! $LIST_ONLY; then
-        status 'Checking SSH access to nodes with OSR CTs ...'
+        if [[ -n $ONLY ]]; then status 'Checking SSH access to the nodes of the selected CTs and the router ...'
+        else status 'Checking SSH access to nodes with OSR CTs ...'; fi
         offer_cluster_ssh
     fi
     status 'Discovering router, target and hcom CTs ...'

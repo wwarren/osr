@@ -3,6 +3,7 @@
 # commands that could download or change ownership are mocked; no network or
 # system files are touched.
 set -Eeuo pipefail
+exec </dev/null
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }

@@ -4,12 +4,15 @@ Each target has a host-side `provision-lxc.sh` (with `--dry-run`), a guest-side
 `install-target.sh` (also `--upgrade`) and a README with requirements,
 settings and recovery steps.
 
+## Inference engines
+
 | Target | Register as | Port | Key requirement |
 |---|---|---|---|
 | [Ollama](targets/ollama/README.md) | Plain address | 11434 | NVIDIA, AMD, Intel or CPU |
 | [llama.cpp](targets/llamacpp/README.md) | Plain address | 11434 (monitor dashboard on 8082) | One GGUF; CUDA, Vulkan or CPU |
 | [AirLLM](targets/airllm/README.md) | Plain address | 11434 | Large disk; slow, give it its own tier |
 | [Strata](targets/strata/README.md) | `strata://` | 8080 | NVIDIA |
+| [strata-avx](targets/strata-avx/README.md) | `strata://` | 8080 | AVX CPU without AVX2; NVIDIA sm_75+; Qwen4-35B-A3B, built from source |
 | [PolyStrata](targets/polystrata/README.md) | `polystrata://` | 8080 | NVIDIA; Qwen3.8-Flash-Next on the Strata engine or 14 experimental families (GLM 5.3 Flash, DeepSeek V4 Flash, Gemma 4, Qwen3.6, Ornith, ...) on its own, chosen from a family and size menu with setup's RAM estimates; 11 to 190 GB downloads |
 | [Basalt](targets/basalt/README.md) | `basalt://` | 8080 | Blackwell (sm_120), CUDA 13 |
 | [Basalt-Ada](targets/basalt-ada/README.md) | `basalt://` | 8080 | Ada Lovelace (sm_89: RTX 40, RTX Ada), CUDA 13; Qwen4-35B-A3B packs for 8 to 24 GB cards; shares the router's Basalt key |
@@ -20,22 +23,41 @@ settings and recovery steps.
 | [Colibri](targets/colibri/README.md) | `colibri://` | 8080 | Large MoE models with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan); a menu of colibri's 12 pinned models, grouped chat-from-RAM, chat-from-disk and images, with a suggestion per group from the CT's RAM, disk and GPU, changeable later with `provision-lxc.sh --reconfigure`; colibri's web dashboard at `http://<CT>:8080/` |
 | [Magnitude](targets/magnitude/README.md) | `magnitude://` | 10100 (`/inference/v1`) | Open models from 1.7B to 594B with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA from Ampere, else Vulkan) or AMD/Intel Arc (Vulkan); picks the quant for the CT; any Hugging Face GGUF of a supported family |
 
-Services and companions use separate CTs and stay out of the model pool:
+ComfyUI generates images for Open WebUI, and FreeLLMAPI exposes named cloud
+models. Both are inference engines, though neither joins the local model pool:
+
+| Target | Role and operational note |
+|---|---|
+| [ComfyUI](targets/comfyui/README.md) | Open WebUI image engine on :8188; FLUX.2 Klein 9B needs an accepted Hugging Face license and token |
+| [FreeLLMAPI](targets/freellmapi/README.md) | Free cloud tiers behind one key on :3001, offered as `freellmapi/<id>` and used only when named ([below](CLOUD_MODELS.md#freellmapi-free-cloud-tiers)); its CT is made from the container image (Proxmox VE 9.1) |
+
+## Agent harnesses
+
+Agent harnesses use OSR models and run in separate CTs:
+
+| Target | Role and operational note |
+|---|---|
+| [Hermes](targets/hermes/README.md) | Open WebUI agent `hermes-agent`; direct dispatch needs tools and 64K context. Reconfigure after key rotation or host changes |
+| [OpenClaw](targets/openclaw/README.md) | Open WebUI agent `openclaw` and Control UI on :18789; same dispatcher. Reconfigure after key rotation or host changes |
+| [DeepSeek Harness](targets/deepseek-harness/README.md) | Agent Web UI on :3080 using OSR as provider, also offered in Open WebUI as `deepseek-harness` through an OpenAI-compatible chat endpoint (:3081) over Harness's ACP server; installed without Open WebUI when no admin key is given |
+| [OpenCode](targets/opencode/README.md) | Coding agent with its own web UI on :4096 (password-protected), also offered in Open WebUI as `opencode` through an OpenAI-compatible chat endpoint (:4097); Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
+
+## Accessories
+
+Accessories provide configuration, alerts, memory, tools, and agent coordination.
+They run outside the model pool. Monitoring, Circuit Breaker, MQTT, and hcom
+are installed separately from the main OSR installer.
 
 | Target | Role and operational note |
 |---|---|
 | [Gitea](targets/gitea/README.md) | Configuration history; optional |
 | [Mattermost](targets/mattermost/README.md) | Health alerts and, with hcom, a separate handoff channel; optional |
 | [Honcho](targets/honcho/README.md) | CPU-only agent memory and Open WebUI MCP tools, enabled for all Open WebUI users (`HONCHO_WEBUI_ACCESS=keep`: admin-only; a private memory per Open WebUI user and per agent, each client with its own key), with its own embedding model. Needs a router model with tools and structured output; its proxy dispatches directly to model hosts. Reconfigure after key rotation |
-| [Hermes](targets/hermes/README.md) | Open WebUI agent `hermes-agent`; direct dispatch needs tools and 64K context. Reconfigure after key rotation or host changes |
-| [OpenClaw](targets/openclaw/README.md) | Open WebUI agent `openclaw` and Control UI on :18789; same dispatcher. Reconfigure after key rotation or host changes |
-| [DeepSeek Harness](targets/deepseek-harness/README.md) | Agent Web UI on :3080 using OSR as provider, also offered in Open WebUI as `deepseek-harness` through an OpenAI-compatible chat endpoint (:3081) over Harness's ACP server; installed without Open WebUI when no admin key is given |
-| [OpenCode](targets/opencode/README.md) | Coding agent with its own web UI on :4096 (password-protected), also offered in Open WebUI as `opencode` through an OpenAI-compatible chat endpoint (:4097); Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
 | [Open Terminal](targets/open-terminal/README.md) | Open WebUI terminal connection, enabled for all users with an isolated workspace each (`OPEN_TERMINAL_WEBUI_ACCESS=keep`: admin-only); agents get their own through `OPEN_TERMINAL_URL` (MCP) |
-| [ComfyUI](targets/comfyui/README.md) | Open WebUI image engine on :8188; FLUX.2 Klein 9B needs an accepted Hugging Face license and token |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana (:3000) and ntfy (:80) in a CPU-only CT: probes every service of the router and of each CT tagged `osr-target`, scrapes the router's metrics and the Proxmox VE API (read-only token), and sends 22 Grafana alert rules to an ntfy topic. Run `--refresh-targets` after adding or removing a target; `tools/add-monitoring-host.sh` adds hosts outside the CTs (Proxmox nodes, GPU boxes, a NAS) through node_exporter |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Infrastructure inventory, topology and native ICMP/TCP/HTTP/DNS checks in a separate CPU-only CT. HTTPS on :443; provision with `tools/install-circuitbreaker.sh`. The OSR monitoring target also probes its HTTPS port after `--refresh-targets` |
-| [FreeLLMAPI](targets/freellmapi/README.md) | Free cloud tiers behind one key on :3001, offered as `freellmapi/<id>` and used only when named ([below](CLOUD_MODELS.md#freellmapi-free-cloud-tiers)); its CT is made from the container image (Proxmox VE 9.1) |
+| [MQTT](targets/mqtt/README.md) | Authenticated broker for agent coordination; see the [coordination guide](AGENT_COORDINATION.md#agent-coordination-targets) |
+| [hcom](targets/hcom/README.md) | Encrypted agent event relay installed into existing agent CTs; see the [coordination guide](AGENT_COORDINATION.md#agent-coordination-targets) |
 
 Honcho reaches Hermes, OpenClaw and OpenCode through their memory plugins and
 DeepSeek Harness through MCP tools.
@@ -49,7 +71,7 @@ alongside the router; the last tag is the target's directory name under
 | CT | Tags |
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
-| Ollama, llama.cpp, AirLLM, Strata, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
+| Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
 | Gitea, Mattermost, Honcho, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
@@ -81,6 +103,7 @@ version (Maya, Basalt and Basalt-Ada: their current release or branch):
 | Target | DFlash2 | Turn it on | Models |
 | --- | --- | --- | --- |
 | [Strata](targets/strata/README.md) | Yes | `STRATA_DRAFTER=dflash2` | qwen, coder, unsloth, gyro, qwen4-35b-a3b; inkling-2-mini (its only drafter) |
+| [strata-avx](targets/strata-avx/README.md) | Yes | `STRATA_AVX_DRAFTER=dflash2` | Qwen4-35B-A3B; same Strata engine, built with an AVX CPU floor |
 | [PolyStrata](targets/polystrata/README.md) | Yes | `POLYSTRATA_DRAFTER=dflash2` | qwen, coder, unsloth, gyro, qwen4, qwen4-gsq, qwen4-gsq-swift |
 | [Maya](targets/maya/README.md) | Yes | `MAYA_DRAFT=dflash2` | GLM-5.3-Flash (drafter is non-commercial) |
 | [Basalt](targets/basalt/README.md), [Basalt-Ada](targets/basalt-ada/README.md) | Yes | On when the pack holds one; Qwen4 packs with several: `BASALT_DRAFTER` / `BASALT_ADA_DRAFTER=dflash2` | Packs with a DFlash2 section |

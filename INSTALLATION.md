@@ -7,16 +7,23 @@ the new CTs:
 bash open-smart-router-install.sh
 ```
 
-The installer's menu offers, grouped by purpose: Gitea and Mattermost
-services; Ollama, AirLLM, Kindi, Colibri, Magnitude, llama.cpp, Strata, PolyStrata, Basalt,
-Basalt-Ada, Maya, Xolotl and Avalon model servers; Honcho memory; Hermes, OpenClaw, DeepSeek Harness and
-OpenCode agents; Open Terminal and ComfyUI tools; and the FreeLLMAPI cloud
-gateway (Proxmox VE 9.1 and `skopeo` needed). Enter names or menu numbers
-(comma-separated), or Enter for none. MQTT and hcom are installed afterwards
-([Agent coordination targets](AGENT_COORDINATION.md#agent-coordination-targets)).
+The installer's menu has three groups:
+
+- **Inference engines:** Ollama, AirLLM, Kindi, Colibri, Magnitude, llama.cpp,
+  Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl and Avalon
+  model servers; ComfyUI for images; and the FreeLLMAPI cloud gateway
+  (Proxmox VE 9.1 and `skopeo` needed).
+- **Agent harnesses:** Hermes, OpenClaw, DeepSeek Harness and OpenCode.
+- **Accessories:** Gitea, Mattermost, Honcho memory and Open Terminal.
+
+Enter names or menu numbers (comma-separated), or Enter for none. The menu's
+order is not the install order: Gitea and Mattermost are created before the
+router, and Honcho and Open Terminal before the agents. Monitoring, Circuit
+Breaker, MQTT and hcom are accessories installed separately
+([Accessories](INFERENCE_TARGETS.md#accessories)).
 
 You enter the router's CT ID and static IP/CIDR, then a CT ID, static IP/CIDR
-and storage for each selected target (Strata, PolyStrata, Basalt, Basalt-Ada, Maya,
+and storage for each selected target (Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya,
 Xolotl, Avalon, Kindi, Colibri and Magnitude also a template; Magnitude also its RAM,
 `MAGNITUDE_MEMORY_MB` (65536, at least 8192), disk, `MAGNITUDE_ROOTFS_GB` (160, at least 20), and
 model, `MAGNITUDE_MODEL` (`auto`, a catalog ID, `owner/repo[:QUANT]` or `none`); PolyStrata also its family and size
@@ -24,7 +31,8 @@ model, `MAGNITUDE_MODEL` (`auto`, a catalog ID, `owner/repo[:QUANT]` or `none`);
 with setup's RAM estimate shown), its RAM, `POLYSTRATA_MEMORY_MB` (65536, at least
 16384) and disk, `POLYSTRATA_ROOTFS_GB` (160, at least 60); Strata also its RAM, `STRATA_MEMORY_MB`, default 65536
 MiB, at least 32768, shown beside the host's RAM: it holds its model in RAM,
-about 48 GB for IQ2_XS, 60 for IQ3_XXS and 62 for IQ3_S; Colibri also its RAM,
+about 48 GB for IQ2_XS, 60 for IQ3_XXS and 62 for IQ3_S; strata-avx also its RAM,
+`STRATA_AVX_MEMORY_MB` (65536, at least 32768), and disk, `STRATA_AVX_ROOTFS_GB` (160, at least 100); Colibri also its RAM,
 `COLIBRI_MEMORY_MB` (65536, at least 8192), and disk, `COLIBRI_ROOTFS_GB` (160,
 at least 40), sized for the model you will place in it, since none is
 downloaded). Each CT ID defaults to the cluster's next free ID,
@@ -63,7 +71,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 | Basalt | Debian 13 | Ubuntu 26.04 (current long-term releases; Basalt needs GCC 13) |
 | Maya, Xolotl | Debian 13 | Debian 12; Ubuntu 22.04, 24.04, 26.04 |
 | Basalt-Ada | Debian 13 | Ubuntu 24.04, 26.04 (Basalt needs GCC 13) |
-| Strata, PolyStrata | Debian 13 | Debian 12; Ubuntu 22.04/24.04 |
+| Strata, strata-avx, PolyStrata | Debian 13 | Debian 12; Ubuntu 22.04/24.04 |
 | Kindi | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (CUDA 10.2 runfile) |
 | Colibri | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (Vulkan wants Debian 13's Mesa) |
 | Magnitude | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (AMD and Intel want Debian 13's Mesa) |
@@ -85,7 +93,7 @@ must match the loaded host driver. Ubuntu 26.04 needs an available template
 
 | Target | Requirement |
 |---|---|
-| Strata, PolyStrata, Maya, Xolotl | NVIDIA |
+| Strata, strata-avx, PolyStrata, Maya, Xolotl | NVIDIA |
 | Basalt | NVIDIA Blackwell (sm_120: RTX 50 or RTX PRO Blackwell) |
 | Basalt-Ada | NVIDIA Ada Lovelace (sm_89: RTX 40, RTX Ada, L4, L40), 8 GB or more |
 | Avalon | AMD Radeon RX 7000 (RDNA 3, ROCm) or NVIDIA RTX 20+ (CUDA); 16 GB+ VRAM, AVX2 CPU |
@@ -105,7 +113,7 @@ Magnitude and ComfyUI also offer `none` (CPU). Several targets may share a card;
 without asking. Presets: `OLLAMA_GPU_CARD`, `LLAMACPP_GPU_CARD`,
 `AVALON_GPU_CARD`, `KINDI_GPU_CARD`, `COLIBRI_GPU_CARD`, `MAGNITUDE_GPU_CARD`, `COMFYUI_GPU_CARD`, `BASALT_ADA_GPU_CARD` (a PCI address such as
 `0000:03:00.0`, or `none` where the target can run on the CPU). Basalt-Ada's provisioner
-gets the card as `GPU_CARD` and pins it by UUID in the CT. Strata, PolyStrata, Basalt, Maya, Xolotl and AirLLM are
+gets the card as `GPU_CARD` and pins it by UUID in the CT. Strata, strata-avx, PolyStrata, Basalt, Maya, Xolotl and AirLLM are
 NVIDIA-only and use GPU 0 (or their `GPU_DEVICES`). Ollama and ComfyUI receive
 `GPU` (vendor) and `GPU_CARD` and keep only that card's nodes after their
 community scripts pass every card of the vendor; llama.cpp gets `BACKEND` and
@@ -115,7 +123,7 @@ Avalon (`AVALON_BACKEND`), Kindi (`KINDI_BACKEND`) and Colibri
 Intel Arc, cpu without a card). Presets are kept.
 
 **Each model target's context window.** The installer then asks the context
-window (tokens per request) of each selected Ollama, llama.cpp, Strata, Basalt,
+window (tokens per request) of each selected Ollama, llama.cpp, Strata, strata-avx, Basalt,
 Basalt-Ada, Maya, Xolotl, Avalon and Kindi target: default 65536 (Avalon and Kindi also
 accept `auto`; Kindi defaults to it). The recommendation weighs the GPU's
 memory (from `nvidia-smi` or amdgpu sysfs; unknown before the driver is set
@@ -135,7 +143,7 @@ it live; the others read it each time they are configured (`--reconfigure`,
 `tools/upgrade-all.sh`). A number pins the window instead; an existing agent CT
 keeps its recorded number until reconfigured with `auto`. A llama.cpp window is multiplied by `PARALLEL_SLOTS` for
 `CONTEXT_SIZE`. Presets: `OLLAMA_CONTEXT_LENGTH`, `LLAMACPP_CONTEXT` (or
-`CONTEXT_SIZE`), `STRATA_CONTEXT`, `BASALT_CONTEXT`, `BASALT_ADA_CONTEXT`, `MAYA_CONTEXT`,
+`CONTEXT_SIZE`), `STRATA_CONTEXT`, `STRATA_AVX_CONTEXT`, `BASALT_CONTEXT`, `BASALT_ADA_CONTEXT`, `MAYA_CONTEXT`,
 `XOLOTL_CONTEXT`, `AVALON_CONTEXT`, `KINDI_CONTEXT`, `HONCHO_CONTEXT_TOKENS`,
 `DEEPSEEK_HARNESS_CONTEXT_WINDOW`. AirLLM keeps its own small window.
 
@@ -152,10 +160,10 @@ a card it cannot read yet. It then asks about Strata's message cache
 message of a long conversation, for agents that rewrite it. A Strata window of
 8192 or less keeps a 16-bit cache, so neither is asked.
 
-**Drafting.** Strata, PolyStrata, llama.cpp, Basalt, Basalt-Ada, Colibri and Avalon can draft a
+**Drafting.** Strata, strata-avx, PolyStrata, llama.cpp, Basalt, Basalt-Ada, Colibri and Avalon can draft a
 few tokens ahead with a model's MTP layer or a drafter. The installer does
 not ask: each defaults to `auto` (the engine's own choice). Preset
-`STRATA_MTP`/`STRATA_DRAFTER`, `POLYSTRATA_MTP`/`POLYSTRATA_DRAFTER`,
+`STRATA_MTP`/`STRATA_DRAFTER`, `STRATA_AVX_MTP`/`STRATA_AVX_DRAFTER`, `POLYSTRATA_MTP`/`POLYSTRATA_DRAFTER`,
 `LLAMA_MTP`/`LLAMA_DRAFTER`/`LLAMA_DRAFT_MODEL`/`LLAMA_DRAFT_MODEL_URL`,
 `BASALT_MTP`/`BASALT_DRAFTER`, `BASALT_ADA_MTP`/`BASALT_ADA_DRAFTER`,
 `COLIBRI_MTP`/`COLIBRI_DRAFTER` or `AVALON_MTP`/`AVALON_DRAFTER` in the

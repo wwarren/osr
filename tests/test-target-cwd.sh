@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Agent CLIs must not inherit /root from pct exec before they spawn children.
+# shellcheck disable=SC1090,SC2034  # functions are extracted from the installers and read these variables
 set -Eeuo pipefail
+exec </dev/null
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/target-cwd-test.XXXXXX")

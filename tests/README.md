@@ -24,7 +24,8 @@ the venv built from `services/litellm-proxy/requirements.lock` for
 `litellm-retries`, and `OPEN_TERMINAL_PYTHON` to the venv built from
 `targets/open-terminal/requirements.lock` for `open-terminal-gateway`.
 `deepseek-harness-provision` runs `configure.test.mjs` with Node.js 20 or
-newer. A missing test dependency skips its suite or case.
+newer. A missing test dependency skips its suite or case, except that `manage`
+fails at once without PyYAML.
 
 The runner fails on a failed assertion or on a function in the installer or
 manager without a matching `describe` block. Root-only target cases report a
@@ -32,8 +33,13 @@ skip when run without root. It also recognizes shell `SKIP` lines and
 pytest/unittest skip totals. `--strict` and `CI=true` make every skip fail.
 The Gitea Actions job runs as root with `--strict`; see
 `.gitea/workflows/tests.yml` for its separate Python environments, ShellCheck,
-ruff and pinned upstream checks. Every suite closes stdin so an unfed prompt
-fails instead of blocking.
+ruff and pinned upstream checks.
+
+The runner gives suites no stdin and no terminal, so an unfed prompt fails
+instead of blocking. A suite that runs longer than `SUITE_TIMEOUT` seconds
+(default 1800) is stopped and reported as failed, and the run continues. Every
+shell suite also has its own `exec </dev/null`, for when it is run directly;
+the `repo` suite fails if a `test-*.sh` file lacks it.
 
 ## Suite map
 

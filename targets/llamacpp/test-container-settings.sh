@@ -3,6 +3,7 @@
 # shellcheck disable=SC2034
 # Exercise read-only provisioning prompts and validation without creating a CT.
 set -Eeuo pipefail
+exec </dev/null
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # shellcheck disable=SC1090
