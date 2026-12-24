@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes Agent gateway (OpenAI-compatible API server for Open WebUI)
+Description=Hermes Agent gateway (API server for Open WebUI, Webapp on port 9119)
 Documentation=https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server
 After=network-online.target hermes-direct.service
 Wants=network-online.target
@@ -13,8 +13,10 @@ WorkingDirectory=/home/hermes
 Environment=HOME=/home/hermes
 Environment=HERMES_HOME=/home/hermes/.hermes
 Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
-# API_SERVER_* (including API_SERVER_KEY) come from /home/hermes/.hermes/.env,
-# which Hermes reads itself; install-target.sh writes them.
+# API_SERVER_* (including API_SERVER_KEY) and the Webapp's sign-in
+# (HERMES_DASHBOARD_*) come from /home/hermes/.hermes/.env, which Hermes reads
+# itself; the Webapp's address is webapp.* in config.yaml. install-target.sh
+# writes them.
 ExecStart=/home/hermes/.local/bin/hermes gateway run
 # Upstream exits 75 when it attaches to a gateway that is already running;
 # systemd retries it like any other exit.

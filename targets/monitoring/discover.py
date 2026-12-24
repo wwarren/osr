@@ -76,6 +76,8 @@ CATALOG = {
     "hermes": [
         ("hermes-api", "http_alive", 8642, "/health", False),
         ("hermes-direct", "http_alive", 8765, "/healthz", False),
+        # The gateway's Webapp on 9119 (hermes-dashboard on an older Hermes);
+        # the name stays, so its history and alerts carry on.
         ("hermes-dashboard", "http_alive", 9119, "/", False),
     ],
     "openclaw": [

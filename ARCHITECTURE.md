@@ -506,8 +506,8 @@ or a verified rollback; any other failure keeps its snapshot for recovery. A pro
 failure defaults to rolling back, because a
 provisioner can stop after changing the CT. Hermes Agent's own code is not
 pinned: it moves only with `--update-hermes` (`hermes update`), never past a
-`HERMES_COMMIT` pin, and Hermes's API server, dispatcher and dashboard are
-checked over HTTP. It runs on one node. Proxmox's `pct`
+`HERMES_COMMIT` pin, and Hermes's API server, dispatcher and web UI (the gateway's
+Webapp, which replaces the deprecated dashboard on 9119) are checked over HTTP. It runs on one node. Proxmox's `pct`
 acts only on its own node's CTs, so the run puts `tools/pct-cluster.sh` first
 on `PATH` as `pct` for itself and every provisioner. That wrapper runs the real
 `pct` on the CT's node, over root SSH for another node with Proxmox VE 9's own
@@ -604,7 +604,7 @@ service account before its venv is built.
 | 11434 / 1234 / 8080 / 8093 | Model hosts | Outbound | Router, LiteLLM, monitor, agent and Honcho dispatchers → pool |
 | 8000 / 20000-29999 | Open Terminal gateway / per-user workspaces | `0.0.0.0` / `127.0.0.1` in its CT | Open WebUI and connected agents → gateway → each user's workspace |
 | 8642 / 8765 | Hermes API / local dispatcher | `0.0.0.0` / `127.0.0.1` in its CT | Open WebUI → Hermes; dispatcher → router metadata and model servers |
-| 9119 | Hermes dashboard | `0.0.0.0` in its CT, when enabled | Authenticated browser UI |
+| 9119 | Hermes web UI: the gateway's Webapp (`hermes-dashboard` on a Hermes without it) | `0.0.0.0` in its CT, when enabled | Authenticated browser UI |
 | 8082 | llama.cpp Monitor Dashboard | `0.0.0.0` in the llama.cpp CT (`DASHBOARD_HOST`/`DASHBOARD_PORT`) | Read-only browser page, no authentication; reads llama-server's `/metrics` and filtered `/slots` on loopback |
 | 18789 / 8765 | OpenClaw Gateway (API, Control UI) / dispatcher | `0.0.0.0` (loopback without Open WebUI and Control UI) / `127.0.0.1` | Open WebUI and browsers → OpenClaw; dispatcher as for Hermes |
 | 3080 / 3081 | DeepSeek Harness Web UI / chat endpoint | CT IPv4 address / CT IPv4 address when Open WebUI is on | Browser UI, inbound limited by `DSH_ACCESS_CIDR`; Open WebUI (bearer key) → chat endpoint → Harness's ACP server on a local socket, inbound from the router only |
@@ -623,7 +623,7 @@ the Open WebUI port from `API_ALLOW_CIDR` (SSH is included because enabling the
 firewall sets the input policy to drop). Target CTs are created with
 `firewall=1`. Open Terminal admits the router and each connected agent CT (one
 `# osr-open-terminal-client <agent>-<ct>` rule each, kept by the agent's
-provisioner); Hermes, OpenClaw and ComfyUI admit only the router's address (ComfyUI also `UI_ALLOW_CIDR`; Hermes's dashboard and
+provisioner); Hermes, OpenClaw and ComfyUI admit only the router's address (ComfyUI also `UI_ALLOW_CIDR`; Hermes's web UI on 9119 and
 OpenClaw's Control UI anyone); Honcho admits the router and selected agents; RAG
 the same, and administrators to its API;
 DeepSeek Harness `DSH_ACCESS_CIDR` and OpenCode `OPENCODE_ACCESS_CIDR` (and

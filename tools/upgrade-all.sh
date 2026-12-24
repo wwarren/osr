@@ -197,7 +197,11 @@ declare -A UNITS=(
     [honcho]='postgresql honcho-api honcho-deriver honcho-embedding honcho-mcp honcho-proxy honcho-gateway'
     # osr-rag-embedding is absent where another embedding endpoint is used.
     [rag-mcp]='postgresql osr-rag-api osr-rag-mcp osr-rag-gateway osr-rag-worker osr-rag-embedding'
-    [hermes]='hermes-gateway hermes-direct hermes-dashboard'
+    # The gateway's Webapp replaces hermes-dashboard.service on port 9119
+    # (Hermes 1.0 deprecated the dashboard; the reconfigure moves it), so a
+    # gateway active afterwards counts as the dashboard. Port 9119 itself is
+    # checked by http:hermes-dashboard.
+    [hermes]='hermes-gateway hermes-direct hermes-dashboard=hermes-gateway'
     [openclaw]='openclaw-gateway openclaw-direct'
     # These chat endpoint units are optional; a unit that was not active before
     # is not checked afterwards.
@@ -603,8 +607,20 @@ fetch("http://127.0.0.1:"+p+"/api/ping",{signal:AbortSignal.timeout(10000)}).the
 # http:hermes-dashboard for each of Hermes's HTTP endpoints that answers the
 # way its installer requires (the gateway's /health with "status": "ok" on
 # API_SERVER_PORT from Hermes's .env, the direct dispatcher's /healthz on
-# 127.0.0.1:8765, the dashboard's /api/status on 9119). Whatever answered before
-# an upgrade must answer again afterwards. OSR_PROBE_ROOT is for the tests.
+# 127.0.0.1:8765, the web UI's /api/status on 9119: the gateway's Webapp, or
+# hermes-dashboard on an older Hermes). Whatever answered before an upgrade
+# must answer again afterwards. OSR_PROBE_ROOT is for the tests.
+# Run in a Hermes CT after hermes update: restarts the units it has. The
+# gateway runs for the API server or the Webapp, hermes-dashboard only on a
+# Hermes without the Webapp; try-restart of a unit that is not there fails.
+read -r -d '' HERMES_RESTART <<'RESTART'
+for u in hermes-gateway.service hermes-dashboard.service; do
+    [ -e "${OSR_PROBE_ROOT:-}/etc/systemd/system/$u" ] || continue
+    systemctl try-restart "$u" || exit 1
+done
+exit 0
+RESTART
+
 read -r -d '' HERMES_HTTP_PROBE <<'PROBE'
 r=${OSR_PROBE_ROOT:-}
 command -v curl >/dev/null 2>&1 || exit 0
@@ -916,7 +932,7 @@ describe_missing() {
             http:rag-ready) echo "  - the RAG service's /readyz no longer answers 200 (its database, pgvector or embedding endpoint)" ;;
             http:hermes-gateway) echo "  - Hermes's API server /health (on its API port) no longer answers \"status\": \"ok\"" ;;
             http:hermes-direct) echo "  - Hermes's direct dispatcher (127.0.0.1:8765/healthz) no longer answers" ;;
-            http:hermes-dashboard) echo "  - the Hermes dashboard (port 9119, /api/status) no longer answers 200" ;;
+            http:hermes-dashboard) echo "  - the Hermes web UI (port 9119, /api/status) no longer answers 200" ;;
             server:*) echo "  - the router no longer lists ${line#server:} as up with models" ;;
             *) echo "  - $line" ;;
         esac
@@ -1224,19 +1240,20 @@ update_hermes() {
     # hermes update runs as the hermes user, which cannot restart the system
     # units: left to restart them itself it drains the gateway, cannot restart
     # the dashboard and reports the update as incomplete. A Hermes that has
-    # --no-gateway-restart only updates the code; root restarts both units below.
+    # --no-gateway-restart only updates the code (and rebuilds the Webapp
+    # bundle while webapp.enabled is on); root restarts the units below.
     local -a update_args=()
     if pct exec "$id" -- runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes update --help </dev/null 2>/dev/null |
             grep -q -- '--no-gateway-restart'; then
         update_args=(--no-gateway-restart)
     fi
-    note "Updating Hermes itself (--update-hermes): hermes update ${update_args[*]:+${update_args[*]} }as the hermes user; root then restarts its gateway and dashboard."
+    note "Updating Hermes itself (--update-hermes): hermes update ${update_args[*]:+${update_args[*]} }as the hermes user; root then restarts its gateway (and an older dashboard)."
     if ! pct exec "$id" -- runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes update ${update_args[@]+"${update_args[@]}"} </dev/null; then
         note 'hermes update failed.'
         return 1
     fi
-    if ! pct exec "$id" -- systemctl try-restart hermes-gateway.service hermes-dashboard.service </dev/null; then
-        note 'Restarting hermes-gateway and hermes-dashboard after hermes update failed.'
+    if ! pct exec "$id" -- sh -c "$HERMES_RESTART" </dev/null; then
+        note 'Restarting hermes-gateway (or hermes-dashboard) after hermes update failed.'
         return 1
     fi
     if ! after=$(hermes_commit "$id") || [[ ! $after =~ ^[0-9a-f]{40}$ ]]; then
@@ -1324,7 +1341,7 @@ hermes_plan() {  # what happens to Hermes itself, for the plan
     if [[ -n $pin ]]; then
         echo "Hermes stays at its HERMES_COMMIT pin ${pin:0:12}$($UPDATE_HERMES && echo ' (--update-hermes does not move a pin)')"
     elif $UPDATE_HERMES; then
-        echo 'then hermes update and a restart of its gateway and dashboard'
+        echo 'then hermes update and a restart of its gateway (and an older dashboard)'
     else
         echo 'Hermes itself stays at its installed version (--update-hermes updates it)'
     fi

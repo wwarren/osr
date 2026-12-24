@@ -133,7 +133,7 @@ confirm a summary before changing anything:
   OSR model or tier [auto]:
   Context window the model serves (tokens) [65536]:
   Offer Hermes in Open WebUI (as hermes-agent)? [Y/n]:
-  Run the Hermes dashboard? [Y/n]:
+  Run the Hermes web UI (Webapp, port 9119)? [Y/n]:
 == Honcho memory ==
   Honcho API URL (none to skip) [http://192.0.2.85:8000]:
 == Hermes: create ==

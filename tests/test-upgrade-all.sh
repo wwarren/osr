@@ -182,6 +182,14 @@ case $cmd in
                 if [[ $3 == *http:hermes-gateway* ]]; then
                     [[ ! -e $MOCK/$id.http ]] || cat "$MOCK/$id.http"; exit 0
                 fi
+                # The restart after hermes update: the units <id>.unit-NAME says the CT has.
+                if [[ $3 == *'systemctl try-restart'* ]]; then
+                    for u in hermes-gateway.service hermes-dashboard.service; do
+                        [[ -e $MOCK/$id.unit-$u ]] || continue
+                        printf 'SYSTEMCTL %s systemctl try-restart %s\n' "$id" "$u" >> "$MOCK/installs.log"
+                    done
+                    exit 0
+                fi
                 # The llama.cpp dashboard probe: <id>.dashboard, else installed and answering.
                 if [[ $3 == *llama-dashboard.service* ]]; then
                     if [[ -e $MOCK/$id.dashboard ]]; then cat "$MOCK/$id.dashboard"
@@ -1347,6 +1355,31 @@ assert_not_contains 'and only that port' 'http:hermes-gateway' "$(hermes_probe)"
 rc=0; out=$(PROBE_NO_CURL=true hermes_probe) || rc=$?
 assert_eq 'no curl in the CT: no HTTP checks' '' "$out"
 assert_eq 'and no failure' 0 "$rc"
+# The restart after hermes update: only the units the CT has.
+mkdir -p "$tmp/restart-bin" "$probe_root/etc/systemd/system"
+cat > "$tmp/restart-bin/systemctl" <<'MOCK'
+#!/bin/sh
+echo "systemctl $*" >> "$RESTART_LOG"
+[ "$2" != "${RESTART_FAILS:-}" ]
+MOCK
+chmod +x "$tmp/restart-bin/systemctl"
+hermes_restart() {
+    local script
+    script=$(tables eval 'printf "%s" "$HERMES_RESTART"')
+    : > "$tmp/restart.log"
+    RESTART_LOG=$tmp/restart.log OSR_PROBE_ROOT=$probe_root PATH="$tmp/restart-bin:$PATH" sh -c "$script"
+}
+touch "$probe_root/etc/systemd/system/hermes-gateway.service"
+assert_ok 'the restart succeeds' hermes_restart
+assert_eq 'a CT with the gateway (and its Webapp): only the gateway is restarted' \
+    'systemctl try-restart hermes-gateway.service' "$(cat "$tmp/restart.log")"
+touch "$probe_root/etc/systemd/system/hermes-dashboard.service"
+assert_ok 'the restart succeeds with both units' hermes_restart
+assert_eq 'an older Hermes with its dashboard: both' \
+    $'systemctl try-restart hermes-gateway.service\nsystemctl try-restart hermes-dashboard.service' "$(cat "$tmp/restart.log")"
+rc=0; RESTART_FAILS=hermes-gateway.service hermes_restart || rc=$?
+assert_eq 'a failed restart fails the step' 1 "$rc"
+rm -f "$probe_root/etc/systemd/system/hermes-"*.service
 reset_mock
 conf 282 'ai;ai-tools;osr-target;hermes'; state 282 hermes-gateway
 printf 'http:hermes-gateway\nhttp:hermes-dashboard\n' > "$tmp/mock/282.http"
@@ -1354,6 +1387,14 @@ collect_state_case() { add_item hermes 282; collect_state 0; }
 out=$(in_tool collect_state_case 2>/dev/null)
 assert_contains 'collected for Hermes' 'http:hermes-gateway' "$out"
 assert_contains 'with the dashboard' 'http:hermes-dashboard' "$out"
+# The gateway's Webapp replaced hermes-dashboard.service: a dashboard active
+# before and a gateway active afterwards is no regression.
+assert_contains 'the gateway counts as the dashboard it replaced' 'unit:hermes-dashboard' "$out"
+state 282 hermes-dashboard hermes-direct
+before=$(in_tool collect_state_case 2>/dev/null | grep '^unit:' | LC_ALL=C sort)
+state 282 hermes-gateway hermes-direct
+after=$(in_tool collect_state_case 2>/dev/null | grep '^unit:' | LC_ALL=C sort)
+assert_eq 'so moving from the dashboard to the Webapp loses no unit' '' "$(comm -23 <(echo "$before") <(echo "$after"))"
 conf 251 'ai;ai-model;osr-target;strata'
 printf 'http:hermes-gateway\n' > "$tmp/mock/251.http"
 collect_strata() { add_item strata 251; collect_state 0; }
@@ -1383,6 +1424,7 @@ hermes_reset() {
     rm -rf -- "${tmp:?}/run"
     conf 282 'ai;ai-tools;osr-target;hermes'; state 282 hermes-gateway
     printf '%040d\n' 0 | tr 0 a > "$tmp/mock/282.hermes-commit"
+    touch "$tmp/mock/282.unit-hermes-gateway.service"
 }
 hermes_reset
 out=$(in_tool hermes_case false 'Hermes reconfigured')
@@ -1399,17 +1441,21 @@ assert_eq '--update-hermes: a moved checkout is an upgrade' \
     "upgraded|Hermes updated: aaaaaaaaaaaa to bbbbbbbbbbbb" "$out"
 assert_file_contains 'runs hermes update as the hermes user' \
     'RUNUSER 282 runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes update' "$tmp/mock/installs.log"
-assert_file_contains 'restarts the gateway and dashboard' \
-    'SYSTEMCTL 282 systemctl try-restart hermes-gateway.service hermes-dashboard.service' "$tmp/mock/installs.log"
+assert_file_contains 'restarts the gateway' \
+    'SYSTEMCTL 282 systemctl try-restart hermes-gateway.service' "$tmp/mock/installs.log"
+assert_eq 'and no dashboard the CT does not have (the Webapp replaced it)' '' \
+    "$(grep 'try-restart hermes-dashboard' "$tmp/mock/installs.log")"
 assert_eq 'an older Hermes gets no flag it does not know' '' "$(grep -- '--no-gateway-restart' "$tmp/mock/installs.log")"
 hermes_reset
-touch "$tmp/mock/282.hermes-no-restart-flag"
+touch "$tmp/mock/282.hermes-no-restart-flag" "$tmp/mock/282.unit-hermes-dashboard.service"
 printf '%040d\n' 0 | tr 0 b > "$tmp/mock/282.hermes-next"
 out=$(in_tool hermes_case true 'settings unchanged; nothing to do')
 assert_file_contains 'a Hermes that can leaves the restarts to root' \
     'RUNUSER 282 runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes update --no-gateway-restart' "$tmp/mock/installs.log"
-assert_file_contains 'which restarts both units' \
-    'SYSTEMCTL 282 systemctl try-restart hermes-gateway.service hermes-dashboard.service' "$tmp/mock/installs.log"
+assert_file_contains 'which restarts the gateway' \
+    'SYSTEMCTL 282 systemctl try-restart hermes-gateway.service' "$tmp/mock/installs.log"
+assert_file_contains 'and an older dashboard the CT still has' \
+    'SYSTEMCTL 282 systemctl try-restart hermes-dashboard.service' "$tmp/mock/installs.log"
 assert_contains 'and it is still an upgrade' 'upgraded|Hermes updated' "$out"
 hermes_reset
 assert_eq 'nothing newer: still current' 'current|hermes update found nothing newer (aaaaaaaaaaaa)' \

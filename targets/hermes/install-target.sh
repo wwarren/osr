@@ -90,7 +90,10 @@ Environment:
                                OpenAI-compatible API server (for Open WebUI)
   HERMES_API_PORT=8642         API server port
   HERMES_API_MODEL_NAME=hermes-agent   model name the API server advertises
-  HERMES_DASHBOARD=true       start the authenticated dashboard on all CT IPv4 addresses, port 9119
+  HERMES_DASHBOARD=true        the authenticated web UI on all CT IPv4 addresses,
+                               port 9119: the gateway's Webapp (hermes-gateway.service)
+                               on a Hermes with `hermes webapp`, else the older
+                               hermes-dashboard.service
   HERMES_SKIP_CHAT_PROBE=false true: skip the test chat request
   HONCHO_URL                   Honcho memory (HONCHO_API_KEY_FILE: its key); OSR's
                                Honcho names this CT's own workspace, another
@@ -124,6 +127,7 @@ settings_record() {
   printf 'HERMES_API_PORT=%s\n' "$HERMES_API_PORT"
   printf 'HERMES_API_MODEL_NAME=%s\n' "$HERMES_API_MODEL_NAME"
   printf 'HERMES_DASHBOARD=%s\n' "$HERMES_DASHBOARD"
+  printf 'DASHBOARD_SERVER=%s\n' "$dashboard_server"
   printf 'KINDI_READ_TIMEOUT_SECONDS=%s\n' "${KINDI_READ_TIMEOUT_SECONDS:-3600}"
   printf 'HONCHO_URL=%s\nHONCHO_KEY_SHA256=%s\nHONCHO_WORKSPACE=%s\n' "$HONCHO_URL" "$honcho_key_sha256" "$honcho_workspace"
   printf 'OPEN_TERMINAL_URL=%s\nOPEN_TERMINAL_KEY_SHA256=%s\n' "$OPEN_TERMINAL_URL" "$ot_key_sha256"
@@ -133,6 +137,22 @@ settings_record() {
   printf 'DASHBOARD_AUTH_SHA256=%s\n' "$dashboard_auth_sha256"
   printf 'UNIT_SHA256=%s\n' "$unit_sha256"
 }
+
+# dashboard_server_for WEBAPP_SUPPORTED: what serves the web UI on port 9119.
+# webapp: the gateway's Webapp (Hermes 1.0 deprecated `hermes dashboard` for
+# it); dashboard: hermes-dashboard.service, for a Hermes without `hermes
+# webapp` (a pinned older release); none: HERMES_DASHBOARD=false.
+dashboard_server_for() {
+  if [[ $HERMES_DASHBOARD != true ]]; then echo none
+  elif [[ $1 == true ]]; then echo webapp
+  else echo dashboard; fi
+}
+
+# gateway_needed: hermes-gateway.service runs for the API server and for the Webapp.
+gateway_needed() { [[ $HERMES_API_SERVER == true || $dashboard_server == webapp ]]; }
+
+# webapp_serving < `hermes webapp --status` output: does the gateway serve it?
+webapp_serving() { grep -q '^Serving at '; }
 
 dashboard_auth_hash() {
   [[ $HERMES_DASHBOARD == true && -f $HERMES_HOME/.env ]] || { printf 'none\n'; return; }
@@ -313,10 +333,12 @@ for path_var in HERMES_USER_HOME HERMES_ETC UNIT_DIR LOCK_FILE DIRECT_LIB; do
   [[ ${!path_var} =~ ^/[A-Za-z0-9._/-]+$ && ${!path_var} != *..* ]] || die "Invalid $path_var."
 done
 [[ $HERMES_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die 'Invalid HERMES_USER.'
-if [[ $HERMES_API_SERVER == true ]]; then
+if [[ $HERMES_API_SERVER == true || $HERMES_DASHBOARD == true ]]; then
   [[ -r $source_dir/$UNIT ]] || die "Missing $source_dir/$UNIT (provision-lxc.sh pushes it)."
 fi
 if [[ $HERMES_DASHBOARD == true ]]; then
+  # Only a Hermes without `hermes webapp` uses it, but which one this run
+  # installs is known only after the upstream installer has run.
   [[ -r $source_dir/$DASHBOARD_UNIT ]] || die "Missing $source_dir/$DASHBOARD_UNIT (provision-lxc.sh pushes it)."
 fi
 [[ -r $source_dir/$DIRECT_UNIT && -r $source_dir/direct-dispatch.py ]] ||
@@ -339,13 +361,18 @@ if (( dry_run )); then
     printf '+ API server on 0.0.0.0:%s as model %s; key in %s/api-key and %s/.env\n' \
       "$HERMES_API_PORT" "$HERMES_API_MODEL_NAME" "$HERMES_ETC" "$HERMES_HOME"
     printf '+ install %s/%s, enable and start it, wait for /health and /v1/models\n' "$UNIT_DIR" "$UNIT"
+  elif [[ $HERMES_DASHBOARD == true ]]; then
+    printf '+ no API server (%s still runs for the Webapp on a Hermes with "hermes webapp")\n' "$UNIT"
   else
     printf '+ no API server: stop and remove %s if present\n' "$UNIT"
   fi
   if [[ $HERMES_DASHBOARD == true ]]; then
-    printf '+ generate dashboard login if needed; enable %s on 0.0.0.0:%s; verify /api/status requires authentication\n' "$DASHBOARD_UNIT" "$DASHBOARD_PORT"
+    printf '+ generate the web UI login if needed; verify /api/status on port %s requires authentication\n' "$DASHBOARD_PORT"
+    printf '+ Hermes with "hermes webapp": build the Webapp bundle, set webapp.enabled/host 0.0.0.0/port %s, serve it from %s; stop and remove %s if present\n' \
+      "$DASHBOARD_PORT" "$UNIT" "$DASHBOARD_UNIT"
+    printf '+ older Hermes: enable %s on 0.0.0.0:%s\n' "$DASHBOARD_UNIT" "$DASHBOARD_PORT"
   else
-    printf '+ stop and remove %s if present\n' "$DASHBOARD_UNIT"
+    printf '+ no web UI: set webapp.enabled false; stop and remove %s if present\n' "$DASHBOARD_UNIT"
   fi
   if [[ -n $OPEN_TERMINAL_URL ]]; then
     printf '+ check %s/osr/v1/whoami with this CT'\''s key; MCP server open_terminal at %s/mcp (key in %s/.env)\n' \
@@ -481,17 +508,6 @@ print(w if isinstance(w, str) else "")' "$stage/response" 2>/dev/null || true) ;
 fi
 
 # --- unchanged and healthy: nothing to do ---------------------------------------
-unit_sha256=none
-if [[ $HERMES_API_SERVER == true ]]; then
-  unit_sha256=$(sha256sum "$source_dir/$UNIT" | cut -d' ' -f1)
-fi
-if [[ $HERMES_DASHBOARD == true ]]; then
-  unit_sha256=$(printf '%s\n' "$unit_sha256" | cat - "$source_dir/$DASHBOARD_UNIT" | sha256sum | cut -d' ' -f1)
-fi
-unit_sha256=$(printf '%s\n' "$unit_sha256" | cat - "$source_dir/$DIRECT_UNIT" "$source_dir/direct-dispatch.py" | sha256sum | cut -d' ' -f1)
-dashboard_auth_sha256=$(dashboard_auth_hash)
-settings=$(settings_record)
-
 # gateway_healthy [PORT] [MODEL_NAME]: /health is ok and /v1/models, with the
 # API key, lists the model. Defaults: the settings of this run.
 gateway_healthy() {
@@ -527,6 +543,21 @@ wait_dashboard() {
   local deadline=$(( SECONDS + HEALTH_TIMEOUT ))
   while (( SECONDS < deadline )); do
     dashboard_healthy && return 0
+    sleep 2
+  done
+  return 1
+}
+# webapp_healthy: the gateway's Webapp answers /api/status behind its sign-in,
+# and the gateway says it serves the page (/api/status answers even when the
+# Webapp bundle is missing or out of date).
+webapp_healthy() {
+  dashboard_healthy || return 1
+  run_hermes webapp --status 2>/dev/null | webapp_serving
+}
+wait_webapp() {
+  local deadline=$(( SECONDS + HEALTH_TIMEOUT ))
+  while (( SECONDS < deadline )); do
+    webapp_healthy && return 0
     sleep 2
   done
   return 1
@@ -572,6 +603,29 @@ dashboard_config_has_auth() {
 installed_commit() {
   git -c safe.directory="$HERMES_HOME/hermes-agent" -C "$HERMES_HOME/hermes-agent" rev-parse HEAD 2>/dev/null || true
 }
+# detect_dashboard_server: set dashboard_server for the installed Hermes (a
+# Hermes not installed yet reads as one without the Webapp; the choice is made
+# again once it is installed).
+detect_dashboard_server() {
+  local webapp=false
+  if [[ $HERMES_DASHBOARD == true && -x $HERMES_BIN ]] && run_hermes webapp --help >/dev/null 2>&1; then
+    webapp=true
+  fi
+  dashboard_server=$(dashboard_server_for "$webapp")
+}
+# unit_hash: the units and dispatcher this run installs.
+unit_hash() {
+  local hash=none
+  if gateway_needed; then hash=$(sha256sum "$source_dir/$UNIT" | cut -d' ' -f1); fi
+  if [[ $dashboard_server == dashboard ]]; then
+    hash=$(printf '%s\n' "$hash" | cat - "$source_dir/$DASHBOARD_UNIT" | sha256sum | cut -d' ' -f1)
+  fi
+  printf '%s\n' "$hash" | cat - "$source_dir/$DIRECT_UNIT" "$source_dir/direct-dispatch.py" | sha256sum | cut -d' ' -f1
+}
+detect_dashboard_server
+unit_sha256=$(unit_hash)
+dashboard_auth_sha256=$(dashboard_auth_hash)
+settings=$(settings_record)
 
 if [[ -x $HERMES_BIN && -f $HERMES_ETC/settings ]] &&
    [[ $(< "$HERMES_ETC/settings") == "$settings" ]] &&
@@ -580,8 +634,11 @@ if [[ -x $HERMES_BIN && -f $HERMES_ETC/settings ]] &&
   if systemctl is-active --quiet "$DIRECT_UNIT" && direct_healthy &&
      { [[ $HERMES_API_SERVER == false ]] ||
        { systemctl is-active --quiet "$UNIT" && gateway_healthy; }; } &&
-     { [[ $HERMES_DASHBOARD == false ]] ||
-       { systemctl is-active --quiet "$DASHBOARD_UNIT" && dashboard_healthy; }; }; then
+     case $dashboard_server in
+       webapp) systemctl is-active --quiet "$UNIT" && [[ ! -e $UNIT_DIR/$DASHBOARD_UNIT ]] && webapp_healthy ;;
+       dashboard) systemctl is-active --quiet "$DASHBOARD_UNIT" && dashboard_healthy ;;
+       *) true ;;
+     esac; then
     rm -f -- "$ROUTER_API_KEY_FILE"
     note 'Hermes is healthy with these settings; nothing to do.'
     exit 0
@@ -633,6 +690,16 @@ fi
 if [[ -n $HERMES_COMMIT && $(installed_commit) != "$HERMES_COMMIT" ]]; then
   die "The Hermes checkout is at $(installed_commit), not HERMES_COMMIT $HERMES_COMMIT."
 fi
+# The installed Hermes decides what serves the web UI.
+detect_dashboard_server
+unit_sha256=$(unit_hash)
+if [[ $dashboard_server == webapp ]]; then
+  # The gateway serves the bundle as built; `hermes update` rebuilds it while
+  # webapp.enabled is on. A current bundle is reused. Nothing is changed yet,
+  # so a failed build needs no rollback.
+  run_hermes webapp --build-only ||
+    die "Building the Hermes Webapp failed (hermes webapp --build-only, above). Nothing was changed; fix the cause and rerun, or set HERMES_DASHBOARD=false."
+fi
 
 # --- configuration, with a rollback --------------------------------------------
 # Everything this run changes is set aside first; a failure puts it back.
@@ -662,15 +729,23 @@ restore() {
   systemctl daemon-reload || true
   if (( direct_was_active )); then systemctl restart "$DIRECT_UNIT" || true
   else systemctl disable --now "$DIRECT_UNIT" >/dev/null 2>&1 || true; fi
+  # The gateway first: a Webapp it serves holds port 9119 until it restarts
+  # with the restored config.yaml, which the older dashboard may need.
+  restore_gateway
   if (( dashboard_was_active )); then systemctl restart "$DASHBOARD_UNIT" || true
   else systemctl disable --now "$DASHBOARD_UNIT" >/dev/null 2>&1 || true; fi
+}
+restore_gateway() {
   if (( gateway_was_active )); then
     # Health-check the restored settings, not the ones that failed.
     local port name
     port=$(env_file_get "$HERMES_HOME/.env" API_SERVER_PORT)
     name=$(env_file_get "$HERMES_HOME/.env" API_SERVER_MODEL_NAME)
     systemctl restart "$UNIT" || true
-    if wait_gateway "${port:-8642}" "${name:-hermes-agent}"; then
+    if [[ $(env_file_get "$HERMES_HOME/.env" API_SERVER_ENABLED) != true ]]; then
+      # It ran for the Webapp only: no API server to check.
+      note "The previous Hermes configuration is restored and $UNIT was restarted."
+    elif wait_gateway "${port:-8642}" "${name:-hermes-agent}"; then
       note "The previous Hermes configuration is restored and $UNIT is running again."
     else
       note "The previous Hermes configuration is restored, but $UNIT did not become healthy either. Check: journalctl -u $UNIT"
@@ -807,13 +882,24 @@ if [[ $HERMES_DASHBOARD == true &&
     ENV_SET_HERMES_DASHBOARD_BASIC_AUTH_USERNAME=$dashboard_user \
     ENV_SET_HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=$dashboard_password \
       env_file_update "$HERMES_HOME/.env"
-    note "Generated Hermes dashboard username '$dashboard_user'; read its password from /home/hermes/.hermes/.env as root in the CT."
+    note "Generated the Hermes web UI login '$dashboard_user'; read its password (HERMES_DASHBOARD_BASIC_AUTH_PASSWORD) from /home/hermes/.hermes/.env as root in the CT."
   fi
   if [[ -z $(env_file_get "$HERMES_HOME/.env" HERMES_DASHBOARD_BASIC_AUTH_SECRET) ]]; then
     ENV_SET_HERMES_DASHBOARD_BASIC_AUTH_SECRET=$(openssl rand -hex 32) \
       env_file_update "$HERMES_HOME/.env"
   fi
   unset dashboard_user dashboard_password dashboard_hash
+fi
+# The gateway's Webapp on the address the dashboard had, behind the same
+# sign-in (it reads the HERMES_DASHBOARD_* login above; a wildcard bind
+# requires one). Upstream's `hermes gateway migrate --backends` makes this move
+# by hand for a system unit; here the installer owns the units, so it makes it.
+if [[ $dashboard_server == webapp ]]; then
+  run_hermes config set webapp.enabled true
+  run_hermes config set webapp.host 0.0.0.0
+  run_hermes config set webapp.port "$DASHBOARD_PORT"
+elif [[ $HERMES_DASHBOARD == false ]] && run_hermes webapp --help >/dev/null 2>&1; then
+  run_hermes config set webapp.enabled false
 fi
 # Open Terminal: an MCP server whose bearer key Hermes expands from .env at
 # connect time, so config.yaml holds no key. Hermes's tools still run here
@@ -874,26 +960,47 @@ if [[ $HERMES_SKIP_CHAT_PROBE != true ]]; then
   fi
 fi
 
-if [[ $HERMES_API_SERVER == true ]]; then
+# The older dashboard goes first when it is not wanted: the Webapp takes its port.
+if [[ $dashboard_server != dashboard && -f $UNIT_DIR/$DASHBOARD_UNIT ]]; then
+  systemctl disable --now "$DASHBOARD_UNIT" >/dev/null 2>&1 || true
+  rm -f -- "$UNIT_DIR/$DASHBOARD_UNIT"
+  systemctl daemon-reload
+  if [[ $dashboard_server == webapp ]]; then
+    note "$DASHBOARD_UNIT was stopped and removed: the gateway's Webapp replaces the deprecated hermes dashboard on port $DASHBOARD_PORT."
+  else
+    note "$DASHBOARD_UNIT was stopped and removed (HERMES_DASHBOARD=false)."
+  fi
+fi
+
+if gateway_needed; then
   install -m 0644 "$source_dir/$UNIT" "$UNIT_DIR/$UNIT"
   systemctl daemon-reload
   systemctl enable "$UNIT" >/dev/null
   systemctl restart "$UNIT"
-  if ! wait_gateway; then
+  if [[ $HERMES_API_SERVER == true ]] && ! wait_gateway; then
     trap - ERR
     note "$UNIT did not answer /health and /v1/models within ${HEALTH_TIMEOUT}s. Check: journalctl -u $UNIT"
     restore
     exit 1
   fi
-  note "Hermes API server: http://0.0.0.0:$HERMES_API_PORT/v1 (model $HERMES_API_MODEL_NAME)."
+  if [[ $dashboard_server == webapp ]] && ! wait_webapp; then
+    trap - ERR
+    note "$UNIT did not serve the Webapp on port $DASHBOARD_PORT behind its sign-in within ${HEALTH_TIMEOUT}s (/api/status, hermes webapp --status). Check: journalctl -u $UNIT"
+    restore
+    exit 1
+  fi
+  [[ $HERMES_API_SERVER != true ]] ||
+    note "Hermes API server: http://0.0.0.0:$HERMES_API_PORT/v1 (model $HERMES_API_MODEL_NAME)."
+  [[ $dashboard_server != webapp ]] ||
+    note "Hermes Webapp (served by $UNIT): http://<CT-IP>:$DASHBOARD_PORT/ (login required)."
 elif [[ -f $UNIT_DIR/$UNIT ]]; then
   systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
   rm -f -- "$UNIT_DIR/$UNIT"
   systemctl daemon-reload
-  note "$UNIT was stopped and removed (HERMES_API_SERVER=false)."
+  note "$UNIT was stopped and removed (HERMES_API_SERVER=false, no Webapp)."
 fi
 
-if [[ $HERMES_DASHBOARD == true ]]; then
+if [[ $dashboard_server == dashboard ]]; then
   install -m 0644 "$source_dir/$DASHBOARD_UNIT" "$UNIT_DIR/$DASHBOARD_UNIT"
   systemctl daemon-reload
   systemctl enable "$DASHBOARD_UNIT" >/dev/null
@@ -904,12 +1011,7 @@ if [[ $HERMES_DASHBOARD == true ]]; then
     restore
     exit 1
   fi
-  note "Hermes dashboard: http://<CT-IP>:$DASHBOARD_PORT/ (login required)."
-elif [[ -f $UNIT_DIR/$DASHBOARD_UNIT ]]; then
-  systemctl disable --now "$DASHBOARD_UNIT" >/dev/null 2>&1 || true
-  rm -f -- "$UNIT_DIR/$DASHBOARD_UNIT"
-  systemctl daemon-reload
-  note "$DASHBOARD_UNIT was stopped and removed (HERMES_DASHBOARD=false)."
+  note "Hermes dashboard: http://<CT-IP>:$DASHBOARD_PORT/ (login required; this Hermes has no Webapp yet)."
 fi
 
 trap - ERR

@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes Agent web dashboard
+Description=Hermes Agent web dashboard (for a Hermes without the gateway Webapp)
 Documentation=https://hermes-agent.nousresearch.com/docs/user-guide/features/web-dashboard
 After=network-online.target
 Wants=network-online.target

@@ -885,8 +885,8 @@ printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.70/24\ntags: osr-ta
 answers=$'\n282\nlocal:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst\nlocal-lvm\n192.0.2.82/24\n\n\n\n\n\n\n\n'
 out=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$lxc" OPENWEBUI_ADMIN_TOKEN=x bash "$provision" --dry-run 2>&1 <<< "$answers") ||
   fail "guided create: $out"
-order=$(sed '/== Hermes: /q' <<< "$out" | grep -oE '== [A-Za-z: ]+ ==|Router CT ID or address|New Hermes CT ID|amd64 template|Root disk storage|Hermes IP/CIDR|Hermes gateway|OSR model or tier|Context window|Offer Hermes in Open WebUI|Run the Hermes dashboard|Honcho API URL|Open Terminal URL' | paste -sd'|')
-[[ $order == '== Router ==|Router CT ID or address|== Hermes container ==|New Hermes CT ID|amd64 template|Root disk storage|Hermes IP/CIDR|Hermes gateway|== Hermes settings ==|OSR model or tier|Context window|Offer Hermes in Open WebUI|Run the Hermes dashboard|== Honcho memory ==|Honcho API URL|== Open Terminal workspace ==|Open Terminal URL|== Hermes: create ==' ]] ||
+order=$(sed '/== Hermes: /q' <<< "$out" | grep -oE '== [A-Za-z: ]+ ==|Router CT ID or address|New Hermes CT ID|amd64 template|Root disk storage|Hermes IP/CIDR|Hermes gateway|OSR model or tier|Context window|Offer Hermes in Open WebUI|Run the Hermes web UI|Honcho API URL|Open Terminal URL' | paste -sd'|')
+[[ $order == '== Router ==|Router CT ID or address|== Hermes container ==|New Hermes CT ID|amd64 template|Root disk storage|Hermes IP/CIDR|Hermes gateway|== Hermes settings ==|OSR model or tier|Context window|Offer Hermes in Open WebUI|Run the Hermes web UI|== Honcho memory ==|Honcho API URL|== Open Terminal workspace ==|Open Terminal URL|== Hermes: create ==' ]] ||
   fail "create prompts out of order: $order"
 [[ $out == *'Router CT ID or address [280]'* && $out == *'Hermes gateway [192.0.2.1]'* ]] || fail "router offers: $out"
 [[ $out == *'Honcho API URL (none to skip) [http://192.0.2.85:8000]'* && $out == *'HONCHO_URL=http://192.0.2.85:8000'* ]] ||

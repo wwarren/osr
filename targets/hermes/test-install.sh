@@ -30,7 +30,10 @@ out=$(ROUTER_URL=http://r:8000 HERMES_API_SERVER=true HERMES_COMMIT="$(printf 'a
   bash "$script" --dry-run) || fail 'dry run with the API server'
 [[ $out == *'API server on 0.0.0.0:8642 as model hermes-agent'* && $out == *'--commit aaaa'* ]] ||
   fail "dry run omitted the API server or pin: $out"
-[[ $out == *'hermes-dashboard.service on 0.0.0.0:9119'* ]] || fail 'dry run omitted the dashboard'
+[[ $out == *'build the Webapp bundle, set webapp.enabled/host 0.0.0.0/port 9119, serve it from hermes-gateway.service'* &&
+   $out == *'older Hermes: enable hermes-dashboard.service on 0.0.0.0:9119'* ]] || fail "dry run omitted the web UI: $out"
+out=$(ROUTER_URL=http://r:8000 HERMES_DASHBOARD=false bash "$script" --dry-run) || fail 'dry run without the web UI'
+[[ $out == *'no web UI: set webapp.enabled false'* ]] || fail "dry run without the web UI: $out"
 pass 'dry runs plan the official installer, the router key, the chat probe and the API server'
 
 refused() { if env "$@" bash "$script" --dry-run >/dev/null 2>&1; then fail "accepted: $*"; fi; }
@@ -57,7 +60,8 @@ pass 'invalid endpoint, model, context below 64K, pins, channel and reserved por
 # --- helpers in isolation ----------------------------------------------------------
 # shellcheck disable=SC1090
 source <(awk '/^# Install helpers/{c=1;next} /^# End install helpers\./{c=0} c' "$script")
-for helper in settings_record env_file_update env_file_get models_has chat_probe_body error_message; do
+for helper in settings_record env_file_update env_file_get models_has chat_probe_body error_message \
+  dashboard_server_for gateway_needed webapp_serving; do
   declare -F "$helper" >/dev/null || fail "helper extraction failed: $helper"
 done
 declare -F dashboard_auth_hash >/dev/null || fail 'dashboard auth hash helper missing'
@@ -87,6 +91,8 @@ ROUTER_URL=http://r:8000 HERMES_MODEL=auto HERMES_CONTEXT_LENGTH=65536 HERMES_CH
 # shellcheck disable=SC2034
 HERMES_API_SERVER=true HERMES_API_PORT=8642 HERMES_API_MODEL_NAME=hermes-agent HERMES_DASHBOARD=true unit_sha256=u dashboard_auth_sha256=none
 # shellcheck disable=SC2034
+dashboard_server=webapp
+# shellcheck disable=SC2034
 backend_keys_sha256=none targets_sha256=none honcho_workspace=none HONCHO_URL='' honcho_key_sha256=none
 # shellcheck disable=SC2034
 OPEN_TERMINAL_URL='' ot_key_sha256=none
@@ -100,7 +106,25 @@ chat_probe_body auto | python3 -c 'import json,sys; b=json.load(sys.stdin); asse
   fail 'the chat probe must offer a tool'
 [[ $(printf '{"error":{"message":"m does not support tools"}}' | error_message) == 'm does not support tools' ]] ||
   fail error_message
+[[ $record == *$'\nDASHBOARD_SERVER=webapp\n'* ]] || fail 'the settings record must say what serves the web UI'
 pass 'settings, model listing, the tool probe body and error parsing'
+
+# What serves port 9119, and when the gateway runs.
+[[ $(dashboard_server_for true) == webapp && $(dashboard_server_for false) == dashboard ]] || fail dashboard_server_for
+HERMES_DASHBOARD=false
+[[ $(dashboard_server_for true) == none ]] || fail 'HERMES_DASHBOARD=false still serves a web UI'
+# shellcheck disable=SC2034  # read by the helpers
+HERMES_DASHBOARD=true HERMES_API_SERVER=false dashboard_server=webapp
+gateway_needed || fail 'the Webapp needs the gateway'
+# shellcheck disable=SC2034
+dashboard_server=dashboard
+if gateway_needed; then fail 'the older dashboard does not need the gateway'; fi
+# shellcheck disable=SC2034
+HERMES_API_SERVER=true
+gateway_needed || fail 'the API server needs the gateway'
+printf 'Serving at http://0.0.0.0:9119\n' | webapp_serving || fail 'webapp_serving: serving'
+if printf 'Unavailable: the Webapp bundle is not built\n' | webapp_serving; then fail 'webapp_serving: unavailable'; fi
+pass 'the Webapp on a Hermes that has it, else the older dashboard; the gateway runs for either the API server or the Webapp'
 
 unit=$here/hermes-gateway.service
 grep -qx 'ExecStart=/home/hermes/.local/bin/hermes gateway run' "$unit" || fail 'unit ExecStart'
@@ -142,7 +166,7 @@ stub systemctl 'unit=${*: -1}; file=$FAKE_STATE/active
 [[ $unit != hermes-direct.service ]] || file=$FAKE_STATE/direct-active
 [[ $unit != hermes-dashboard.service ]] || file=$FAKE_STATE/dashboard-active
 case $1 in
-  is-active) [[ -e $file ]] ;;
+  is-active) [[ -e $file ]]; exit ;;
   restart) touch "$file" ;;
   disable) [[ $2 != --now ]] || rm -f "$file" ;;
 esac; exit 0'
@@ -160,17 +184,34 @@ cat > "$HOME/.local/bin/hermes" <<'HERMES'
 echo "hermes $*" >> "$FAKE_LOG"
 case $1 in
   --version) echo 'Hermes Agent 0.0-test' ;;
+  webapp)
+    # FAKE_NO_WEBAPP: a Hermes from before the gateway's Webapp.
+    [[ -z ${FAKE_NO_WEBAPP:-} ]] || { echo "hermes: invalid choice: 'webapp'" >&2; exit 2; }
+    case $2 in
+      --help) echo 'usage: hermes webapp' ;;
+      --build-only)
+        [[ -z ${FAKE_WEBAPP_BUILD_FAIL:-} ]] || { echo 'Browser-hosted Desktop build failed' >&2; exit 1; }
+        touch "$HERMES_HOME/webapp-built"; echo 'Webapp bundle ready.' ;;
+      --status)
+        kv() { awk -v k="$1" -F= '$1==k {sub(/^[^=]*=/,""); print; exit}' "$HERMES_HOME/config.yaml" 2>/dev/null; }
+        if [[ -e $FAKE_STATE/active && $(kv webapp.enabled) == true && -e $HERMES_HOME/webapp-built && -z ${FAKE_WEBAPP_UNAVAILABLE:-} ]]; then
+          echo "Serving at http://$(kv webapp.host):$(kv webapp.port)"
+        else
+          echo 'Unavailable: the Webapp bundle is not built'
+        fi ;;
+      *) exit 2 ;;
+    esac ;;
   config)
     if [[ $2 == get ]]; then echo null; exit 0; fi
     if [[ $2 == unset ]]; then
-      grep -v -e "^$3=" -e "^$3\." "$HERMES_HOME/config.kv" > "$HERMES_HOME/config.kv.new" || true
-      mv "$HERMES_HOME/config.kv.new" "$HERMES_HOME/config.kv"; exit 0
+      grep -v -e "^$3=" -e "^$3\." "$HERMES_HOME/config.yaml" > "$HERMES_HOME/config.yaml.new" || true
+      mv "$HERMES_HOME/config.yaml.new" "$HERMES_HOME/config.yaml"; exit 0
     fi
     [[ $2 == set ]] || exit 2
     [[ ${FAKE_CONFIG_FAIL:-} != "$3" ]] || exit 1
-    grep -v "^$3=" "$HERMES_HOME/config.kv" > "$HERMES_HOME/config.kv.new" 2>/dev/null || true
-    printf '%s=%s\n' "$3" "$4" >> "$HERMES_HOME/config.kv.new"
-    mv "$HERMES_HOME/config.kv.new" "$HERMES_HOME/config.kv"
+    grep -v "^$3=" "$HERMES_HOME/config.yaml" > "$HERMES_HOME/config.yaml.new" 2>/dev/null || true
+    printf '%s=%s\n' "$3" "$4" >> "$HERMES_HOME/config.yaml.new"
+    mv "$HERMES_HOME/config.yaml.new" "$HERMES_HOME/config.yaml"
     touch "$HERMES_HOME/config.yaml" ;;
 esac
 HERMES
@@ -258,7 +299,19 @@ if url.startswith(router):
 if url.startswith("http://127.0.0.1:"):
     port = url.split(":")[2].split("/")[0]
     if port == "9119":
-        if not os.path.exists(os.path.join(state, "dashboard-active")): refused()
+        def config_kv(key):
+            try:
+                for line in open(os.path.join(os.environ["HERMES_USER_HOME"], ".hermes/config.yaml")):
+                    k, _, v = line.rstrip("\n").partition("=")
+                    if k == key: return v
+            except FileNotFoundError:
+                pass
+            return ""
+        dashboard = os.path.exists(os.path.join(state, "dashboard-active"))
+        webapp = (os.path.exists(os.path.join(state, "active")) and config_kv("webapp.enabled") == "true"
+                  and config_kv("webapp.host") == "0.0.0.0" and config_kv("webapp.port") == "9119")
+        # Both on 9119: whichever bound second failed; a test treats it as broken.
+        if dashboard == webapp: refused()
         if url.endswith("/api/status"):
             if not env_file("HERMES_DASHBOARD_BASIC_AUTH_USERNAME") or not (env_file("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD") or env_file("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH")):
                 reply(200, {"auth_required": False, "auth_providers": []})
@@ -319,7 +372,7 @@ reset_tree; push_key
 out=$(guest) || fail "fresh install: $out"
 grep -q 'upstream-install --non-interactive --skip-browser --skip-computer-use --channel stable' "$log" ||
   fail 'upstream installer flags'
-config=$home/.hermes/config.kv
+config=$home/.hermes/config.yaml
 [[ $(kv model.provider "$config") == custom:osr && $(kv model.base_url "$config") == http://127.0.0.1:8765/v1 ]] ||
   fail "provider config: $(cat "$config")"
 [[ $(kv providers.osr.api "$config") == http://127.0.0.1:8765/v1 && $(kv providers.osr.api_key "$config") == no-key &&
@@ -342,14 +395,21 @@ dashboard_secret=$(kv HERMES_DASHBOARD_BASIC_AUTH_SECRET "$env_file")
 [[ ${#dashboard_password} -ge 40 && ${#dashboard_secret} -ge 40 ]] || fail 'dashboard login secret was not generated'
 [[ $(stat -c %a "$env_file") == 600 && $(stat -c %a "$etc/api-key") == 600 ]] || fail 'secret file modes'
 [[ ! -e $deploy/router-api-key ]] || fail 'the pushed router key was not removed'
-[[ -f $units/hermes-gateway.service && -e $state/active && -e $state/direct-active && -f $units/hermes-dashboard.service && -e $state/dashboard-active ]] || fail 'gateway, direct or dashboard unit not started'
+[[ -f $units/hermes-gateway.service && -e $state/active && -e $state/direct-active ]] || fail 'gateway or direct unit not started'
+# The web UI is the gateway's Webapp on 9119, behind the generated login.
+[[ ! -e $units/hermes-dashboard.service && ! -e $state/dashboard-active ]] || fail 'the deprecated dashboard was installed'
+[[ $(kv webapp.enabled "$config") == true && $(kv webapp.host "$config") == 0.0.0.0 && $(kv webapp.port "$config") == 9119 ]] ||
+  fail "Webapp settings: $(cat "$config")"
+grep -q '^hermes webapp --build-only$' "$log" || fail 'the Webapp bundle was not built'
+grep -qx 'DASHBOARD_SERVER=webapp' "$etc/settings" || fail 'the settings record does not name the Webapp'
+[[ $out == *'Hermes Webapp (served by hermes-gateway.service): http://<CT-IP>:9119/'* ]] || fail "Webapp address not reported: $out"
 grep -q "ROUTER_KEY_SHA256=$(printf '%s' "$router_key" | sha256sum | cut -d' ' -f1)" "$etc/settings" || fail 'settings key hash'
 grep -q "$router_key" "$etc/settings" && fail 'the settings record holds the router key'
 grep '^curl ' "$log" | grep -q "$router_key" && fail 'the router key was passed to curl in argv'
 python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); assert b["tools"]' "$state/probe.json" ||
   fail 'the chat probe did not offer a tool'
 [[ $out == *'Pin this version with HERMES_COMMIT=cafe'* ]] || fail 'the installed commit is not reported'
-pass 'fresh install: local provider, separate router key, API server, direct unit, key file removed'
+pass 'fresh install: local provider, separate router key, API server, Webapp, direct unit, key file removed'
 
 # 2. Unchanged: nothing to do.
 : > "$log"
@@ -450,20 +510,75 @@ grep -q '^model.context_length=65536$' "$config" || fail "config not restored: $
 [[ $(grep -c . <<< "$prev_config") -ge 5 ]] || fail 'setup config incomplete'
 pass 'a failing configuration command restores config.yaml, .env and the unit'
 
-# 11. Switching the API server off removes the unit and the API settings.
+# 11. Switching the API server off removes the API settings; the gateway stays
+# for the Webapp until the web UI is switched off too.
 out=$(guest HERMES_API_SERVER=false) || fail "API server off: $out"
-[[ ! -e $units/hermes-gateway.service && ! -e $state/active && -e $state/direct-active ]] || fail 'the gateway was not removed or the dispatcher stopped'
+[[ -f $units/hermes-gateway.service && -e $state/active && -e $state/direct-active ]] || fail 'the gateway stopped although the Webapp needs it'
 grep -q '^API_SERVER_' "$env_file" && fail 'API server settings left in .env'
 [[ $(kv ROUTER_API_KEY "$env_file") == "$router_key" ]] || fail 'ROUTER_API_KEY lost'
-pass 'HERMES_API_SERVER=false stops and removes the gateway and its settings'
+: > "$log"
+out=$(guest HERMES_API_SERVER=false) || fail "Webapp-only rerun: $out"
+[[ $out == *'nothing to do'* ]] || fail "an unchanged Webapp-only install did work: $out"
+pass 'HERMES_API_SERVER=false removes the API settings and keeps the gateway for the Webapp'
 
 dashboard_password=$(kv HERMES_DASHBOARD_BASIC_AUTH_PASSWORD "$env_file")
-out=$(guest HERMES_API_SERVER=false HERMES_DASHBOARD=false) || fail "dashboard off: $out"
-[[ ! -e $units/hermes-dashboard.service && ! -e $state/dashboard-active ]] || fail 'dashboard service remained enabled'
-out=$(guest HERMES_API_SERVER=false) || fail "dashboard on: $out"
-[[ -e $units/hermes-dashboard.service && -e $state/dashboard-active ]] || fail 'dashboard service did not restart'
-[[ $(kv HERMES_DASHBOARD_BASIC_AUTH_PASSWORD "$env_file") == "$dashboard_password" ]] || fail 'dashboard password changed on reconfigure'
-pass 'the dashboard can be disabled and reenabled without rotating its login'
+out=$(guest HERMES_API_SERVER=false HERMES_DASHBOARD=false) || fail "web UI off: $out"
+[[ ! -e $units/hermes-gateway.service && ! -e $state/active && -e $state/direct-active ]] || fail 'the gateway remained without API server or Webapp'
+[[ $(kv webapp.enabled "$config") == false ]] || fail 'HERMES_DASHBOARD=false left the Webapp on'
+out=$(guest HERMES_API_SERVER=false) || fail "web UI on: $out"
+[[ -e $units/hermes-gateway.service && -e $state/active && $(kv webapp.enabled "$config") == true ]] || fail 'the Webapp did not come back'
+[[ $(kv HERMES_DASHBOARD_BASIC_AUTH_PASSWORD "$env_file") == "$dashboard_password" ]] || fail 'the login changed on reconfigure'
+pass 'the web UI can be disabled and reenabled without rotating its login'
+
+# 11b. A Hermes without the Webapp (a pinned older release) keeps the dashboard.
+reset_tree; push_key
+out=$(guest FAKE_NO_WEBAPP=1) || fail "older Hermes: $out"
+[[ -f $units/hermes-dashboard.service && -e $state/dashboard-active ]] || fail 'the older Hermes got no dashboard'
+grep -q '^webapp' "$config" && fail "an older Hermes got Webapp settings: $(cat "$config")"
+grep -q '^hermes webapp --build-only' "$log" && fail 'an older Hermes built a Webapp'
+grep -qx 'DASHBOARD_SERVER=dashboard' "$etc/settings" || fail 'the settings record does not name the dashboard'
+out=$(guest FAKE_NO_WEBAPP=1 HERMES_API_SERVER=false) || fail "older Hermes without the API server: $out"
+[[ ! -e $units/hermes-gateway.service && -e $state/dashboard-active ]] || fail 'the older dashboard needs no gateway'
+pass 'a Hermes without hermes webapp keeps hermes-dashboard.service and needs no gateway for it'
+
+# 11c. Hermes moves to a release with the Webapp: the dashboard is replaced.
+login=$(grep '^HERMES_DASHBOARD_' "$env_file")
+: > "$log"
+out=$(guest) || fail "move to the Webapp: $out"
+[[ $out != *'nothing to do'* ]] || fail 'a Hermes with the Webapp was left on the deprecated dashboard'
+[[ ! -e $units/hermes-dashboard.service && ! -e $state/dashboard-active ]] || fail 'the deprecated dashboard was not removed'
+[[ $out == *'the gateway'"'"'s Webapp replaces the deprecated hermes dashboard on port 9119'* ]] || fail "replacement not reported: $out"
+[[ -e $state/active && $(kv webapp.port "$config") == 9119 ]] || fail 'the gateway does not serve the Webapp on 9119'
+[[ $(grep '^HERMES_DASHBOARD_' "$env_file") == "$login" ]] || fail 'the move changed the login'
+# The dashboard is stopped before the gateway restarts, so 9119 is free for it.
+awk '/systemctl disable --now hermes-dashboard.service/{d=NR} /systemctl restart hermes-gateway.service/{g=NR} END{exit !(d && g && d < g)}' "$log" ||
+  fail 'the gateway restarted before the dashboard released 9119'
+: > "$log"
+out=$(guest) || fail "Webapp rerun: $out"
+[[ $out == *'nothing to do'* ]] || fail "an unchanged Webapp install did work: $out"
+# A dashboard unit back on disk (an older run restored by hand) is not healthy.
+cp "$here/hermes-dashboard.service" "$units/"
+out=$(guest) || fail "stray dashboard unit: $out"
+[[ $out != *'nothing to do'* && ! -e $units/hermes-dashboard.service ]] || fail 'a stray dashboard unit was left in place'
+pass 'a Hermes that gains hermes webapp moves from the dashboard to the Webapp on the same port and login'
+
+# 11d. A Webapp that fails: the dashboard and the previous settings come back.
+reset_tree; push_key
+guest FAKE_NO_WEBAPP=1 >/dev/null || fail 'setup for the Webapp failures'
+prev_config=$(< "$config"); prev_settings=$(< "$etc/settings")
+out=$(guest FAKE_WEBAPP_BUILD_FAIL=1) && fail 'a failed Webapp build was accepted'
+[[ $out == *'Building the Hermes Webapp failed'*'Nothing was changed'* ]] || fail "build failure message: $out"
+[[ $(< "$config") == "$prev_config" && $(< "$etc/settings") == "$prev_settings" && -e $state/dashboard-active ]] ||
+  fail 'a failed build changed something'
+out=$(guest FAKE_WEBAPP_UNAVAILABLE=1) && fail 'a Webapp that is not served was accepted'
+[[ $out == *'did not serve the Webapp on port 9119'*'running again'* ]] || fail "Webapp rollback message: $out"
+[[ $(< "$config") == "$prev_config" && $(< "$etc/settings") == "$prev_settings" ]] || fail 'the rollback did not restore config.yaml and settings'
+[[ -f $units/hermes-dashboard.service && -e $state/dashboard-active && -e $state/active ]] || fail 'the dashboard or gateway did not come back'
+grep -q '^webapp.enabled=true' "$config" && fail 'the rollback left the Webapp on'
+# The gateway restarts with the restored config.yaml before the dashboard does.
+awk '/systemctl restart hermes-gateway.service/{g=NR} /systemctl restart hermes-dashboard.service/{d=NR} END{exit !(g && d && g < d)}' "$log" ||
+  fail 'the dashboard restarted while the gateway still held 9119'
+pass 'a failed Webapp build changes nothing; a Webapp that is not served rolls back to the dashboard'
 
 # 12. An install made by the first version of this target is migrated.
 reset_tree; push_key
@@ -572,7 +687,7 @@ assert data["apiKey"] == "honcho-key-A" and data["baseUrl"] == "http://192.0.2.8
 assert host["workspace"] == "hermes-282" and host["peerName"] == "user" and host["enabled"] is True
 PY
 [[ $(stat -c %a "$honcho_json") == 600 ]] || fail 'honcho.json is not private'
-[[ $(kv memory.provider "$home/.hermes/config.kv") == honcho ]] || fail 'Honcho is not the memory provider'
+[[ $(kv memory.provider "$home/.hermes/config.yaml") == honcho ]] || fail 'Honcho is not the memory provider'
 [[ $(kv HONCHO_URL "$etc/settings") == http://192.0.2.85:8000 ]] || fail 'the settings do not record HONCHO_URL'
 [[ $(kv HONCHO_WORKSPACE "$etc/settings") == hermes-282 ]] || fail 'the settings do not record the workspace'
 grep '^curl ' "$log" | grep -q honcho-key-A && fail 'the Honcho key was passed to curl in argv'
@@ -580,7 +695,7 @@ printf 'honcho-key-B\n' > "$deploy/honcho-api-key"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000 FAKE_CHAT_STATUS=400) && fail 'a failed probe was accepted'
 grep -q honcho-key-A "$honcho_json" || fail 'a failed run did not put the previous honcho.json back'
 out=$(guest HONCHO_URL=) || fail "Honcho off: $out"
-[[ $(kv memory.provider "$home/.hermes/config.kv") == builtin ]] || fail 'HONCHO_URL= did not restore built-in memory'
+[[ $(kv memory.provider "$home/.hermes/config.yaml") == builtin ]] || fail 'HONCHO_URL= did not restore built-in memory'
 [[ ! -e $honcho_json && ! -e $deploy/honcho-api-key ]] || fail 'HONCHO_URL= left the Honcho config or key'
 : > "$log"
 out=$(guest) || fail "rerun without Honcho: $out"
@@ -603,7 +718,7 @@ pass 'Honcho: plugin and config with the workspace the gateway names, as a priva
 ot_key=ot-key-0123456789abcdef
 printf '%s\n' "$ot_key" > "$deploy/open-terminal-key"
 out=$(guest OPEN_TERMINAL_URL=http://192.0.2.70:8000/) || fail "Open Terminal on: $out"
-config=$home/.hermes/config.kv
+config=$home/.hermes/config.yaml
 [[ $(kv mcp_servers.open_terminal.url "$config") == http://192.0.2.70:8000/mcp ]] || fail "MCP url: $(cat "$config")"
 # shellcheck disable=SC2016
 [[ $(kv mcp_servers.open_terminal.headers.Authorization "$config") == 'Bearer ${OSR_OPEN_TERMINAL_KEY}' ]] ||

@@ -18,10 +18,23 @@ browser -> Open WebUI :8080 -> Hermes API server :8642 -> dispatcher :8765 -> mo
 ```
 
 The agent's tools (terminal, files, web) run as the unprivileged `hermes`
-account in this CT. The web dashboard (`hermes-dashboard.service`) listens on
-`0.0.0.0:9119` with a generated login (user `admin`, random password in
-`~/.hermes/.env`); it can manage settings and secrets, so reach it only over a
-trusted LAN or VPN.
+account in this CT. The web UI listens on `0.0.0.0:9119` with a generated
+login (user `admin`, random password in `~/.hermes/.env`): the gateway's
+Webapp, served by `hermes-gateway.service`. Hermes 1.0 deprecated the
+separate web dashboard for it; a Hermes without `hermes webapp` (a pinned older
+release) keeps `hermes-dashboard.service` on the same port and login. A
+signed-in user can manage settings and secrets and run commands as `hermes`,
+so reach it only over a trusted LAN or VPN.
+
+**Moving from the dashboard to the Webapp.** The notice "The Web Dashboard is
+deprecated" on port 9119 means the CT's Hermes now has the Webapp. Run
+`provision-lxc.sh --reconfigure` (or `tools/upgrade-all.sh`): it builds the
+Webapp bundle, sets `webapp.enabled`, `webapp.host 0.0.0.0` and `webapp.port
+9119`, removes `hermes-dashboard.service` and serves the Webapp from the
+gateway, keeping the address and the login. Upstream's `hermes gateway
+migrate --backends --apply` does not move a system unit, and the next
+reconfigure would bring an old dashboard back, so leave the move to the
+installer. A Webapp that does not come up is rolled back to the dashboard.
 
 **Integrations.** With the [Honcho target](../honcho/README.md) the installer
 adds Hermes's Honcho memory plugin with this CT's own Honcho key and workspace
@@ -114,8 +127,11 @@ dispatcher, `model.default`, `model.context_length` unless it is `auto`, a place
 starts `hermes-direct.service` and sends one tool-using chat through it;
 generates the API server key (`/etc/hermes-target/api-key`, 0600) and
 `API_SERVER_*` settings; starts `hermes-gateway.service` and waits for
-`/health` and `/v1/models`; and enables the dashboard, checking that
-`/api/status` requires login. Finally `integrate-webui.py` in the router CT
+`/health` and `/v1/models`; and turns on the web UI, checking that
+`/api/status` on 9119 requires login: on a Hermes with `hermes webapp` it
+builds the Webapp bundle, sets `webapp.*`, runs the gateway (also without the
+API server) and checks that `hermes webapp --status` says it is serving;
+otherwise it enables `hermes-dashboard.service`. Finally `integrate-webui.py` in the router CT
 checks the Hermes key, has Open WebUI's backend verify the connection (which
 also proves the firewall admits the router), and adds or updates the
 connection by URL, keeping all others.
@@ -128,7 +144,7 @@ connection by URL, keeping all others.
 | `HERMES_COMMIT` | — | Pin the checkout; a changed pin applies on the next run (the installer reports the installed commit). Kept by `--reconfigure`; `HERMES_COMMIT=` clears it |
 | `HERMES_INSTALLER_SHA256` | — | Refuse another `install.sh`; every run prints its checksum |
 | `OPENWEBUI` | `true` | `false`: no Open WebUI connection or API server, no admin token |
-| `HERMES_DASHBOARD` | `true` | `false` stops the dashboard and closes TCP 9119 |
+| `HERMES_DASHBOARD` | `true` | The web UI on TCP 9119 (the gateway's Webapp, or the older dashboard). `false` turns it off (`webapp.enabled false`, no dashboard unit, no gateway unless the API server needs it) and closes the port |
 | `TASK_MODEL` | `fast` | Open WebUI's external System Model (Task Model before 0.14) for titles, tags, follow-ups; set only when unset or pointing at Hermes; blank leaves it alone |
 | `HERMES_API_PORT` / `HERMES_API_MODEL_NAME` | `8642` / `hermes-agent` | API port (8644–8646 are reserved by Hermes) and model name in Open WebUI. Kept by `--reconfigure` and `--integrate-only`, like `HERMES_CHANNEL` |
 | `OPEN_TERMINAL_URL` | — | Open Terminal gateway (`http://IP:port`); offered when a CT tagged `open-terminal` is on this host. Kept by `--reconfigure`; `OPEN_TERMINAL_URL=` disconnects and revokes. `OPEN_TERMINAL_CT_ID` (detected from the address) or `OPEN_TERMINAL_KEY_FILE` |
@@ -194,7 +210,7 @@ terminal's firewall yourself.
 ## Network
 
 With the datacenter firewall enabled, `/etc/pve/firewall/<id>.fw` admits the
-API port only from the router and TCP 9119 when the dashboard is on. Inbound
+API port only from the router and TCP 9119 when the web UI is on. Inbound
 SSH is not admitted; use `pct enter`.
 
 `EGRESS=restricted` (default) allows outbound, in order: the router's API (from
@@ -237,7 +253,8 @@ and is kept.
 pct exec 282 -- runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes          # CLI
 pct exec 282 -- grep -E '^HERMES_DASHBOARD_BASIC_AUTH_(USERNAME|PASSWORD)=' /home/hermes/.hermes/.env
 pct exec 282 -- runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes update --no-gateway-restart
-pct exec 282 -- systemctl try-restart hermes-gateway.service hermes-dashboard.service
+pct exec 282 -- systemctl try-restart hermes-gateway.service    # also hermes-dashboard.service on an older Hermes
+pct exec 282 -- runuser -u hermes -- env -C /home/hermes HOME=/home/hermes /home/hermes/.local/bin/hermes webapp --status
 journalctl -u hermes-direct -f     # in the CT: "direct dispatch MODEL -> SERVER"
 ```
 
@@ -245,18 +262,21 @@ journalctl -u hermes-direct -f     # in the CT: "direct dispatch MODEL -> SERVER
 units: without `--no-gateway-restart` it drains the gateway, cannot restart the
 dashboard and reports "Update incomplete". With the flag (an older Hermes
 without it: leave it out and ignore those warnings) it only updates the code,
-and the `systemctl try-restart` as root loads it. The gateway unit sets
+and rebuilds the Webapp bundle while `webapp.enabled` is on; the `systemctl
+try-restart` as root loads it. Building the bundle needs Node.js, which
+Hermes's installer provides, and internet HTTPS for its packages. The gateway unit sets
 `RestartPreventExitStatus=78`, so a configuration Hermes refuses for good
 leaves the unit failed instead of restarting every 5 s.
 
 The install is non-interactive and skips browser and computer-use downloads.
 Code and profile live under `/home/hermes/.hermes`; the hardened gateway can
-write only `/home/hermes` and a private `/tmp`. The dashboard password, session
-secret and any OAuth dashboard credentials are kept on reconfigure. A
+write only `/home/hermes` and a private `/tmp`. The web UI password, session
+secret and any OAuth sign-in credentials (`HERMES_DASHBOARD_*`, which the
+Webapp reads as the dashboard did) are kept on reconfigure. A
 recorded `HERMES_COMMIT` pin is kept too, and a rerun moves the checkout back
 to it: change the pin, or clear it with `HERMES_COMMIT=`, to upgrade. `tools/upgrade-all.sh` upgrades the integration and
 leaves Hermes at its version; with `--update-hermes` it also runs `hermes
-update` and restarts the gateway and dashboard, unless `HERMES_COMMIT` is set.
+update` and restarts the gateway (and an older dashboard), unless `HERMES_COMMIT` is set.
 
 **Choosing a model.** Hermes's `/model` switcher offers:
 

@@ -46,8 +46,9 @@ Hermes:   HERMES_MODEL=auto, HERMES_CONTEXT_LENGTH=auto (each model's window
           HERMES_API_MODEL_NAME=hermes-agent. --reconfigure and
           --integrate-only keep the recorded channel, pin, API port and model
           name unless one is set; HERMES_COMMIT= clears the pin.
-Dashboard: HERMES_DASHBOARD=true (authenticated web UI on all CT IPv4 addresses,
-           port 9119); false disables it.
+Web UI:   HERMES_DASHBOARD=true (authenticated web UI on all CT IPv4 addresses,
+          port 9119: the gateway's Webapp, or hermes-dashboard.service on a
+          Hermes without `hermes webapp`); false disables it.
 Router:   ROUTER_URL (default http://<router address>:<router port>),
           ROUTER_IP (the address the router uses to reach this CT; detected),
           ROUTER_SSH_PORT=22.
@@ -592,7 +593,7 @@ if [[ $mode != integrate ]]; then
   pve_ask HERMES_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or HERMES_CONTEXT_LENGTH auto)" valid_context \
     'Use auto, or a whole number of tokens, 64000 or more.'
   pve_ask_yes_no OPENWEBUI 'Offer Hermes in Open WebUI (as hermes-agent)?' "$(recorded_or HERMES_API_SERVER true)"
-  pve_ask_yes_no HERMES_DASHBOARD 'Run the Hermes dashboard?' "$(recorded_or HERMES_DASHBOARD true)"
+  pve_ask_yes_no HERMES_DASHBOARD 'Run the Hermes web UI (Webapp, port 9119)?' "$(recorded_or HERMES_DASHBOARD true)"
   # Honcho memory: on a reconfigure the recorded one ("none" turns it off); on
   # a create the Honcho CT on this host is offered. Unattended creates never
   # turn it on by themselves.
@@ -983,7 +984,7 @@ fi
 if [[ $mode != integrate ]]; then
   pve_row 'Model' "$HERMES_MODEL (context $HERMES_CONTEXT_LENGTH)"
   pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] && printf 'offered as %s' "$HERMES_API_MODEL_NAME" || printf 'not offered')"
-  pve_row 'Dashboard' "$( [[ $HERMES_DASHBOARD == true ]] && printf 'on (port 9119)' || printf 'off')"
+  pve_row 'Web UI' "$( [[ $HERMES_DASHBOARD == true ]] && printf 'on (port 9119)' || printf 'off')"
   pve_row 'Egress' "$model_egress"
   pve_row 'Honcho memory' "${HONCHO_URL:-off}"
   pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
@@ -1235,7 +1236,7 @@ if [[ $OPENWEBUI == true ]]; then
   printf 'whoever can chat with it runs tools as the hermes account in CT %s and shares one Hermes memory.\n' "$CT_ID"
 fi
 if [[ $mode != integrate && $HERMES_DASHBOARD == true ]]; then
-  printf 'Dashboard: http://%s:9119/ (login separate from the CT user; generated default username: admin).\n' "$HERMES_IP"
+  printf 'Web UI: http://%s:9119/ (the gateway'"'"'s Webapp; its login is separate from the CT user; generated default username: admin).\n' "$HERMES_IP"
   printf 'Read the configured username and password, if using the generated login, with:\n'
   printf "pct exec %s -- grep -E '^HERMES_DASHBOARD_BASIC_AUTH_(USERNAME|PASSWORD)=' /home/hermes/.hermes/.env\n" "$CT_ID"
 fi
