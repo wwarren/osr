@@ -1,0 +1,34 @@
+[Unit]
+Description=OSR RAG REST API (port 8090)
+After=network-online.target postgresql.service osr-rag-embedding.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=osr-rag
+Group=osr-rag
+SupplementaryGroups=osr-rag-keys
+# Defaults, this CT's choices, then the key only these services and the gateway know.
+EnvironmentFile=/etc/osr-rag/rag.env
+EnvironmentFile=/etc/osr-rag/site.env
+EnvironmentFile=/etc/osr-rag/secrets.env
+EnvironmentFile=/etc/osr-rag/embedding.secrets.env
+ExecStart=/opt/osr-rag/current/venv/bin/python -m osr_rag.api
+MemoryMax=2G
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

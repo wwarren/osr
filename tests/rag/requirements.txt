@@ -1,0 +1,2 @@
+# For tests/rag only, on top of services/rag/requirements.lock: the official MCP client.
+mcp==2.4.1

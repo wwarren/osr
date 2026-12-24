@@ -1,0 +1,33 @@
+[Unit]
+Description=OSR RAG MCP gateway (client keys and sessions, port 8091)
+After=network-online.target osr-rag-mcp.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# An account of its own, without database access or the embedding key.
+User=osr-rag-gateway
+Group=osr-rag-gateway
+SupplementaryGroups=osr-rag-keys
+# Defaults, this CT's choices, then the key only these services and the gateway know.
+EnvironmentFile=/etc/osr-rag/rag.env
+EnvironmentFile=/etc/osr-rag/site.env
+EnvironmentFile=/etc/osr-rag/secrets.env
+ExecStart=/opt/osr-rag/current/venv/bin/python -m osr_rag.gateway
+MemoryMax=512M
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

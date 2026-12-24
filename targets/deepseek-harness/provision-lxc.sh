@@ -12,6 +12,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../open-terminal/client-lib.sh"
 # shellcheck source=targets/honcho/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../honcho/client-lib.sh"
+# shellcheck source=targets/rag-mcp/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
 usage() {
   cat <<'USAGE'
 Usage: bash provision-lxc.sh [--dry-run] [--reconfigure | --integrate-only]
@@ -53,6 +55,9 @@ endpoint in Open WebUI again. It never creates or deletes a CT. Settings it
 is not given keep the values the CT recorded on its last run.
 --integrate-only registers an existing CT's chat endpoint in Open WebUI
 (after reinstalling Open WebUI, say) and changes nothing else.
+
+RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
+with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
 USAGE
 }
 
@@ -399,6 +404,7 @@ else
   OPENWEBUI=${OPENWEBUI:-true}
 fi
 
+[[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
 # --- Checks ---------------------------------------------------------------------
 for name in CORES MEMORY_MB ROOTFS_GB; do positive "$name" "${!name}"; done
 [[ $SWAP_MB =~ ^(0|[1-9][0-9]{0,8})$ && $ONBOOT =~ ^[01]$ ]] || die 'Invalid SWAP_MB or ONBOOT.'
@@ -693,6 +699,7 @@ pve_row 'DeepSeek release' "$DSH_VERSION"
 pve_row 'Web UI' "port $DSH_PORT, allowed from $DSH_ACCESS_CIDR"
 pve_row 'Honcho memory' "${honcho_mcp:-off}"
 pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
+pve_row 'RAG' "$(rag_label "$mode")"
 pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] &&
   printf 'offered as deepseek-harness (chat endpoint port %s, from %s; permissions: %s)' "$DSH_API_PORT" "$router_ip" "$DSH_API_PERMISSIONS" ||
   printf 'not offered')"
@@ -910,6 +917,7 @@ if [[ $OPENWEBUI == false && $(recorded_or DSH_API false) == true ]]; then
   note "The chat endpoint is off. Remove its connection (http://$DSH_IP:$DSH_API_PORT/v1) under Open WebUI's Admin Settings > Connections if it is still there."
 fi
 
+[[ $mode == integrate ]] || rag_apply deepseek-harness "$CT_ID" "$mode"
 printf 'DeepSeek Harness CT %s: http://%s:%s/\n' "$CT_ID" "${IP_CIDR%/*}" "$DSH_PORT"
 [[ -z $honcho_mcp ]] || printf 'Honcho memory: %s (its own workspace; peers user and deepseek-harness).\n' "$honcho_mcp"
 [[ -z $OPEN_TERMINAL_URL ]] || printf 'Open Terminal workspace: %s (MCP tools mcp__open_terminal__*).\n' "$OPEN_TERMINAL_URL"

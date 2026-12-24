@@ -65,6 +65,12 @@ CATALOG = {
         ("honcho-api", "http_alive", 8000, "/health", True),
         ("honcho-mcp", "http_alive", 3000, "/health", False),
     ],
+    # /healthz, not /readyz: that one embeds a text, which waits while the
+    # CT's own embedding model is busy with an import.
+    "rag-mcp": [
+        ("rag-api", "http_2xx", 8090, "/healthz", True),
+        ("rag-gateway", "http_2xx", 8091, "/health", True),
+    ],
     "open-terminal": [("open-terminal", "http_alive", 8000, "/health", True)],
     # Agents: every endpoint is optional (each can be switched off).
     "hermes": [

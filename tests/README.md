@@ -23,6 +23,8 @@ pytest suites; they need different FastAPI versions. Set `LITELLM_PYTHON` to
 the venv built from `services/litellm-proxy/requirements.lock` for
 `litellm-retries`, and `OPEN_TERMINAL_PYTHON` to the venv built from
 `targets/open-terminal/requirements.lock` for `open-terminal-gateway`.
+`rag-service` (`tests/rag`) is registered only when `RAG_PYTHON` is set; it also
+needs PostgreSQL with pgvector ([setup](../targets/rag-mcp/README.md#tests)).
 `deepseek-harness-provision` runs `configure.test.mjs` with Node.js 20 or
 newer. A missing test dependency skips its suite or case, except that `manage`
 fails at once without PyYAML.
@@ -60,7 +62,7 @@ the `repo` suite fails if a `test-*.sh` file lacks it.
 The runner also registers target Python tests for the llama.cpp bridge and
 monitor dashboard,
 AirLLM, Open Terminal, Hermes, OpenClaw, OpenCode, DeepSeek Harness, ComfyUI,
-Honcho and hcom. The complete
+Honcho, RAG and hcom. The complete
 suite list is the `add_suite` registry in `tests/run-tests.sh`; use `--list`
 for exact names. Network-dependent pinned-upstream tests run in separate CI
 jobs. `targets/hcom/test-live.py` is optional and uses local hcom, Mosquitto

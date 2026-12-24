@@ -14,6 +14,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../open-terminal/client-lib.sh"
 # shellcheck source=targets/honcho/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../honcho/client-lib.sh"
+# shellcheck source=targets/rag-mcp/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
 note() { printf '%s\n' "$*" >&2; }
 usage() {
   cat <<'USAGE'
@@ -91,6 +93,9 @@ CT:       BRIDGE=vmbr0, CT_HOSTNAME=opencode, CORES=2, MEMORY_MB=4096,
                   the chat endpoint again.
 --integrate-only  register an existing OpenCode CT's chat endpoint in Open
                   WebUI (after reinstalling Open WebUI, say).
+
+RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
+with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
 USAGE
 }
 
@@ -654,6 +659,7 @@ OPENCODE_VERSION=${OPENCODE_VERSION:-$DEFAULT_OPENCODE_VERSION}
 OPENCODE_PORT=${OPENCODE_PORT:-$(recorded_or OPENCODE_PORT 4096)}
 OPENCODE_WEB=${OPENCODE_WEB:-true}
 OPENCODE_FREE_MODELS=${OPENCODE_FREE_MODELS:-$(recorded_or OPENCODE_FREE_MODELS false)}
+[[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCODE_API_PORT=${OPENCODE_API_PORT:-$(recorded_or OPENCODE_API_PORT 4097)}
 OPENCODE_API_PERMISSIONS=${OPENCODE_API_PERMISSIONS:-$(recorded_or OPENCODE_API_PERMISSIONS allow)}
@@ -1076,6 +1082,7 @@ pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] && printf 'offered as opencode
 pve_row 'Egress' "$model_egress"
 pve_row 'Honcho memory' "${HONCHO_URL:-off}"
 pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
+pve_row 'RAG' "$(rag_label "$mode")"
 case $mode in
   create) pve_confirm "Create OpenCode CT $CT_ID?" ;;
   *) pve_confirm "Reconfigure OpenCode CT $CT_ID?" ;;
@@ -1261,6 +1268,7 @@ fi
 # --- register the chat endpoint with Open WebUI on the router ------------------------
 register_webui
 
+[[ $mode == integrate ]] || rag_apply opencode "$CT_ID" "$mode"
 oc_cli="pct exec $CT_ID -- sh -c 'runuser -u opencode -- env -C /home/opencode/workspace HOME=/home/opencode OPENCODE_PASSWORD=\"\$(cat /etc/opencode-target/password)\" opencode --server http://127.0.0.1:$OPENCODE_PORT'"
 printf 'OpenCode CT %s discovers via %s and dispatches model osr/%s directly.\n' "$CT_ID" "$ROUTER_URL" "$OPENCODE_MODEL"
 if [[ $OPENCODE_WEB == true ]]; then

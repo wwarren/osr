@@ -42,7 +42,7 @@ pct exec <CT> -- osr-monitoring-login
 
 | Source | How | What you get |
 |---|---|---|
-| Every service of the router CT (tag `osr-router`) and of each CT tagged `osr-target` | Blackbox exporter probes (HTTP or TCP) from the list `discover.py` builds out of the cluster's CT configurations | Up or down, latency and HTTP status per endpoint: router, Open WebUI, every model server, Gitea, Mattermost, Honcho, Open Terminal, ComfyUI, FreeLLMAPI, the agents' web UIs and the MQTT broker |
+| Every service of the router CT (tag `osr-router`) and of each CT tagged `osr-target` | Blackbox exporter probes (HTTP or TCP) from the list `discover.py` builds out of the cluster's CT configurations | Up or down, latency and HTTP status per endpoint: router, Open WebUI, every model server, Gitea, Mattermost, Honcho, RAG, Open Terminal, ComfyUI, FreeLLMAPI, the agents' web UIs and the MQTT broker |
 | The router's `/metrics` | Prometheus, with the router's API key read from the router CT | Requests by route and status, upstream failures, response latency per model, model servers up, inventory age, conversations in flight |
 | Proxmox VE API | [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter) 3.12.0 (hash-locked), with a read-only API token | CPU, memory, disk, network and disk I/O of every node, CT and VM; storage use; whether CTs set to start at boot are running |
 | Host temperatures | The OSR temperature exporter on this host (`tools/setup-temperature-exporter.sh`), when it runs | CPU and GPU temperatures |

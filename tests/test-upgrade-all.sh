@@ -1098,6 +1098,12 @@ run_tool '' --dry-run --only honcho
 assert_contains 'Honcho always registers' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 run_tool 'n\n' --only honcho
 assert_not_contains 'asked when there is a terminal' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+conf 289 'ai;ai-tools;osr-target;rag-mcp'; state 289 osr-rag-api
+run_tool '' --dry-run --only rag-mcp
+assert_contains 'RAG always registers too' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only rag-mcp
+assert_contains 'and is reconfigured with the token' 'targets/rag-mcp/provision-lxc.sh --reconfigure' "$out"
+rm -f "$tmp/nodes/pve1/lxc/289.conf"
 printf 'unused\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --dry-run --yes --only honcho
 assert_contains 'a dry run with a terminal says it will ask' 'asks for the Open WebUI admin token when the run starts' "$out"

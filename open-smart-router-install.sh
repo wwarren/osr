@@ -118,8 +118,8 @@ INSTALL_GITEA="${INSTALL_GITEA:-false}"
 INSTALL_METRICS="${INSTALL_METRICS:-true}"
 INSTALL_MATTERMOST="${INSTALL_MATTERMOST:-false}"
 # Optional targets from targets/ (the Gitea and Mattermost services, model
-# servers, Honcho memory, the Hermes / OpenClaw / DeepSeek / OpenCode agents and the Open Terminal /
-# ComfyUI tools), each in its own LXC. Interactive installs ask which to create
+# servers, Honcho memory, RAG document search, the Hermes / OpenClaw / DeepSeek / OpenCode agents and the
+# Open Terminal / ComfyUI tools), each in its own LXC. Interactive installs ask which to create
 # (names or menu numbers). INSTALL_TARGETS pre-fills the answer with target
 # names, comma-separated, e.g. INSTALL_TARGETS=ollama,hermes; menu numbers are
 # refused there, because they follow the menu's grouping and can change.
@@ -1056,6 +1056,7 @@ target_table() {
     'deepseek-harness|companion|DeepSeek Harness: agent Web UI in its own LXC, using OSR models|||' \
     'opencode|companion|OpenCode: coding agent with its own web UI, also offered in Open WebUI as the model opencode|||' \
     'open-terminal|companion|Open Terminal: a private workspace per user, for Open WebUI and the agents|||' \
+    'rag-mcp|companion|RAG: search your documents and Git repositories from Open WebUI and the agents (MCP), with its own database and embedding model|||' \
     'comfyui|companion|ComfyUI: image generation for Open WebUI (NVIDIA, AMD or Intel Arc GPU when present)|||optional:nvidia,amd,intel' \
     'freellmapi|gateway|FreeLLMAPI: free cloud tiers behind one key, used only when named; prompts leave your network (needs Proxmox VE 9.1)|||'
 }
@@ -1695,7 +1696,7 @@ target_category() {
     ollama|airllm|kindi|colibri|magnitude|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
       echo inference-engines ;;
     hermes|openclaw|deepseek-harness|opencode) echo agent-harnesses ;;
-    gitea|mattermost|honcho|open-terminal) echo accessories ;;
+    gitea|mattermost|honcho|open-terminal|rag-mcp) echo accessories ;;
     *) return 1 ;;
   esac
 }
@@ -2796,7 +2797,7 @@ run_target_provisioner() {
   image_variant="$(target_setting "$name" IMAGE_VARIANT)"
   # Only ComfyUI's gated klein-9b weights need the Hugging Face token.
   if [[ $name == comfyui && $image_variant == klein-9b ]]; then hf_token="${TARGET_HF_TOKEN:-}"; fi
-  if [[ $name == honcho ]]; then
+  if [[ $name == honcho || $name == rag-mcp ]]; then
     for client in hermes openclaw deepseek-harness opencode; do
       if [[ " ${TARGETS:-} " == *" ${client} "* ]]; then
         client_ips+="${client_ips:+ }$(target_setting "$client" IP_CIDR | cut -d/ -f1)"
@@ -2808,7 +2809,7 @@ run_target_provisioner() {
     ollama|airllm) flags=(--install-target) ;;
     llamacpp) if llamacpp_model_given; then flags=(--install-target); fi ;;
     open-terminal|hermes|openclaw|deepseek-harness|opencode) template="${template:-${TEMPLATE_REF:-}}" ;;
-    honcho)
+    honcho|rag-mcp)
       if [[ -z $template && ${TEMPLATE_REF:-} == *:vztmpl/debian-13-* ]]; then
         template=$TEMPLATE_REF
       fi ;;
@@ -2942,11 +2943,23 @@ run_target_provisioner() {
         # Set and empty: Honcho's own budgets (not the first install's auto).
         [[ -z ${HONCHO_CONTEXT_TOKENS+set} ]] || export HONCHO_CONTEXT_TOKENS
       fi
+      # RAG admits the agents of this run; each agent's provisioner then has
+      # the RAG CT issue it a key and configures its MCP client.
+      if [[ "$name" == rag-mcp ]]; then
+        export ROUTER_IP="$router_ip" RAG_CLIENT_IPS="${client_ips:-${RAG_CLIENT_IPS:-}}"
+        [[ -z ${RAG_MCP_MEMORY_MB:-} ]] || export MEMORY_MB="$RAG_MCP_MEMORY_MB"
+        [[ -z ${RAG_MCP_ROOTFS_GB:-} ]] || export ROOTFS_GB="$RAG_MCP_ROOTFS_GB"
+      fi
       # Only the agents use Honcho, and only once its CT was provisioned.
       if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${HONCHO_READY:-false}" == true ]]; then
         local honcho_ct
         honcho_ct="$(target_setting honcho CT_ID)"
         export HONCHO_URL="http://${HONCHO_IP_CIDR%/*}:8000" HONCHO_CT_ID="$honcho_ct"
+      fi
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${RAG_READY:-false}" == true ]]; then
+        local rag_ct
+        rag_ct="$(target_setting rag-mcp CT_ID)"
+        export RAG_CT_ID="$rag_ct"
       fi
       # The same for Open Terminal: each agent gets its own workspace there,
       # with a client key the terminal CT issues.
@@ -3153,7 +3166,7 @@ provision_selected_targets() {
   local name id companions=false webui_companions=false webui_ready=true status=0
   local -a key_targets=()
   declare -A result=()
-  HONCHO_READY=false OPEN_TERMINAL_READY=false TARGET_WEBUI_READY=true
+  HONCHO_READY=false OPEN_TERMINAL_READY=false RAG_READY=false TARGET_WEBUI_READY=true
   [[ -n "${TARGETS:-}" ]] || return 0
   for name in $TARGETS; do
     case "$(target_field "$name" phase)" in
@@ -3211,9 +3224,9 @@ provision_selected_targets() {
     if $webui_companions && ! { wait_for_openwebui && prompt_openwebui_admin_token; }; then
       webui_ready=false TARGET_WEBUI_READY=false
     fi
-    # Honcho and Open Terminal first: the agents connect to both.
+    # Memory, terminal and RAG first: agents connect after these are healthy.
     local ordered=""
-    for name in honcho open-terminal $TARGETS; do
+    for name in honcho open-terminal rag-mcp $TARGETS; do
       [[ " ${TARGETS} " == *" ${name} "* && " ${ordered} " != *" ${name} "* ]] || continue
       ordered+="${ordered:+ }${name}"
     done
@@ -3231,6 +3244,7 @@ provision_selected_targets() {
         [[ "$name" != deepseek-harness ]] || $webui_ready || result[$name]="ok (without Open WebUI)"
         [[ "$name" != honcho ]] || HONCHO_READY=true
         [[ "$name" != open-terminal ]] || OPEN_TERMINAL_READY=true
+        [[ "$name" != rag-mcp ]] || RAG_READY=true
       else result[$name]=failed; fi
     done
     TARGET_ADMIN_TOKEN=""
@@ -3246,9 +3260,13 @@ provision_selected_targets() {
       status=1
       if [[ "${result[$name]}" == "failed (OSR key apply)" ]]; then
         echo "                 run pct exec ${CT_ID} -- /usr/local/bin/manage-model-servers apply"
-      elif [[ ( "$name" == honcho || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${result[$name]}" == failed ]]; then
+      elif [[ ( "$name" == honcho || "$name" == rag-mcp || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${result[$name]}" == failed ]]; then
         echo "                 see targets/${name}/README.md; if CT ${id} exists, resume on the Proxmox host with:"
-        echo "                 CT_ID=${id} ROUTER_CT_ID=${CT_ID} bash targets/${name}/provision-lxc.sh --reconfigure"
+        local rag_setting=""
+        if $RAG_READY && [[ "$name" != honcho && "$name" != rag-mcp ]]; then
+          rag_setting=" RAG_CT_ID=$(target_setting rag-mcp CT_ID)"
+        fi
+        echo "                 CT_ID=${id} ROUTER_CT_ID=${CT_ID}${rag_setting} bash targets/${name}/provision-lxc.sh --reconfigure"
       else
         echo "                 see targets/${name}/README.md; rerun targets/${name}/provision-lxc.sh"
       fi

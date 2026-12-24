@@ -1,0 +1,36 @@
+[Unit]
+Description=OSR RAG local embedding model (llama.cpp, Qwen3-Embedding-0.6B Q8_0, CPU)
+After=network.target
+
+[Service]
+Type=simple
+# Used unless RAG_EMBEDDING_URL names another endpoint. Loopback only, no key.
+# One input must fit one micro-batch, so the batch sizes equal the context;
+# llama.cpp scores its whole vocabulary for every token of an embedding batch
+# (about 1.2 GB per 1000 tokens), so they stay at 2048: about 3.3 GB with the
+# model. Chunks are at most 1000 estimated tokens. The settings are those of
+# targets/honcho/honcho-embedding.service.
+User=osr-rag-embedding
+Group=osr-rag-embedding
+EnvironmentFile=/etc/osr-rag/embedding.env
+ExecStart=/opt/osr-rag/llama/bin/llama-server \
+  --model /var/lib/osr-rag-embedding/Qwen3-Embedding-0.6B-Q8_0.gguf \
+  --alias qwen3-embedding-0.6b --embeddings --pooling last \
+  --ctx-size 2048 --batch-size 2048 --ubatch-size 2048 --flash-attn on --parallel 1 \
+  --threads ${RAG_EMBEDDING_THREADS} --host 127.0.0.1 --port 8766 --no-webui --offline
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

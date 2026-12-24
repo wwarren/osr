@@ -4,7 +4,7 @@
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
 # "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream" and "honcho-upstream" jobs each fetch one pinned commit from
-# GitHub; they are separate jobs so a GitHub outage cannot hide the results of
+# GitHub, and "rag-service" installs PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
 
@@ -347,3 +347,35 @@ jobs:
           uv --directory "$RUNNER_TEMP/honcho" sync --frozen --no-dev --python 3.13
           uv --directory "$RUNNER_TEMP/honcho" run --frozen --no-dev \
             python "$PWD/targets/honcho/test-pinned-upstream.py" "$RUNNER_TEMP/honcho"
+
+  # The RAG service (services/rag) against a real PostgreSQL 17 with pgvector,
+  # the versions Debian 13 has, and the official MCP client. A job of its own:
+  # it installs packages from apt.postgresql.org.
+  rag-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: PostgreSQL and pgvector
+        run: |
+          sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
+          $sudo apt-get update
+          $sudo apt-get install -y --no-install-recommends ca-certificates git postgresql-common
+          $sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          $sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector
+
+      - name: RAG venv
+        run: |
+          python -m venv .venv-rag
+          .venv-rag/bin/pip install --require-hashes -r services/rag/requirements.lock
+          .venv-rag/bin/pip install -r tests/rag/requirements.txt
+
+      - name: Service tests
+        env:
+          RAG_PYTHON: ${{ github.workspace }}/.venv-rag/bin/python
+          RAG_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+        run: bash tests/run-tests.sh --strict rag-service </dev/null

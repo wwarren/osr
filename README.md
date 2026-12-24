@@ -35,6 +35,7 @@ New users should follow the [first-time installation guide](INSTALLATION-GUIDE.m
 | [Deployment](DEPLOYMENT.md) | Router container defaults, services, ports, and request path |
 | [Inference targets](INFERENCE_TARGETS.md) | Model server options, Proxmox tags, and provisioner questions; links to each target's own guide |
 | [Agent coordination](AGENT_COORDINATION.md) | MQTT broker, hcom relay, and optional Mattermost observer |
+| [RAG](targets/rag-mcp/README.md) | Optional document search for Open WebUI and the agents in its own CT: uploads, Git repositories, REST and MCP; [design](RAG_ARCHITECTURE.md) |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana and ntfy in their own CT: every service and target probed, router and Proxmox metrics, phone alerts |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Optional infrastructure map and native service checks in its own CT; monitored by the OSR monitoring target |
 | [Image generation](IMAGE_GENERATION.md) | Image API routing, ComfyUI, and Open WebUI setup |

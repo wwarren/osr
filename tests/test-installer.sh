@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -169,8 +169,11 @@ printf 'prompt-env %s|%s|%s\n' "${PVE_ACCEPT_DEFAULTS:-}" "${PVE_CONFIRM:-}" "${
   printf 'honcho-env %s|%s|%s\n' "${HONCHO_CLIENT_IPS:-}" "${HONCHO_URL:-}" "${HONCHO_CT_ID:-}" >> "$MOCK_LOG"
 [[ -z ${OPEN_TERMINAL_URL:-}${OPEN_TERMINAL_CT_ID:-} ]] ||
   printf 'open-terminal-env %s|%s\n' "${OPEN_TERMINAL_URL:-}" "${OPEN_TERMINAL_CT_ID:-}" >> "$MOCK_LOG"
+[[ -z ${RAG_CT_ID:-} ]] || printf 'rag-ct %s\n' "$RAG_CT_ID" >> "$MOCK_LOG"
 [[ -z ${HONCHO_EMBEDDING_MODEL:-}${HONCHO_EMBEDDING_DIMENSIONS:-}${HONCHO_EMBEDDING_BASE_URL:-} ]] ||
   printf 'embedding-env %s|%s|%s\n' "${HONCHO_EMBEDDING_MODEL:-}" "${HONCHO_EMBEDDING_DIMENSIONS:-}" "${HONCHO_EMBEDDING_BASE_URL:-}" >> "$MOCK_LOG"
+[[ $(basename "$(dirname "$0")") != rag-mcp ]] ||
+  printf 'rag-env %s|%s|%s\n' "${ROUTER_IP:-}" "${RAG_CLIENT_IPS:-}" "${MEMORY_MB:-}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != honcho ]] ||
   printf 'router-ip %s\n' "${ROUTER_IP:-}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != honcho ]] ||
@@ -227,8 +230,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-four installable targets" \
-  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal comfyui freellmapi" \
+assert_eq "lists the twenty-five installable targets" \
+  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -248,6 +251,8 @@ assert_eq "not a model server" "" "$(target_field opencode entry)"
 assert_eq "and needs no GPU" "" "$(target_field opencode gpu)"
 assert_eq "Honcho is a CPU memory companion" companion "$(target_field honcho phase)"
 assert_eq "and has no GPU requirement" "" "$(target_field honcho gpu)"
+assert_eq "RAG is a companion, outside the model pool" "companion|" "$(target_field rag-mcp phase)|$(target_field rag-mcp entry)"
+assert_eq "and needs no GPU" "" "$(target_field rag-mcp gpu)"
 assert_eq "and runs without a GPU" "" "$(target_field openclaw gpu)"
 assert_eq "service phase" service "$(target_field gitea phase)"
 assert_eq "router entry template" "strata+http://@IP@:@PORT@" "$(target_field strata entry)"
@@ -858,10 +863,10 @@ assert_fail "OpenCode uses the router's" target_needs_template opencode
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "rag-mcp" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 25 bogus "ollama,bogus"; do
+for _sel in 0 26 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
@@ -888,7 +893,7 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'25\n6,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'26\n6,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
 assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
 assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
@@ -908,6 +913,7 @@ assert_contains "Gitea is an accessory" "21) gitea" "$(cat "$_out")"
 assert_contains "Mattermost follows Gitea" "22) mattermost" "$(cat "$_out")"
 assert_contains "Honcho is an accessory" "23) honcho" "$(cat "$_out")"
 assert_contains "Open Terminal is an accessory" "24) open-terminal" "$(cat "$_out")"
+assert_contains "RAG follows the other accessories" "25) rag-mcp" "$(cat "$_out")"
 assert_contains "standalone accessories are explained" "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately" "$(cat "$_out")"
 assert_contains "inference heading" "Inference engines (model, image, and cloud):" "$(cat "$_out")"
 assert_contains "agent heading" "Agent harnesses:" "$(cat "$_out")"
@@ -1474,6 +1480,7 @@ assert_eq "image engine" "$(target_menu_group airllm)" "$(target_menu_group comf
 assert_eq "cloud gateway" "$(target_menu_group airllm)" "$(target_menu_group freellmapi)"
 assert_eq "Honcho accessory" 'Accessories (configuration, alerts, memory, and tools):' "$(target_menu_group honcho)"
 assert_eq "Open Terminal accessory" "$(target_menu_group honcho)" "$(target_menu_group open-terminal)"
+assert_eq "RAG accessory" "$(target_menu_group honcho)" "$(target_menu_group rag-mcp)"
 assert_eq "service accessory" "$(target_menu_group honcho)" "$(target_menu_group gitea)"
 assert_eq "the agents" "$(target_menu_group hermes)" "$(target_menu_group openclaw)"
 assert_eq "DeepSeek Harness is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group deepseek-harness)"
@@ -2608,6 +2615,13 @@ assert_contains "Honcho gets the router IP entered earlier" "router-ip 192.0.2.8
 assert_contains "Honcho gets the selected router chat model" "chat-model fast" "$(mock_calls)"
 assert_not_contains "an unset Honcho window is not passed (a first install sizes for 65536)" "context-env" "$(mock_calls)"
 mock_reset_log
+RAG_MCP_CT_ID=923; RAG_MCP_IP_CIDR=192.0.2.103/24; RAG_MCP_STORAGE=t-store
+RAG_MCP_MEMORY_MB=12288 run_target_provisioner rag-mcp
+assert_contains "RAG reuses the Debian 13 template and gets the admin key" \
+  "provision rag-mcp|923|192.0.2.103/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
+assert_contains "with the router, every selected agent's address and its own memory" \
+  "rag-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|12288" "$(mock_calls)"
+mock_reset_log
 HONCHO_CONTEXT_TOKENS=32768 run_target_provisioner honcho
 assert_contains "a chosen Honcho window is passed" "context-env ||||32768|" "$(mock_calls)"
 mock_reset_log
@@ -2637,6 +2651,17 @@ for _agent in hermes openclaw deepseek-harness opencode; do
     "open-terminal-env http://192.0.2.99:8000|919" "$(mock_calls)"
 done
 OPEN_TERMINAL_READY=false
+assert_not_contains "agents are not told of RAG before it is provisioned" "rag-ct " "$(mock_calls)"
+RAG_READY=true
+for _agent in hermes openclaw deepseek-harness opencode; do
+  mock_reset_log
+  run_target_provisioner "$_agent"
+  assert_contains "$_agent gets the provisioned RAG CT, and connects itself" "rag-ct 923" "$(mock_calls)"
+done
+mock_reset_log
+run_target_provisioner honcho
+assert_not_contains "only agents are told of it" "rag-ct " "$(mock_calls)"
+RAG_READY=false
 COMFYUI_CT_ID=917; COMFYUI_IP_CIDR=192.0.2.97/24; COMFYUI_STORAGE=t-store
 COMFYUI_COMMUNITY_SCRIPT_SHA256=def456
 COMFYUI_IMAGE_VARIANT=klein-4b
@@ -2932,6 +2957,10 @@ assert_eq "a failed Honcho target fails the run" 1 "$_rc"
 assert_not_contains "agents do not receive a failed Honcho instance" "honcho-ready" "$(mock_calls)"
 assert_contains "Honcho recovery uses reconfigure after partial creation" \
   "CT_ID=920 ROUTER_CT_ID=910 bash targets/honcho/provision-lxc.sh --reconfigure" "$(cat "$_out")"
+TARGETS="rag-mcp"
+FAKE_FAIL=rag-mcp provision_selected_targets > "$_out" 2>&1; _rc=$?
+assert_eq "a failed RAG target fails the run" 1 "$_rc"
+assert_contains "and names its reconfigure" "bash targets/rag-mcp/provision-lxc.sh --reconfigure" "$(cat "$_out")"
 SERVICES_DONE=""
 TARGETS=llamacpp; unset MODEL_ALIAS MODEL_PATH MODEL_DOWNLOAD_URL
 provision_selected_targets > "$_out" 2>&1; _rc=$?

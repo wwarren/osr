@@ -501,6 +501,24 @@ assert_ok "the workspace can be disconnected" install_run DSH_VERSION=0.2.4 DSH_
 assert_ok "the MCP server is gone from the overlay" bash -c "! grep -q open_terminal '$DSH_ETC_DIR/osr.patch.yml'"
 assert_ok "the key from the service env" bash -c "! grep -q OSR_OPEN_TERMINAL_KEY '$DSH_ETC_DIR/service.env'"
 assert_ok "and from /etc" test ! -e "$DSH_ETC_DIR/open-terminal-key"
+# The RAG MCP server and key that the host connector added stay across a reinstall.
+python3 - "$here/../rag-mcp/connect-agent.py" "$DSH_ETC_DIR" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("connector", sys.argv[1])
+connector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(connector)
+etc = pathlib.Path(sys.argv[2])
+overlay = etc / "osr.patch.yml"
+overlay.write_text(connector.deepseek_overlay(overlay.read_text(), "http://192.0.2.70:8091"))
+with open(etc / "service.env", "a") as env:
+    env.write("OSR_RAG_KEY=rag-client-key\n")
+PY
+push_deploy
+assert_ok "a reinstall with a RAG connection" install_run DSH_VERSION=0.2.4 DSH_MODEL=auto DSH_MAX_TOKENS=4096
+assert_eq "keeps the RAG server, once" 1 "$(grep -c '^# BEGIN OSR RAG MCP$' "$DSH_ETC_DIR/osr.patch.yml")"
+assert_file_contains "with its URL" 'url: "http://192.0.2.70:8091/mcp"' "$DSH_ETC_DIR/osr.patch.yml"
+assert_file_contains "and the agent's RAG key" 'OSR_RAG_KEY=rag-client-key' "$DSH_ETC_DIR/service.env"
+
 assert_status "a URL with a path is refused" 1 env "${base_env[@]}" DSH_OPEN_TERMINAL_URL="http://127.0.0.1:$port/mcp" bash "$deploy/install-target.sh" --dry-run
 
 describe install_api_dry_run

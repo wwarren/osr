@@ -468,6 +468,23 @@ assert_ok "targets/honcho/direct_dispatch.py is the same as targets/hermes/direc
 assert_contains "the proxy unit runs it from a directory of its own" \
   "/usr/local/lib/honcho-proxy/honcho-proxy.py" "$(cat "${ROOT}/targets/honcho/honcho-proxy.service")"
 
+describe rag_target
+# The RAG CT's own embedding model is Honcho's: one reviewed pin of llama.cpp
+# and of the model file, in two installers.
+for key in llama_ref llama_commit embedding_file embedding_file_url; do
+  honcho_pin="$(sed -n "s/^${key}=//p" "${ROOT}/targets/honcho/install-target.sh" | sed 's/\${HONCHO_/${/')"
+  assert_ne "Honcho pins ${key}" "" "$honcho_pin"
+  assert_eq "RAG has Honcho's ${key}" "$honcho_pin" "$(sed -n "s/^${key}=//p" "${ROOT}/targets/rag-mcp/install-target.sh" | sed 's/\${RAG_/${/')"
+done
+assert_ok "the RAG venv is built from a hash lock" grep -q -- '--require-hashes --no-deps' "${ROOT}/targets/rag-mcp/install-target.sh"
+for pin in $(sed -E 's/\[[a-z]+\]//' "${ROOT}/services/rag/requirements.in"); do
+  assert_ok "the RAG lock has ${pin}" grep -q "^${pin} " "${ROOT}/services/rag/requirements.lock"
+done
+assert_ok "the MCP server is bound to loopback, by no setting" grep -qx '    mcp_host: str = "127.0.0.1"' "${ROOT}/services/rag/osr_rag/config.py"
+assert_fail "the gateway unit has no embedding key" grep -q '^EnvironmentFile=.*embedding' "${ROOT}/targets/rag-mcp/osr-rag-gateway.service"
+assert_fail "the RAG defaults hold no key" grep -qE '^RAG_[A-Z_]*KEY=' "${ROOT}/env/rag.env"
+assert_ok "CI runs the RAG service tests" grep -q 'run-tests.sh --strict rag-service' "${ROOT}/.gitea/workflows/tests.yml"
+
 describe litellm_venv
 req="${ROOT}/services/litellm-proxy/requirements.txt"
 assert_ok "requirements pin the [proxy] extra" grep -Eq '^litellm\[proxy\]==' "$req"
@@ -586,7 +603,7 @@ for name in $companions; do
   case $name in
     honcho) label='Honcho' ;; hermes) label='Hermes' ;; openclaw) label='OpenClaw' ;;
     deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;;
-    open-terminal) label='Open Terminal' ;; comfyui) label='ComfyUI' ;;
+    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; comfyui) label='ComfyUI' ;;
     *) label="(no installation guide name for ${name})" ;;
   esac
   assert_contains "installation guide lists ${name} among the admin-key companions" ", ${label}," "$listed"

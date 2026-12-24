@@ -53,6 +53,7 @@ are installed separately from the main OSR installer.
 | [Gitea](targets/gitea/README.md) | Configuration history; optional |
 | [Mattermost](targets/mattermost/README.md) | Health alerts and, with hcom, a separate handoff channel; optional |
 | [Honcho](targets/honcho/README.md) | CPU-only agent memory and Open WebUI MCP tools, enabled for all Open WebUI users (`HONCHO_WEBUI_ACCESS=keep`: admin-only; a private memory per Open WebUI user and per agent, each client with its own key), with its own embedding model. Needs a router model with tools and structured output; its proxy dispatches directly to model hosts. Reconfigure after key rotation |
+| [RAG](targets/rag-mcp/README.md) | Document search for Open WebUI and the agents (MCP tools and a REST API) in a CPU-only CT with its own PostgreSQL, pgvector and embedding model. Tools are admin-only in Open WebUI at first (`RAG_WEBUI_ACCESS=all`: all users, each with a private collection). A "Save to my documents" button adds attached files to that collection. Agents need a key each |
 | [Open Terminal](targets/open-terminal/README.md) | Open WebUI terminal connection, enabled for all users with an isolated workspace each (`OPEN_TERMINAL_WEBUI_ACCESS=keep`: admin-only); agents get their own through `OPEN_TERMINAL_URL` (MCP) |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana (:3000) and ntfy (:80) in a CPU-only CT: probes every service of the router and of each CT tagged `osr-target`, scrapes the router's metrics and the Proxmox VE API (read-only token), and sends 22 Grafana alert rules to an ntfy topic. Run `--refresh-targets` after adding or removing a target; `tools/add-monitoring-host.sh` adds hosts outside the CTs (Proxmox nodes, GPU boxes, a NAS) through node_exporter |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Infrastructure inventory, topology and native ICMP/TCP/HTTP/DNS checks in a separate CPU-only CT. HTTPS on :443; provision with `tools/install-circuitbreaker.sh`. The OSR monitoring target also probes its HTTPS port after `--refresh-targets` |
@@ -72,7 +73,7 @@ alongside the router; the last tag is the target's directory name under
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
 | Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
-| Gitea, Mattermost, Honcho, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
+| Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
 `osr-target` plus the target's name), so every provisioner makes sure they are
@@ -82,7 +83,7 @@ there:
 - Community-script CTs (Ollama, ComfyUI, Gitea, Mattermost) also get
   `community-script`. Because the script's menus can change or drop the tags it
   was given, the provisioner adds any that are missing once the script is done.
-- `--reconfigure` (Gitea, Mattermost, Honcho, Hermes, OpenClaw, DeepSeek Harness,
+- `--reconfigure` (Gitea, Mattermost, Honcho, RAG, Hermes, OpenClaw, DeepSeek Harness,
   OpenCode, MQTT, Monitoring, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
   older version becomes visible to the upgrade.
 

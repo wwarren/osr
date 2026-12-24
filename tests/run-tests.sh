@@ -112,6 +112,14 @@ add_suite honcho-gateway            python "${ROOT}/targets/honcho/test-gateway.
 add_suite honcho-budgets            python "${ROOT}/targets/honcho/test-budgets.py"            python3
 add_suite honcho-proxy              python "${ROOT}/targets/honcho/test-proxy.py"              python3
 add_suite honcho-model-choices      python "${ROOT}/targets/honcho/test-model-choices.py"      python3
+add_suite rag-mcp-integration       python "${ROOT}/targets/rag-mcp/test-integration.py"       python3
+add_suite rag-mcp-agent-connection  python "${ROOT}/targets/rag-mcp/test-connect-agent.py"      python3
+add_suite rag-mcp-connector         shell "${ROOT}/targets/rag-mcp/test-connect-agent.sh"
+add_suite rag-mcp-save-button       python "${ROOT}/targets/rag-mcp/test-webui-action.py"    python3
+# The RAG service against a real PostgreSQL with pgvector. It needs system
+# packages the other suites do not, so it is registered only when RAG_PYTHON
+# names its venv; CI runs it in a job of its own (rag-service).
+[[ -z ${RAG_PYTHON:-} ]] || add_suite rag-service python "${ROOT}/tests/rag/test_rag.py" "$RAG_PYTHON"
 add_suite hcom-integration          python "${ROOT}/targets/hcom/test-integration.py"          python3
 add_suite skip-report               python "${HERE}/test-skip-report.py"                       python3
 add_suite litellm-retries           python "${HERE}/test-litellm-retries.py"                   "$LITELLM_PYTHON"
