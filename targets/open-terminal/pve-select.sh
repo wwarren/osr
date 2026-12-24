@@ -393,6 +393,114 @@ pve_ct_net() {
     [[ -z $value ]] || printf '%s\n' "$value"
 }
 
+# --- Agent CTs ----------------------------------------------------------------
+# pve_dhcp_ip NODE ID IFACE: the address a running CT got by DHCP, asked of its
+# node through the Proxmox API (pvesh reaches another node by itself), or
+# nothing when the CT is stopped or the node does not answer. A dry run makes
+# no Proxmox queries.
+pve_dhcp_ip() {
+    [[ ${dry_run:-0} == 0 ]] || return 0
+    command -v pvesh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || return 0
+    # </dev/null: for another node pvesh uses SSH, which would eat the answers.
+    timeout 20 pvesh get "/nodes/$1/lxc/$2/interfaces" --output-format json </dev/null 2>/dev/null |
+        python3 -c '
+import json, sys
+for item in json.load(sys.stdin):
+    if item.get("name") == sys.argv[1]:
+        found = [a.get("ip-address") for a in item.get("ip-addresses") or []
+                 if a.get("ip-address-type") in ("inet", "ipv4")]
+        found = found or [(item.get("inet") or "").split("/")[0]]
+        print(next((ip for ip in found if ip and not ip.startswith("169.254.")), ""))
+' "$3" 2>/dev/null || true
+}
+
+# pve_scan_agents: every agent CT in the cluster, running or not, from
+# /etc/pve/nodes, which every node can read. Sets PVE_AGENTS (a "KIND: CT ID on
+# NODE, ADDRESS" line each), PVE_AGENT_ADDRS (the same order, empty when the
+# address cannot be read) and PVE_AGENT_IPS (the addresses, space-separated).
+# Templates are left out.
+PVE_AGENTS=() PVE_AGENT_ADDRS=() PVE_AGENT_IPS=''
+pve_scan_agents() {
+    local nodes=${PVE_NODES_DIR:-} file id node tags net kind order ip how name iface
+    local static_re=',ip=([0-9.]+)/[0-9]+,' found=''
+    local -a files=()
+    PVE_AGENTS=() PVE_AGENT_ADDRS=() PVE_AGENT_IPS=''
+    [[ -n $nodes || -n ${PVE_LXC_DIR:-} ]] || nodes=/etc/pve/nodes
+    if [[ -n $nodes ]]; then files=("$nodes"/*/lxc/*.conf); else files=("$PVE_LXC_DIR"/*.conf); fi
+    for file in "${files[@]}"; do
+        [[ -f $file ]] || continue
+        # The first section only: later [snapshot] sections repeat old settings.
+        { IFS= read -r tags && IFS= read -r net; } < <(awk '
+            /^\[/ { exit }
+            /^template:[[:space:]]*1/ { template = 1 }
+            /^tags:/ { sub(/^tags:[[:space:]]*/, ""); tags = $0 }
+            /^net0:/ { sub(/^net0:[[:space:]]*/, ""); net = $0 }
+            END { if (!template) { print tags; print net } }' "$file") || continue
+        kind='' order=0
+        for name in hermes openclaw deepseek-harness opencode; do
+            order=$((order + 1))
+            if [[ " ${tags//[;,]/ } " == *" $name "* ]]; then kind=$name; break; fi
+        done
+        [[ -n $kind ]] || continue
+        id=${file##*/}; id=${id%.conf}
+        node=''
+        if [[ -n $nodes ]]; then node=${file%/lxc/*}; node=${node##*/}; fi
+        found+="$order $id $kind ${node:--} $net"$'\n'
+    done
+    [[ -n $found ]] || return 0
+    while read -r order id kind node net; do
+        ip='' how=''
+        if [[ ,$net, =~ $static_re ]]; then
+            ip=${BASH_REMATCH[1]}
+        elif [[ ,$net, == *,ip=dhcp,* ]]; then
+            iface=$(sed -nE 's/(^|.*,)name=([^,]+).*/\2/p' <<< "$net")
+            ip=$(pve_dhcp_ip "${node/#-/$(hostname -s)}" "$id" "${iface:-eth0}")
+            how=' (DHCP: reserve it, a rule does not follow a new address)'
+        fi
+        pve_valid_ipv4 "$ip" || { ip='' how=''; }
+        [[ $node == - ]] && node='' || node=" on $node"
+        PVE_AGENTS+=("$kind: CT $id$node, ${ip:-address unknown (stopped, or DHCP?)}$how")
+        PVE_AGENT_ADDRS+=("$ip")
+        PVE_AGENT_IPS+=" $ip"
+    done < <(sort -k1,1n -k2,2n <<< "${found%$'\n'}")
+    PVE_AGENT_IPS=$(pve_unique_words "$PVE_AGENT_IPS")
+}
+
+# pve_unique_words "A B A": "A B".
+pve_unique_words() {
+    local word seen=' ' out=''
+    local -a words=()
+    read -r -a words <<< "${1//$'\n'/ }"
+    for word in "${words[@]}"; do
+        [[ $seen == *" $word "* ]] || { seen+="$word "; out+="${out:+ }$word"; }
+    done
+    printf '%s\n' "$out"
+}
+
+# pve_note_agents [ADMITTED]: a note for each agent CT the scan found. With
+# ADMITTED (a reconfigure), the addresses not in it are marked.
+pve_note_agents() {
+    local i mark
+    (( ${#PVE_AGENTS[@]} )) || { pve_note 'No agent CT was found in the cluster.'; return 0; }
+    for i in "${!PVE_AGENTS[@]}"; do
+        mark=''
+        if (( $# )) && [[ -n ${PVE_AGENT_ADDRS[i]} && " $1 " != *" ${PVE_AGENT_ADDRS[i]} "* ]]; then
+            mark=' - not admitted yet'
+        fi
+        pve_note "Found ${PVE_AGENTS[i]}$mark"
+    done
+}
+
+# pve_wants_agents VALUE: VALUE has the word "auto", for every agent CT found.
+pve_wants_agents() { [[ " ${1//$'\n'/ } " == *' auto '* ]]; }
+
+# pve_with_agents VALUE ADMITTED: ADMITTED, VALUE without "auto", and every
+# agent CT's address.
+pve_with_agents() {
+    pve_scan_agents
+    pve_unique_words "$2 ${1//auto/} $PVE_AGENT_IPS"
+}
+
 # Validators for the shared prompts.
 pve_valid_ct_id() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]]; }
 pve_valid_ipv4() {

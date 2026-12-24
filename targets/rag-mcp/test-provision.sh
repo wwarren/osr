@@ -143,6 +143,29 @@ rm "$FAKE/fail-token"
 run -- ; assert_eq "the same files make the same archive" "$first" "$(sha256sum < "$FAKE/push-288-app.tar")"
 run -- ; assert_contains "an existing firewall file is not replaced" 'Refusing to replace' "$out"
 
+describe rag_agent_scan
+nodes=$tmp/nodes; mkdir -p "$nodes/pve1/lxc" "$nodes/pve2/lxc"
+printf 'net0: name=eth0,ip=192.0.2.82/24\ntags: osr-target;hermes\n' > "$nodes/pve1/lxc/210.conf"
+printf 'net0: name=eth0,ip=192.0.2.83/24\ntags: osr-target;openclaw\n' > "$nodes/pve2/lxc/220.conf"
+assert_contains "auto admits every agent CT in the cluster" 'Agents admitted (8091)     192.0.2.82 192.0.2.83' \
+  "$(plan PVE_NODES_DIR="$nodes" RAG_CLIENT_IPS=auto)"
+out=$(plan PVE_NODES_DIR="$nodes" PVE_INTERACTIVE=true PVE_CONFIRM=false <<< $'\n\n')
+assert_contains "a person is offered them, from every node" '[192.0.2.82 192.0.2.83]' "$out"
+assert_contains "and told where they are" 'Found openclaw: CT 220 on pve2, 192.0.2.83' "$out"
+assert_contains "Enter admits them" 'Agents admitted (8091)     192.0.2.82 192.0.2.83' "$out"
+assert_contains "an unattended run admits none by itself" 'Agents admitted (8091)     none' "$(plan PVE_NODES_DIR="$nodes" NONINTERACTIVE=true)"
+printf 'IN ACCEPT -source 192.0.2.60/32 -p tcp -dport 8091 -log nolog # osr-rag-client\n' > "$tmp/pve/firewall/288.fw.scan"
+mv "$live" "$tmp/live.saved"; printf '[RULES]\n' > "$live"; cat "$tmp/pve/firewall/288.fw.scan" >> "$live"
+again() { env "${common[@]}" PVE_NODES_DIR="$nodes" "$@" bash "$provision" --dry-run --reconfigure 2>&1; }
+out=$(again PVE_INTERACTIVE=true PVE_CONFIRM=false <<< $'\n\n\n')
+assert_contains "a reconfigure marks the new agents" 'Found hermes: CT 210 on pve1, 192.0.2.82 - not admitted yet' "$out"
+assert_contains "and Enter adds them" 'Agents admitted (8091)     192.0.2.60 192.0.2.82 192.0.2.83' "$out"
+assert_contains "an unattended one keeps the list" 'Agents admitted (8091)     192.0.2.60' "$(again NONINTERACTIVE=true)"
+assert_not_contains "as it was" 192.0.2.82 "$(again NONINTERACTIVE=true)"
+assert_contains "auto adds to it without asking" 'Agents admitted (8091)     192.0.2.60 192.0.2.82 192.0.2.83' \
+  "$(again NONINTERACTIVE=true RAG_CLIENT_IPS=auto)"
+mv "$tmp/live.saved" "$live"
+
 describe rag_reconfigure
 printf 'all\n' > "$FAKE/access"
 rag_fw_update "$live" "$(rag_rules 192.0.2.80 192.0.2.0/28 192.0.2.82)" "$tmp/stage" 288 "$tmp/pve" "$swap"

@@ -454,7 +454,9 @@ naming the models Honcho can use. Rerun with `HONCHO_MODEL` set to one of them
 or a tier such as `fast`. A CT that never set `HONCHO_REF` follows the pin
 and is upgraded on the first reconfigure after it moves. Agent firewall
 allowances are kept unless `HONCHO_CLIENT_IPS` is set, which replaces the list
-(include every agent). Then run the agents' provisioners with `HONCHO_URL` and
+(include every agent). `HONCHO_CLIENT_IPS=auto` instead adds every agent CT
+found in the cluster (tagged `hermes`, `openclaw`, `deepseek-harness` or
+`opencode`), and a `--reconfigure` at a terminal offers the new ones. Then run the agents' provisioners with `HONCHO_URL` and
 `HONCHO_CT_ID`; each has the Honcho CT issue its own key and workspace
 (`honcho-clients issue <agent>-<CT>`), never on a command line (`HONCHO_API_KEY_FILE`
 for an external Honcho). Their later reconfigures keep URL, key and rule (the

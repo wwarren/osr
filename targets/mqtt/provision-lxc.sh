@@ -41,12 +41,10 @@ pve_note 'Enter a range covering every agent CT that will run hcom (Hermes, Open
 pve_note 'and an observer on another CT). An observer on this broker CT needs no entry.'
 pve_note 'Examples: 192.168.1.0/24 = the whole 192.168.1.x subnet; 192.168.1.82/32 = one CT only.'
 pve_note 'Clients still need the generated broker password; this range is an extra layer.'
-for agent in hermes openclaw deepseek-harness opencode; do
-  agent_ct=$(pve_tagged_ct "$agent")
-  [[ -n $agent_ct ]] || continue
-  agent_ip=$(pve_ct_net "$agent_ct" ip)
-  pve_note "Found $agent: CT $agent_ct at ${agent_ip:-an unknown address (DHCP?)}"
-  [[ -z $agent_ip ]] || agent_ips+=("$agent=$agent_ip")
+pve_scan_agents
+pve_note_agents
+for i in "${!PVE_AGENTS[@]}"; do
+  [[ -z ${PVE_AGENT_ADDRS[i]} ]] || agent_ips+=("${PVE_AGENTS[i]%%,*}=${PVE_AGENT_ADDRS[i]}")
 done
 pve_suggest MQTT_CLIENT_CIDR 'Allowed client range (a.b.c.d/nn)' "$client_suggestion" pve_valid_cidr \
   'Use a.b.c.d/nn, e.g. 192.168.1.0/24 for a subnet or 192.168.1.82/32 for one CT.'

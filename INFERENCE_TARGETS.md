@@ -151,6 +151,13 @@ Create Hermes CT 282? [Y/n]:
   and says so (dry runs query nothing, so they need `CT_ID`). An existing CT
   or gateway is only offered to a person, and addresses are always typed.
   Optional settings accept `none`.
+- **Agent addresses come from the cluster.** The RAG, Honcho and MQTT
+  provisioners read every node's CT configurations for CTs tagged `hermes`,
+  `openclaw`, `deepseek-harness` or `opencode` (a DHCP address is asked of the
+  running CT's node). A person is shown each one; RAG and Honcho offer their
+  addresses, and on `--reconfigure` add the new ones to the current list, so
+  Enter admits them. Unattended runs and upgrades admit none by themselves:
+  `RAG_CLIENT_IPS=auto` or `HONCHO_CLIENT_IPS=auto` adds them all.
 - **`--reconfigure` starts from what is installed.** It asks for the CT
   (offering the one with the target's tag), then the router it uses, and every
   setting shows the running CT's recorded value, so Enter keeps it.

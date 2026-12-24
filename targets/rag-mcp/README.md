@@ -34,6 +34,13 @@ grant for. `--help` lists every setting.
 | 8091 | Gateway: MCP at `/mcp`, users' own files | The router and `RAG_CLIENT_IPS` (agent CTs) |
 | 8092, 8766, 5432 | MCP server, embedding model, PostgreSQL | Loopback only |
 
+The provisioner finds agent CTs (tagged `hermes`, `openclaw`,
+`deepseek-harness` or `opencode`) on every node of the cluster and offers their
+addresses for `RAG_CLIENT_IPS`. A `--reconfigure` at a terminal asks when one is
+not admitted yet. Unattended runs and upgrades change the list only when told:
+`RAG_CLIENT_IPS=auto` adds every agent CT found. An address alone gives no
+access; each agent also needs its key (see below).
+
 The rules apply only while the Proxmox datacenter firewall is on; the
 provisioner says so when it is off.
 

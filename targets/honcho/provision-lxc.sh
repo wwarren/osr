@@ -190,9 +190,11 @@ for embeddings. The proxy selects a chat model from router inventory and
 contacts model targets directly; HONCHO_MODEL=fast by default. A tier (fast,
 medium, large, xlarge) is recommended over one model's name: the proxy then
 picks a usable model again at each upgrade or reconfigure. HONCHO_REF
-(default v3.9.0) may select another upstream tag, main, or a commit. HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
-OpenClaw, DeepSeek Harness, OpenCode) allowed to the API and MCP ports through the
-Proxmox firewall. The router CT is always allowed.
+(default v3.9.0) may select another upstream tag, main, or a commit.
+HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
+OpenClaw, DeepSeek Harness, OpenCode) allowed to the API and MCP ports through
+the Proxmox firewall; "auto" adds every agent CT in the cluster. The router CT
+is always allowed.
 
 HONCHO_CONTEXT_TOKENS sets Honcho's token budgets for the model's context
 window: auto (a first install's default) sizes them, on every run, for the
@@ -412,21 +414,35 @@ fi
 
 pve_section 'Agents allowed to Honcho'
 pve_note 'Hermes, OpenClaw, DeepSeek Harness and OpenCode CTs reach Honcho through its firewall.'
+# "auto": every agent CT in the cluster, beside those admitted already.
+if pve_wants_agents "$HONCHO_CLIENT_IPS"; then
+  admitted=''
+  [[ $mode != reconfigure || ! -f $PVE_ETC/firewall/${CT_ID}.fw ]] ||
+    admitted=$(honcho_fw_clients "$PVE_ETC/firewall/${CT_ID}.fw")
+  HONCHO_CLIENT_IPS=$(pve_with_agents "$HONCHO_CLIENT_IPS" "$admitted")
+fi
 if [[ -z $honcho_clients_explicit ]]; then
   if [[ $mode == reconfigure ]]; then
     if [[ -n ${recorded_clients+set} ]]; then
-      pve_ask HONCHO_CLIENT_IPS 'Agent CT IPs (space-separated; none for no agents)' "$recorded_clients" valid_agent_ips \
+      agent_offer=$recorded_clients
+      if pve_asks; then
+        pve_scan_agents
+        pve_note_agents "$recorded_clients"
+        agent_offer=$(pve_unique_words "$recorded_clients $PVE_AGENT_IPS")
+        [[ $agent_offer == "$(pve_unique_words "$recorded_clients")" ]] ||
+          pve_note "Admitted now: ${recorded_clients:-none}. Enter also admits the new ones."
+      fi
+      pve_ask HONCHO_CLIENT_IPS 'Agent CT IPs (space-separated; none for no agents)' "$agent_offer" valid_agent_ips \
         'Use IPv4 addresses separated by spaces, or none.'
       # The answer replaces the firewall's list.
       honcho_clients_explicit=x
     fi
   else
-    agent_offer=''
-    for agent in hermes openclaw deepseek-harness opencode; do
-      agent_ct=$(pve_tagged_ct "$agent")
-      [[ -z $agent_ct ]] || agent_offer+="${agent_offer:+ }$(pve_ct_net "$agent_ct" ip)"
-    done
-    pve_offer HONCHO_CLIENT_IPS 'Agent CT IPs (space-separated)' "$agent_offer" valid_agent_ips \
+    if pve_asks; then
+      pve_scan_agents
+      pve_note_agents
+    fi
+    pve_offer HONCHO_CLIENT_IPS 'Agent CT IPs (space-separated)' "$PVE_AGENT_IPS" valid_agent_ips \
       'Use IPv4 addresses separated by spaces, or none.'
   fi
   HONCHO_CLIENT_IPS=$(for ip in $HONCHO_CLIENT_IPS; do printf '%s ' "${ip%%/*}"; done)

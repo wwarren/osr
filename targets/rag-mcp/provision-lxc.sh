@@ -49,8 +49,9 @@ OPENWEBUI_ADMIN_TOKEN is asked for without echo unless it is set.
 
 Settings (a reconfigure keeps the CT's when they are unset; set and empty
 returns to the default):
-  RAG_CLIENT_IPS         agent CT addresses admitted to the MCP gateway. Each
-                         agent also needs a key: rag-clients issue, in the CT
+  RAG_CLIENT_IPS         agent CT addresses admitted to the MCP gateway. "auto"
+                         adds every agent CT in the cluster. Each agent also
+                         needs a key: rag-clients issue, in the CT
   RAG_ADMIN_CIDRS        networks admitted to the REST API (a.b.c.d/nn ...)
   RAG_COLLECTION         the first collection (shared); Open WebUI may read it
   RAG_EMBEDDING_URL      another OpenAI-style embedding endpoint, http://host:port/v1,
@@ -123,7 +124,7 @@ valid_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 valid_ips() { local ip; for ip in $1; do pve_valid_ipv4 "$ip" || return 1; done; }
 valid_cidrs() { local cidr; for cidr in $1; do pve_valid_cidr "$cidr" || return 1; done; }
 valid_url() { [[ -z $1 || $1 =~ ^https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?/v1$ ]]; }
-fw_file=''
+fw_file='' admitted_clients=''
 if [[ $mode == create ]]; then
   pve_ask_router ip
   pve_ask_new_ct RAG
@@ -137,7 +138,8 @@ else
   pve_valid_ct_id "$CT_ID" || die 'Set a valid CT_ID (>=100).'
   fw_file=$PVE_ETC/firewall/$CT_ID.fw
   if [[ -f $fw_file ]]; then
-    [[ -n $clients_given ]] || RAG_CLIENT_IPS=$(rag_fw_sources "$fw_file" osr-rag-client)
+    admitted_clients=$(rag_fw_sources "$fw_file" osr-rag-client)
+    [[ -n $clients_given ]] || RAG_CLIENT_IPS=$admitted_clients
     [[ -n $admins_given ]] || RAG_ADMIN_CIDRS=$(rag_fw_sources "$fw_file" osr-rag-admin)
     # shellcheck disable=SC2034  # read by pve_ask_router
     PVE_ROUTER_SUGGESTION=$(pve_ct_with_ip "$(rag_fw_sources "$fw_file" osr-rag-router)")
@@ -145,17 +147,31 @@ else
   pve_ask_router
   [[ -n $IP_CIDR || $dry_run == 1 ]] || IP_CIDR=$(pct config "$CT_ID" 2>/dev/null | sed -nE 's/^net0:.*[ ,:]ip=([^,]*).*/\1/p' | head -n1)
 fi
+# "auto": every agent CT in the cluster, beside those admitted already.
+if pve_wants_agents "$RAG_CLIENT_IPS"; then
+  RAG_CLIENT_IPS=$(pve_with_agents "$RAG_CLIENT_IPS" "$admitted_clients")
+fi
 if [[ $mode == create ]]; then
   pve_section 'RAG settings'
   pve_note 'Agents reach the MCP gateway only when their CT address is admitted here and they have a key.'
-  agent_offer=''
-  for agent in hermes openclaw deepseek-harness opencode; do
-    agent_ct=$(pve_tagged_ct "$agent")
-    [[ -z $agent_ct ]] || agent_offer+="${agent_offer:+ }$(pve_ct_net "$agent_ct" ip)"
-  done
-  [[ -n $clients_given ]] || pve_offer RAG_CLIENT_IPS 'Agent CT IPs (space-separated)' "$agent_offer" valid_ips 'Use IPv4 addresses separated by spaces, or none.'
+  if [[ -z $clients_given ]] && pve_asks; then
+    pve_scan_agents
+    pve_note_agents
+    pve_offer RAG_CLIENT_IPS 'Agent CT IPs (space-separated)' "$PVE_AGENT_IPS" valid_ips 'Use IPv4 addresses separated by spaces, or none.'
+  fi
   pve_note 'Documents are uploaded and administered through the REST API, from the CT itself or a network you name.'
   [[ -n $admins_given ]] || pve_offer RAG_ADMIN_CIDRS 'Networks admitted to the REST API' '' valid_cidrs 'Use a.b.c.d/nn separated by spaces, or none.'
+elif [[ -z $clients_given ]] && pve_asks; then
+  # Asked only when the cluster has an agent CT that is not admitted yet.
+  pve_scan_agents
+  offer=$(pve_unique_words "$admitted_clients $PVE_AGENT_IPS")
+  if [[ $offer != "$(pve_unique_words "$admitted_clients")" ]]; then
+    pve_section 'Agents admitted to RAG'
+    pve_note "Admitted now: ${admitted_clients:-none}. Enter also admits the new ones."
+    pve_note_agents "$admitted_clients"
+    RAG_CLIENT_IPS=''
+    pve_ask RAG_CLIENT_IPS 'Agent CT IPs (space-separated; none for no agents)' "$offer" valid_ips 'Use IPv4 addresses separated by spaces, or none.'
+  fi
 fi
 
 # --- Checks -------------------------------------------------------------------

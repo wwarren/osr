@@ -32,6 +32,9 @@ carry the OSR MQTT description. Outside Proxmox, run
 | `BRIDGE`, `CT_HOSTNAME` | `vmbr0`, `mqtt` | Network and hostname |
 | `CORES`, `MEMORY_MB`, `ROOTFS_GB` | 1, 512, 4 | Resources |
 
+The provisioner lists the agent CTs it finds on every node of the cluster, with
+their addresses, and warns about any outside the range you give.
+
 **Firewall.** The CT's firewall drops inbound traffic except `MQTT_CLIENT_CIDR`
 on the MQTT port; the Proxmox host/datacenter firewall must be enabled for it
 to apply. Choose one range, in `a.b.c.d/nn` form, that contains every CT

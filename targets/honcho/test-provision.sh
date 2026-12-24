@@ -369,6 +369,14 @@ STUB
   assert_contains "it keeps the recorded model" "Chat model                 gone-model" "$out"
   out=$(reconfigure_with large 'n\n' "${auto[@]}")
   assert_not_contains "a tier gets no recommendation" "A tier is recommended" "$out"
+  # An agent CT the firewall does not admit yet is added to what Enter takes.
+  mkdir -p "$rec/firewall"
+  printf '[RULES]\nIN ACCEPT -source 192.0.2.60/32 -p tcp -dport 8000 -log nolog # osr-honcho-api\n' > "$rec/firewall/285.fw"
+  printf 'net0: name=eth0,ip=192.0.2.94/24\ntags: osr-target;hermes\n' > "$rec/294.conf"
+  out=$(printf '\n\nn\n' | env PATH="$rec:$PATH" STUBS="$stubs" RECORDED=fast PVE_ETC="$rec" PVE_LXC_DIR="$rec" \
+    CT_ID=285 ROUTER_CT_ID=280 HONCHO_MODEL=fast PVE_INTERACTIVE=true bash "$provision" --reconfigure 2>&1 || true)
+  assert_contains "a reconfigure names an agent not admitted yet" 'Found hermes: CT 294, 192.0.2.94 - not admitted yet' "$out"
+  assert_contains "and Enter adds it" 'Agents allowed             192.0.2.60 192.0.2.94' "$out"
   rm -rf -- "$rec"
 else
   printf 'SKIP honcho_recorded_model (needs root)\n'
@@ -440,6 +448,8 @@ assert_contains "the agent CTs on this host are offered" 'Agent CT IPs (space-se
 assert_contains "Enter admits them" 'Agent IPs allowed to Honcho: 192.0.2.94 192.0.2.81.' "$out"
 assert_contains "the summary names the plan" 'Agents allowed             192.0.2.94 192.0.2.81' "$out"
 assert_contains "a chosen chat model reaches the CT" 'HONCHO_MODEL=fast' "$out"
+assert_contains "auto admits every agent CT without asking" 'Agents allowed             192.0.2.94 192.0.2.81' \
+  "$(PATH="$nostub:$PATH" env "${common[@]}" PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS=auto HONCHO_MODEL=fast bash "$provision" --dry-run 2>&1 < /dev/null)"
 assert_contains "the summary names the local embedding model" 'Qwen3-Embedding-0.6B (1024 dimensions), llama.cpp on the CT' "$out"
 out=$(PATH="$nostub:$PATH" env "${common[@]}" PVE_INTERACTIVE=true PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS= HONCHO_MODEL=fast \
   bash "$provision" --dry-run 2>&1 <<< $'\n')

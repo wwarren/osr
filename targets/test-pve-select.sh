@@ -103,6 +103,50 @@ printf 'hostname: h2\ntags: hermes;osr-target\n' > "$lxc/291.conf"
 [[ -z $(pve_ct_net 999 ip) ]] || die 'a missing CT has an address'
 [[ $(pve_ct_with_ip 192.0.2.85) == 285 && -z $(pve_ct_with_ip 192.0.2.8) ]] || die 'CT by address'
 
+# --- the agent scan: every node, not only this one ------------------------------
+cluster=$(mktemp -d) fake=$(mktemp -d)
+trap 'rm -f -- "$cfg"; rm -rf -- "$lxc" "$cluster" "$fake"' EXIT
+mkdir -p "$cluster/pve1/lxc" "$cluster/pve2/lxc"
+agent_conf() { printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,%s,type=veth\ntags: %s\n' "$2" "$3" > "$cluster/$1.conf"; }
+agent_conf pve1/lxc/210 ip=192.0.2.82/24 'ai;osr-target;openclaw'
+agent_conf pve2/lxc/220 ip=192.0.2.83/24 'osr-target;hermes'
+agent_conf pve2/lxc/209 ip=192.0.2.84/24 'hermes'
+agent_conf pve2/lxc/230 ip=dhcp 'osr-target;opencode'
+agent_conf pve1/lxc/240 ip=192.0.2.90/24 'osr-target;honcho'
+agent_conf pve1/lxc/241 ip=192.0.2.91/24 'hermes-backup'
+agent_conf pve1/lxc/242 ip=192.0.2.92/24 'hermes'
+printf 'template: 1\n' >> "$cluster/pve1/lxc/242.conf"
+printf 'net0: name=eth0,ip=192.0.2.93/24\n[snap]\ntags: hermes\n' > "$cluster/pve1/lxc/243.conf"
+cat > "$fake/pvesh" <<'SH'
+#!/bin/sh
+echo "$2" >> "$(dirname "$0")/asked"
+cat > /dev/null
+echo '[{"name":"lo","inet":"127.0.0.1/8"},{"name":"eth0","ip-addresses":[{"ip-address":"fe80::1","ip-address-type":"inet6"},{"ip-address":"192.0.2.85","ip-address-type":"inet"}]}]'
+SH
+chmod +x "$fake/pvesh"
+# shellcheck disable=SC2034  # read by the sourced pve-select.sh
+saved_path=$PATH PATH=$fake:$PATH PVE_NODES_DIR=$cluster dry_run=0
+pve_scan_agents <<< 'an answer'
+[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85' ]] || die "scan by kind then CT ID: $PVE_AGENT_IPS"
+[[ ${PVE_AGENTS[0]} == 'hermes: CT 209 on pve2, 192.0.2.84' && ${#PVE_AGENTS[@]} == 4 ]] || die "scan labels: ${PVE_AGENTS[*]}"
+[[ ${PVE_AGENTS[3]} == 'opencode: CT 230 on pve2, 192.0.2.85 (DHCP'* ]] || die "DHCP label: ${PVE_AGENTS[3]}"
+[[ $(cat "$fake/asked") == /nodes/pve2/lxc/230/interfaces ]] || die 'only the DHCP CT is asked about, on its node'
+[[ $(pve_with_agents '192.0.2.50 auto' 192.0.2.60) == '192.0.2.60 192.0.2.50 192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85' ]] ||
+    die 'auto adds the agents to what was there'
+pve_wants_agents 'auto' && pve_wants_agents '192.0.2.1 auto' && ! pve_wants_agents 'automatic' || die 'the word auto'
+printf '#!/bin/sh\nexit 2\n' > "$fake/pvesh"
+pve_scan_agents
+[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82' && -z ${PVE_AGENT_ADDRS[3]} ]] || die 'a stopped DHCP CT has no address'
+[[ ${PVE_AGENTS[3]} == *'address unknown'* ]] || die 'and says so'
+rm -f "$fake/asked"; printf '#!/bin/sh\necho x > "%s/asked"\n' "$fake" > "$fake/pvesh"
+# shellcheck disable=SC2034  # read by the sourced pve-select.sh
+dry_run=1; pve_scan_agents; dry_run=0
+[[ ! -e $fake/asked ]] || die 'a dry run queried Proxmox'
+PVE_NODES_DIR=$fake/none pve_scan_agents
+[[ -z $PVE_AGENT_IPS && ${#PVE_AGENTS[@]} == 0 ]] || die 'no CTs, no agents'
+PATH=$saved_path
+unset PVE_NODES_DIR dry_run
+
 pve_valid_optional_url() { [[ -z $1 || $1 =~ ^https?:// ]]; }
 export PVE_INTERACTIVE=true
 # A create run asks Router, then the container, in that order, offering the
