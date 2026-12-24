@@ -700,7 +700,7 @@ unchanged. No agent coordination API is added to the router.
 | Open WebUI chats with `deepseek-harness` run tools unattended (permission requests allowed once) as the agent, sharing its workspace and memory | Keep `deepseek-harness` admin-only or one group; `DSH_API_PERMISSIONS=reject`; the endpoint admits only the router and its bearer key |
 | OpenCode's web UI is one shared account; its tools can read the server password, Open Terminal and Honcho keys | `OPENCODE_ACCESS_CIDR` narrow, plain HTTP only on a trusted LAN or VPN; router and backend keys are out of the agent's reach |
 | Open WebUI chats with `opencode` run tools unattended (permission requests allowed once) in the shared workspace | Keep `opencode` admin-only or one group; `OPENCODE_API_PERMISSIONS=reject`; the endpoint admits only the router and its bearer key |
-| Open WebUI's one RAG key can assert any user's ID | The key stays server-side in Open WebUI; tools admin-only by default; grant the group `openwebui-users` only collections every user may read (§17.11) |
+| Open WebUI's one RAG key can assert any user's ID | The key stays server-side in Open WebUI; `RAG_WEBUI_ACCESS=keep` limits the tools to admins and those granted; grant the group `openwebui-users` only collections every user may read (§17.11) |
 | The "Save to my documents" button runs inside Open WebUI and reads its stored chats and files | Admin-managed code from this repository; sends only the clicking user's own files, to their own collection, and only when they pass the tools' access grants. No per-user size quota |
 | A model in an Open WebUI chat can save text to its user's RAG collection | It only adds, only there: no replace, delete or other collection; the tool's description limits it to what the user asks (§17.11) |
 | MQTT on 1883 authenticates without TLS | Trusted segment and source allowlist; `mqtts://` for untrusted networks; hcom encrypts payloads |
@@ -1355,7 +1355,7 @@ user's collection only; the "Save to my documents" button in Open WebUI does.
 The OSR installer offers it as `rag-mcp` and admits the agents selected in the
 same run; each agent provisioner takes `RAG_CT_ID` and connects its agent with
 a key of its own (`targets/rag-mcp/connect-agent.sh`). The provisioner registers the MCP tools in the router's Open WebUI,
-admin-only by default, and adds the button, which follows the same access. The router itself gains no RAG endpoint or key.
+for all users on a new install (`RAG_WEBUI_ACCESS`), and adds the button, which follows the same access. The router itself gains no RAG endpoint or key.
 `--reconfigure` (used by `tools/upgrade-all.sh`) builds the new release beside
 the running one, dumps the database, and rolls back everything unless an
 ingest, search, citation, MCP and isolation check passes. The monitoring target

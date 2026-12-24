@@ -41,6 +41,12 @@ not admitted yet. Unattended runs and upgrades change the list only when told:
 `RAG_CLIENT_IPS=auto` adds every agent CT found. An address alone gives no
 access; each agent also needs its key (see below).
 
+A new CT admits the network of its own `IP_CIDR` to the REST API (the OSR
+installer passes `API_ALLOW_CIDR` instead when it is set). Set
+`RAG_ADMIN_CIDRS` to choose other networks, or set it empty (`none` at the
+prompt) for the router only. The API still needs a key. A `--reconfigure` keeps
+the networks already admitted.
+
 The rules apply only while the Proxmox datacenter firewall is on; the
 provisioner says so when it is off.
 
@@ -52,9 +58,11 @@ provisioner says so when it is off.
   each request. The gateway derives a separate principal and private collection
   for each user. MCP sessions are bound to that user. The transport key must
   stay in Open WebUI; its holder can assert any user ID.
-- The tools (`OSR Knowledge`) are admin-only in Open WebUI at first.
-  Grant them in Admin Settings > External Tools, or run with
-  `RAG_WEBUI_ACCESS=all`. The choice is recorded for later upgrades.
+- Every Open WebUI user may use the tools (`OSR Knowledge`) on a new install.
+  `RAG_WEBUI_ACCESS=keep` leaves a new connection admin-only until you grant it
+  in Admin Settings > External Tools, and leaves an existing one as it is. The
+  choice is recorded for later upgrades. To open an existing admin-only install,
+  run `--reconfigure` once with `RAG_WEBUI_ACCESS=all`.
 - The first collection, `shared`, is readable by the `openwebui-users` group.
   Grant other shared collections to this group through the collection API.
   Upgrading a former shared `openwebui` client moves the first collection's

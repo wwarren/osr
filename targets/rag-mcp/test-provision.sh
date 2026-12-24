@@ -16,8 +16,14 @@ describe rag_dry_run
 out=$(plan RAG_CLIENT_IPS='192.0.2.82 192.0.2.83' RAG_ADMIN_CIDRS=192.0.2.0/28)
 assert_contains "a valid setup gets a plan" 'Would create RAG CT 288 at 192.0.2.88' "$out"
 assert_contains "the CT embeds by itself" "Qwen3-Embedding-0.6B on the CT's CPU" "$out"
-assert_contains "Open WebUI's tools start admin-only" 'admin-only until you grant it' "$out"
-assert_contains "or for all users when asked" 'all users, each with a private collection' "$(plan RAG_WEBUI_ACCESS=all)"
+assert_contains "every Open WebUI user gets the tools" 'all users, each with a private collection' "$out"
+assert_contains "or admins only when asked" 'admin-only until you grant it' "$(plan RAG_WEBUI_ACCESS=keep)"
+assert_contains "a new CT's REST API admits its own network" 'REST API admitted (8090)   router, 192.0.2.0/24' "$(plan)"
+assert_contains "a preset replaces it" 'REST API admitted (8090)   router, 198.51.100.0/24' "$(plan RAG_ADMIN_CIDRS=198.51.100.0/24)"
+assert_not_contains "and an empty one admits the router only" '192.0.2.0/24' "$(plan RAG_ADMIN_CIDRS= IP_CIDR=192.0.2.88/24 | grep 'REST API admitted')"
+assert_contains "a person is offered that network" '[192.0.2.0/24]' "$(plan PVE_INTERACTIVE=true PVE_CONFIRM=false <<< $'\n\n\n')"
+assert_contains "and can refuse it" 'REST API admitted (8090)   router
+' "$(plan PVE_INTERACTIVE=true PVE_CONFIRM=false RAG_CLIENT_IPS= <<< $'none\n')"
 for missing in CT_ID ROUTER_CT_ID ROUTER_IP IP_CIDR GATEWAY TEMPLATE STORAGE; do
   assert_fail "a missing $missing is not guessed" plan "$missing="
 done
@@ -51,6 +57,9 @@ printf '[OPTIONS]\nenable: 1\n\n[RULES]\n%s\nIN ACCEPT -source 192.0.2.60/32 -p 
 assert_eq "agents are read back" '192.0.2.82 192.0.2.83' "$(rag_fw_sources "$tmp/fw" osr-rag-client)"
 assert_eq "so are administrator networks" '192.0.2.0/28 198.51.100.7' "$(rag_fw_sources "$tmp/fw" osr-rag-admin)"
 assert_eq "and the router" 192.0.2.80 "$(rag_fw_sources "$tmp/fw" osr-rag-router)"
+
+assert_eq "a network is derived from an address" '192.0.2.0/24 10.1.0.0/16 198.51.100.64/26 192.0.2.9/32' \
+  "$(for a in 192.0.2.88/24 10.1.200.3/16 198.51.100.100/26 192.0.2.9/32; do rag_network "$a"; done | paste -sd' ' -)"
 
 describe rag_fw_update
 swap=$here/../pve-firewall-swap.pl
@@ -132,7 +141,10 @@ assert_not_contains "without compiled files" pycache "$(tar -tf "$FAKE/push-288-
 assert_ok "the router's staging directory is removed" grep -q '^exec 280 -- rm -rf -- /root/rag-integration-' "$FAKE/calls"
 check=$(grep -n -- '--check' "$FAKE/calls" | head -n1 | cut -d: -f1); made=$(grep -n '^create' "$FAKE/calls" | cut -d: -f1)
 assert_ok "Open WebUI's key is checked before a CT exists" test "$check" -lt "$made"
-assert_contains "the tools are admin-only" '--access=keep' "$(calls)"
+assert_contains "the tools are for all users" '--access=all' "$(calls)"
+assert_contains "the CT's network reaches the REST API" '-source 192.0.2.0/24 -p tcp -dport 8090' "$(cat "$FAKE/fw-at-start")"
+record=$(grep -n 'webui-access' "$FAKE/calls" | head -n1 | cut -d: -f1); registered=$(grep -n -- '--access=' "$FAKE/calls" | head -n1 | cut -d: -f1)
+assert_ok "the choice is recorded before Open WebUI is touched" test "$record" -lt "$registered"
 assert_ok "the router gets the button's code" cmp -s "$here/webui-save-action.py" "$FAKE/push-280-webui-save-action.py"
 first=$(sha256sum < "$FAKE/push-288-app.tar"); rm -f "$live"; touch "$FAKE/fail-token"
 run --

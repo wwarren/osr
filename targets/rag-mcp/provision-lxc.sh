@@ -33,6 +33,13 @@ rag_fw_update() {
   ' "$stage/firewall.seen" > "$stage/firewall.new" || return 2
   perl "$swap" "$file" "$stage/firewall.seen" "$stage/firewall.new" "$vmid" "$pve_etc"
 }
+# rag_network a.b.c.d/nn: the network that address is in.
+rag_network() {
+  local prefix=${1#*/} a b c d ip
+  IFS=. read -r a b c d <<< "${1%/*}"
+  ip=$(( (10#$a << 24 | 10#$b << 16 | 10#$c << 8 | 10#$d) & (0xffffffff << (32 - 10#$prefix)) ))
+  printf '%d.%d.%d.%d/%d\n' $(( ip >> 24 & 255 )) $(( ip >> 16 & 255 )) $(( ip >> 8 & 255 )) $(( ip & 255 )) "$((10#$prefix))"
+}
 # End RAG firewall helpers.
 source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
 usage() {
@@ -52,7 +59,9 @@ returns to the default):
   RAG_CLIENT_IPS         agent CT addresses admitted to the MCP gateway. "auto"
                          adds every agent CT in the cluster. Each agent also
                          needs a key: rag-clients issue, in the CT
-  RAG_ADMIN_CIDRS        networks admitted to the REST API (a.b.c.d/nn ...)
+  RAG_ADMIN_CIDRS        networks admitted to the REST API (a.b.c.d/nn ...). A
+                         new CT admits its own IP_CIDR network; set and empty
+                         admits only the router
   RAG_COLLECTION         the first collection (shared); Open WebUI may read it
   RAG_EMBEDDING_URL      another OpenAI-style embedding endpoint, http://host:port/v1,
                          instead of the CT's own; it must return 1024 dimensions.
@@ -60,10 +69,11 @@ returns to the default):
   RAG_EMBEDDING_MODEL    its model name
   RAG_EMBEDDING_API_KEY  its key, if it needs one
   RAG_URL_ALLOWLIST      hosts the url connector may read (any public host)
-  RAG_WEBUI_ACCESS       keep (default): the Open WebUI tools are admin-only
-                         until you grant them there. all: every Open WebUI user
-                         may use them. Each user sees a private collection of
-                         their own and those granted to openwebui-users.
+  RAG_WEBUI_ACCESS       all (default for a new CT): every Open WebUI user may
+                         use the tools. keep: a new connection is admin-only
+                         until you grant it there, an existing one is left as it
+                         is. Each user sees a private collection of their own
+                         and those granted to openwebui-users.
                          Whoever may use the tools may also save attached files
                          there with the "Save to my documents" button
   CORES, MEMORY_MB, SWAP_MB, ROOTFS_GB, BRIDGE, VLAN_TAG, NAMESERVER, ONBOOT,
@@ -103,6 +113,7 @@ ONBOOT=${ONBOOT:-1}
 CT_HOSTNAME=${CT_HOSTNAME:-osr-rag}
 OPENWEBUI_PORT=${OPENWEBUI_PORT:-8080}
 RAG_WEBUI_ACCESS=${RAG_WEBUI_ACCESS:-}
+[[ $mode != create ]] || RAG_WEBUI_ACCESS=${RAG_WEBUI_ACCESS:-all}
 PVE_ETC=${PVE_ETC:-/etc/pve}
 [[ $PVE_ETC == / ]] || PVE_ETC=${PVE_ETC%/}
 # Forwarded only when set here: a plain --reconfigure keeps the CT's values.
@@ -160,7 +171,12 @@ if [[ $mode == create ]]; then
     pve_offer RAG_CLIENT_IPS 'Agent CT IPs (space-separated)' "$PVE_AGENT_IPS" valid_ips 'Use IPv4 addresses separated by spaces, or none.'
   fi
   pve_note 'Documents are uploaded and administered through the REST API, from the CT itself or a network you name.'
-  [[ -n $admins_given ]] || pve_offer RAG_ADMIN_CIDRS 'Networks admitted to the REST API' '' valid_cidrs 'Use a.b.c.d/nn separated by spaces, or none.'
+  if [[ -z $admins_given ]]; then
+    # The new CT's own network: the router is admitted whatever is answered.
+    lan=''
+    ! pve_valid_cidr "$IP_CIDR" || lan=$(rag_network "$IP_CIDR")
+    pve_ask RAG_ADMIN_CIDRS 'Networks admitted to the REST API (none for the router only)' "$lan" valid_cidrs 'Use a.b.c.d/nn separated by spaces, or none.'
+  fi
 elif [[ -z $clients_given ]] && pve_asks; then
   # Asked only when the cluster has an agent CT that is not admitted yet.
   pve_scan_agents
@@ -220,9 +236,7 @@ done
 
 # --- Plan -----------------------------------------------------------------------
 kept() { if [[ $mode == reconfigure && -z ${!1+set} ]]; then echo 'kept from the CT'; else printf '%s\n' "${!1:-$2}"; fi; }
-if [[ -n $RAG_WEBUI_ACCESS ]]; then access_label=$RAG_WEBUI_ACCESS
-elif [[ $mode == create ]]; then access_label=keep
-else access_label='the recorded choice'; fi
+access_label=${RAG_WEBUI_ACCESS:-the recorded choice}
 [[ $access_label != keep ]] || access_label=$([[ $mode == create ]] && echo 'admin-only until you grant it in Open WebUI' || echo 'left as it is set in Open WebUI')
 [[ $access_label != all ]] || access_label='all users, each with a private collection beside the shared ones'
 pve_summary "RAG: $mode"
@@ -356,6 +370,9 @@ if [[ -n $embedding_key ]]; then
   pct push "$CT_ID" "$stage/embedding-key" "$deploy/embedding-key" --perms 0600
 fi
 pct exec "$CT_ID" -- env "RAG_ROTATE_KEYS=$rotate_keys" "${kept_env[@]}" bash "$deploy/install-target.sh"
+# Recorded before Open WebUI is touched: a rerun after a failure there keeps it.
+pct exec "$CT_ID" -- sh -c 'umask 022; printf "%s\n" "$1" > /etc/osr-rag/webui-access' sh "$RAG_WEBUI_ACCESS" ||
+  printf 'Could not record RAG_WEBUI_ACCESS=%s in CT %s; give it again on the next reconfigure.\n' "$RAG_WEBUI_ACCESS" "$CT_ID" >&2
 
 # --- Open WebUI -----------------------------------------------------------------------
 webui_failed() {
@@ -375,8 +392,6 @@ pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/integrate-webui.py" "--access
   (( $? == 3 )) || webui_failed 'Open WebUI did not take the connection.'
   button_missing=true
 }
-pct exec "$CT_ID" -- sh -c 'umask 022; printf "%s\n" "$1" > /etc/osr-rag/webui-access' sh "$RAG_WEBUI_ACCESS" ||
-  printf 'Could not record RAG_WEBUI_ACCESS=%s in CT %s; give it again on the next reconfigure.\n' "$RAG_WEBUI_ACCESS" "$CT_ID" >&2
 
 # Read by tools/upgrade-all.sh: the router this CT belongs to.
 pct exec "$CT_ID" -- sh -c 'umask 022; printf "ROUTER_URL=http://%s\n" "$1" > /etc/osr-rag/provision' sh "$ROUTER_IP" || true

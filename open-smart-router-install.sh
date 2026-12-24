@@ -2947,6 +2947,10 @@ run_target_provisioner() {
       # the RAG CT issue it a key and configures its MCP client.
       if [[ "$name" == rag-mcp ]]; then
         export ROUTER_IP="$router_ip" RAG_CLIENT_IPS="${client_ips:-${RAG_CLIENT_IPS:-}}"
+        # The REST API admits the API access range; without one, the
+        # provisioner admits the RAG CT's own network.
+        [[ -n ${RAG_ADMIN_CIDRS+set} ]] || ! valid_cidr "${API_ALLOW_CIDR:-}" ||
+          export RAG_ADMIN_CIDRS="$API_ALLOW_CIDR"
         [[ -z ${RAG_MCP_MEMORY_MB:-} ]] || export MEMORY_MB="$RAG_MCP_MEMORY_MB"
         [[ -z ${RAG_MCP_ROOTFS_GB:-} ]] || export ROOTFS_GB="$RAG_MCP_ROOTFS_GB"
       fi

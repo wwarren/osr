@@ -174,6 +174,8 @@ printf 'prompt-env %s|%s|%s\n' "${PVE_ACCEPT_DEFAULTS:-}" "${PVE_CONFIRM:-}" "${
   printf 'embedding-env %s|%s|%s\n' "${HONCHO_EMBEDDING_MODEL:-}" "${HONCHO_EMBEDDING_DIMENSIONS:-}" "${HONCHO_EMBEDDING_BASE_URL:-}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != rag-mcp ]] ||
   printf 'rag-env %s|%s|%s\n' "${ROUTER_IP:-}" "${RAG_CLIENT_IPS:-}" "${MEMORY_MB:-}" >> "$MOCK_LOG"
+[[ $(basename "$(dirname "$0")") != rag-mcp ]] ||
+  printf 'rag-admins %s\n' "${RAG_ADMIN_CIDRS-unset}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != honcho ]] ||
   printf 'router-ip %s\n' "${ROUTER_IP:-}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != honcho ]] ||
@@ -2621,6 +2623,14 @@ assert_contains "RAG reuses the Debian 13 template and gets the admin key" \
   "provision rag-mcp|923|192.0.2.103/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent's address and its own memory" \
   "rag-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|12288" "$(mock_calls)"
+assert_contains "without an access range the provisioner chooses the REST networks" "rag-admins unset" "$(mock_calls)"
+mock_reset_log
+API_ALLOW_CIDR=198.51.100.0/24 run_target_provisioner rag-mcp
+assert_contains "the access range reaches the REST API" "rag-admins 198.51.100.0/24" "$(mock_calls)"
+mock_reset_log
+RAG_ADMIN_CIDRS='' API_ALLOW_CIDR=198.51.100.0/24 run_target_provisioner rag-mcp
+assert_contains "unless networks were given, even none" "rag-admins " "$(mock_calls)"
+assert_not_contains "which the range does not replace" "rag-admins 198" "$(mock_calls)"
 mock_reset_log
 HONCHO_CONTEXT_TOKENS=32768 run_target_provisioner honcho
 assert_contains "a chosen Honcho window is passed" "context-env ||||32768|" "$(mock_calls)"
