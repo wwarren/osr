@@ -191,9 +191,10 @@ api_state_ok() {
   fi
 }
 node_ok() {
-  # dsh 0.3 asks for Node.js ^24.22.3 (or a newer major).
+  # dsh 0.3 runs on 24.22.3; below 24.24.0 / 26.15.1 Node.js lacks the December
+  # 2026 security fixes.
   command -v node >/dev/null 2>&1 &&
-    node -e 'const [a,b,c]=process.versions.node.split(".").map(Number); process.exit(a>24 || a===24 && (b>22 || b===22 && c>=3) ? 0 : 1)'
+    node -e 'const [a,b,c]=process.versions.node.split(".").map(Number); process.exit(a>26 || a===26 && (b>15 || b===15 && c>=1) || a===24 && b>=24 ? 0 : 1)'
 }
 # nodesource_repo KEYRING LIST: NodeSource's signing key and apt source, both
 # world-readable. This script runs under umask 077, and apt on Debian 13 checks
@@ -322,7 +323,10 @@ installed=false
 
 # unchanged VERSION: true (and says so) when a completed run installed this
 # exact record and the service is healthy, so there is nothing to do.
+node_replaced=false
 unchanged() {
+  # The service must be restarted on another Node, so that is never "nothing to do".
+  if $node_replaced || ! node_ok; then return 1; fi
   [[ -n $previous_record && $previous_version == "$1" ]] || return 1
   [[ $(settings_record "$1" "$router_key_sha" "$honcho_key_sha" "$files_sha") == "$previous_record" ]] || return 1
   healthy && api_state_ok || return 1
@@ -331,18 +335,22 @@ unchanged() {
 if [[ $VERSION != latest ]] && unchanged "$VERSION"; then exit 0; fi
 
 export DEBIAN_FRONTEND=noninteractive
-nodesource_readable /usr/share/keyrings/nodesource.gpg /etc/apt/sources.list.d/nodesource.list
+# Overridable for the tests only.
+nodesource_key=${DSH_NODESOURCE_KEYRING:-/usr/share/keyrings/nodesource.gpg}
+nodesource_list=${DSH_NODESOURCE_LIST:-/etc/apt/sources.list.d/nodesource.list}
+nodesource_readable "$nodesource_key" "$nodesource_list"
 if ! node_ok || ! command -v curl >/dev/null 2>&1; then
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl gnupg
 fi
 if ! node_ok; then
+  node_replaced=true
   note 'Installing Node.js 24 from the NodeSource signed apt repository.'
-  nodesource_repo /usr/share/keyrings/nodesource.gpg /etc/apt/sources.list.d/nodesource.list
+  nodesource_repo "$nodesource_key" "$nodesource_list"
   apt-get update
   apt-get install -y --no-install-recommends nodejs
 fi
-node_ok || die 'DeepSeek Harness requires Node.js 24.22.3 or newer.'
+node_ok || die 'DeepSeek Harness requires Node.js 24.24.0 (or 26.15.1) or newer.'
 command -v npm >/dev/null || die 'npm was not installed with Node.js.'
 if [[ $API == true ]] && ! command -v python3 >/dev/null 2>&1; then
   apt-get update

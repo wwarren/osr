@@ -101,7 +101,9 @@ port=$(< "$fake/port")
 # --- stubs -----------------------------------------------------------------
 stub() { printf '#!/usr/bin/env bash\necho "%s $*" >> "$FAKE_LOG"\n%s\n' "$1" "$2" > "$bin/$1"; chmod +x "$bin/$1"; }
 stub id 'if [[ ${1:-} == -u ]]; then echo 0; fi; exit 0'
-for name in apt-get useradd gpg chown; do stub "$name" 'exit 0'; done
+stub gpg 'cat > /dev/null; while (( $# )); do [[ $1 != -o ]] || : > "$2"; shift; done'
+for name in useradd chown; do stub "$name" 'exit 0'; done
+stub apt-get '[[ " $* " != *" nodejs "* ]] || rm -f "$FAKE_DIR/old-node"; exit 0'
 stub sleep 'exit 0'
 stub install 'a=(); while (( $# )); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
 stub runuser 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"'
@@ -162,16 +164,18 @@ case $1 in
       "if (fs.existsSync(process.env.FAKE_DIR + \"/dump-fail\")) { console.error(\"patch rejected\"); process.exit(1); }" \
       "console.log(\"- id: llm-pi-ai\");" > "$pkg/lib/bin.js" ;;
 esac'
-# node: the real one, except that the version check passes (CI may run 22).
+# node: the real one, except that the version check passes (CI may run 22)
+# unless $FAKE_DIR/old-node exists; installing nodejs removes that.
 cat > "$bin/node" <<STUB
 #!/usr/bin/env bash
-if [[ \$1 == -e && \$2 == *process.versions.node* ]]; then exit 0; fi
+if [[ \$1 == -e && \$2 == *process.versions.node* ]]; then [[ ! -e \$FAKE_DIR/old-node ]]; exit; fi
 exec "$real_node" "\$@"
 STUB
 chmod +x "$bin/node"
 export PATH="$bin:$PATH"
 
 # --- the tree --------------------------------------------------------------
+export DSH_NODESOURCE_KEYRING=$tmp/apt/nodesource.gpg DSH_NODESOURCE_LIST=$tmp/apt/nodesource.list
 export DSH_ETC_DIR=$tmp/etc DSH_OPT_DIR=$tmp/opt DSH_STATE_DIR=$tmp/state
 export DSH_ROLLBACK_DIR=$tmp/target/rollback DSH_UNIT_DIR=$tmp/units
 export DSH_API_LIB=$tmp/lib/deepseek-harness-api.py
@@ -250,6 +254,12 @@ assert_ok "a rerun with the same settings succeeds" install_run
 assert_contains "and says there is nothing to do" "nothing to do" "$out"
 assert_not_contains "without npm" "npm install" "$(calls)"
 assert_not_contains "or a restart" "systemctl restart" "$(calls)"
+push_deploy; touch "$fake/old-node"
+assert_ok "unchanged, but on a Node without the security fixes" install_run
+assert_not_contains "is not nothing to do" "nothing to do" "$out"
+assert_contains "Node is upgraded" "apt-get install -y --no-install-recommends nodejs" "$(calls)"
+assert_contains "and the service restarted on it" "systemctl restart deepseek-harness.service" "$(calls)"
+assert_eq "with the same release" "$first_release" "$(link)"
 
 describe install_reconfigure
 push_deploy
@@ -402,7 +412,7 @@ assert_eq "before apt runs, a root-only keyring left behind is made readable" 64
 assert_eq "and its source list" 644 "$(stat -c %a "$ns/sources/nodesource.list")"
 assert_ok "a missing one is no error" test ! -e "$ns/keyrings/missing.gpg"
 assert_ok "the installer does that before its first apt-get update" \
-  awk '/^nodesource_readable \/usr\/share\/keyrings\/nodesource.gpg/{r=NR} /^  apt-get update$/ && !u{u=NR} END{exit !(r && u && r < u)}' "$script"
+  awk '/^nodesource_readable "\$nodesource_key"/{r=NR} /^  apt-get update$/ && !u{u=NR} END{exit !(r && u && r < u)}' "$script"
 printf '#!/bin/sh\nexit 22\n' > "$ns/bin/curl"
 assert_fail "a failed key download fails" env PATH="$ns/bin:$PATH" bash -c "$(declare -f nodesource_repo); set -Eeuo pipefail; nodesource_repo '$ns/k2/nodesource.gpg' '$ns/s2/nodesource.list'"
 rm -rf -- "$ns"

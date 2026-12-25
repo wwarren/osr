@@ -39,7 +39,7 @@ the broker. With the [Open Terminal target](../open-terminal/README.md),
 | brax.me `install.sh` | [Official docs](https://docs.openclaw.ai/install) | This target |
 |---|---|---|
 | nvm v0.42.0 (`curl … \| bash`) | NodeSource, or nvm when present | nvm v0.42.0, SHA-256-checked (`NVM_INSTALLER_SHA256`), as `openclaw`, `PROFILE=/dev/null` |
-| `nvm install 24` | Node 24.16+ or 26.1+; 24.22.1+/26.12.1+ strongly recommended | `nvm install 24` (`OPENCLAW_NODE_VERSION`), then checked against the stricter security floor |
+| `nvm install 24` | Node 24.16+ or 26.1+; 24.24.0+/26.15.1+ strongly recommended | `nvm install 24` (`OPENCLAW_NODE_VERSION`), then checked against the stricter security floor |
 | `npm install -g openclaw` | Supported; npm 11.16+ and 12 need `--allow-scripts=openclaw` | `npm install -g openclaw@latest` (`OPENCLAW_VERSION` pins), with that flag when supported |
 | No onboarding | Onboarding unless `--no-onboard` | `openclaw setup --baseline`, then `openclaw config set` |
 | Installs Ollama | Not part of OpenClaw | **Left out**: the router's pool serves the agent |
@@ -112,7 +112,7 @@ the same agent).
 | `OPENCLAW_CONTEXT_LENGTH` | `auto` | `auto`: each provider model's `contextWindow` is what its server serves (65536 where unreported); a model must serve 32768. A number (≥ 32768) pins every model's `contextWindow` |
 | `OPENCLAW_MAX_TOKENS` | `8192` | `maxTokens` per model, at most half the context |
 | `OPENCLAW_VERSION` | `latest` | npm dist-tag or exact release (enforced on every run; the installed one is reported) |
-| `OPENCLAW_NODE_VERSION` | `24` | `24`, `26` or exact `24.x.y`/`26.x.y`; below 24.22.1 / 26.12.1 is refused; a change reinstalls OpenClaw |
+| `OPENCLAW_NODE_VERSION` | `24` | `24`, `26` or exact `24.x.y`/`26.x.y`; below 24.24.0 / 26.15.1 is refused; a change reinstalls OpenClaw |
 | `NVM_VERSION` / `NVM_INSTALLER_SHA256` | `v0.42.0` / its known hash | Another `NVM_VERSION` has no default hash: set one or it is reported unchecked |
 | `OPENWEBUI` | `true` | `false`: no chat endpoint, registration or token; the Gateway still runs for CLI, Control UI and channels |
 | `OPENCLAW_DASHBOARD` | `true` | Control UI on every CT IPv4 address; with neither this nor Open WebUI the Gateway binds loopback only |
@@ -237,7 +237,7 @@ previous list. Direct picks skip the tool and context checks.
 |---|---|
 | "rejected the API key … --reconfigure" | The router key was rotated: `provision-lxc.sh --reconfigure` |
 | "SHA-256 … not NVM_INSTALLER_SHA256" | The nvm installer changed, or `NVM_VERSION` changed without its hash; check it, then set `NVM_INSTALLER_SHA256` |
-| "below this target's security floor" | Node is below 24.22.1 / 26.12.1: set a newer `OPENCLAW_NODE_VERSION` |
+| "below this target's security floor" | Node is below 24.24.0 / 26.15.1. A rerun replaces an installed one; an exact `OPENCLAW_NODE_VERSION` must be newer |
 | `model server … is unreachable; skipping it` in `journalctl -u openclaw-direct` | Not yet admitted (`--reconfigure`), down, or blocked by the model host's firewall |
 | "does not offer OPENCLAW_MODEL" | Every server for it lacks tools or reports less than `OPENCLAW_CONTEXT_LENGTH` (32768 with `auto`); check `/routing/inventory` |
 | OpenClaw still uses 65536 after a server was raised | Reconfigure the CT: windows are read at each configuration. With a pinned number, use `OPENCLAW_CONTEXT_LENGTH=auto` |

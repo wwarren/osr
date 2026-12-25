@@ -233,7 +233,9 @@ version_of() {
   grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' | head -n 1 || true
 }
 
-# node_supported VERSION: this target's security floor, per the official docs.
+# node_supported VERSION: this target's security floor: the December 2026 Node.js
+# security releases, as `openclaw doctor` asks for. An installed Node below it is
+# replaced on the next run.
 node_supported() {
   python3 - "$1" <<'PY'
 import re, sys
@@ -241,7 +243,7 @@ m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
 if not m:
     sys.exit(1)
 v = tuple(int(x) for x in m.groups())
-sys.exit(0 if (24, 22, 1) <= v < (25, 0, 0) or v >= (26, 12, 1) else 1)
+sys.exit(0 if (24, 24, 0) <= v < (25, 0, 0) or v >= (26, 15, 1) else 1)
 PY
 }
 
@@ -433,7 +435,7 @@ KINDI_CLIENT_TIMEOUT_SECONDS=$((KINDI_READ_TIMEOUT_SECONDS * 2 + OPENCLAW_MAX_TO
   die 'OPENCLAW_NODE_VERSION must be 24 or 26, or an exact 24.x.y or 26.x.y (OpenClaw supports no other Node line).'
 if [[ $OPENCLAW_NODE_VERSION == *.* ]]; then
   node_supported "$OPENCLAW_NODE_VERSION" ||
-    die "Node $OPENCLAW_NODE_VERSION is below this target's security floor (24.22.1 on the 24 line, 26.12.1 on 26)."
+    die "Node $OPENCLAW_NODE_VERSION is below this target's security floor (24.24.0 on the 24 line, 26.15.1 on 26)."
 fi
 [[ $NVM_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'NVM_VERSION must be an nvm release tag such as v0.42.0.'
 [[ -z $NVM_INSTALLER_SHA256 || $NVM_INSTALLER_SHA256 =~ ^[0-9a-f]{64}$ ]] ||
@@ -724,7 +726,7 @@ fi
 providers_sha256=pending
 if [[ -x $OC_BIN && -f $OC_ETC/settings ]] &&
    { ! exact_version "$OPENCLAW_VERSION" || [[ $(installed_openclaw) == "$OPENCLAW_VERSION" ]]; } &&
-   [[ -n $(installed_openclaw) ]] &&
+   [[ -n $(installed_openclaw) ]] && node_supported "$(installed_node)" &&
    systemctl is-active --quiet "$DIRECT_UNIT" && direct_healthy; then
   build_providers "$stage/providers.json"
   providers_sha256=$(sha256sum "$stage/providers.json" | cut -d' ' -f1)
@@ -759,10 +761,18 @@ need_nvm=0 need_node=0 need_openclaw=0
 [[ -s $NVM_DIR/nvm.sh ]] || need_nvm=1
 if [[ -z $node_now ]] || ! node_supported "$node_now" || ! node_spec_matches "$node_now" "$OPENCLAW_NODE_VERSION"; then
   need_node=1
+  [[ -z $node_now ]] || node_supported "$node_now" ||
+    note "Node $node_now is below this target's security floor; installing the newest $OPENCLAW_NODE_VERSION."
 fi
 if (( need_node )) || [[ ! -x $OC_BIN ]] || [[ -z $(installed_openclaw) ]] ||
    { exact_version "$OPENCLAW_VERSION" && [[ $(installed_openclaw) != "$OPENCLAW_VERSION" ]]; }; then
   need_openclaw=1
+fi
+# Global packages belong to one Node, so another Node needs OpenClaw again. With
+# a dist-tag that is the installed release, not whatever the tag names today.
+openclaw_spec=$OPENCLAW_VERSION
+if ! exact_version "$openclaw_spec" && exact_version "$(installed_openclaw)"; then
+  openclaw_spec=$(installed_openclaw)
 fi
 if (( need_nvm || need_node || need_openclaw )); then
   install -d -m 0755 "$stage/installer"
@@ -807,7 +817,7 @@ RUNTIME
   # The unprivileged account must reach the installer, but not list the
   # stage (which holds the router key, mode 0600).
   chmod 0711 "$stage"
-  note "Installing for $OC_USER:$( (( need_nvm )) && printf ' nvm %s,' "$NVM_VERSION")$( (( need_node )) && printf ' Node %s,' "$OPENCLAW_NODE_VERSION") openclaw@$OPENCLAW_VERSION."
+  note "Installing for $OC_USER:$( (( need_nvm )) && printf ' nvm %s,' "$NVM_VERSION")$( (( need_node )) && printf ' Node %s,' "$OPENCLAW_NODE_VERSION") openclaw@$openclaw_spec."
   # Another release of an installed OpenClaw: its files must not change under
   # a running Gateway, and doctor needs the state to itself.
   oc_before=$(installed_openclaw)
@@ -822,7 +832,7 @@ RUNTIME
   # run_as_oc starts it in the agent home; every path it gets is absolute.
   ( run_as_oc env NEED_NVM="$need_nvm" NEED_NODE="$need_node" NEED_OPENCLAW="$need_openclaw" \
       NVM_INSTALLER="$stage/installer/nvm-install.sh" NODE_SPEC="$OPENCLAW_NODE_VERSION" \
-      OPENCLAW_SPEC="$OPENCLAW_VERSION" bash "$stage/installer/runtime.sh" {install_lock_fd}>&- )
+      OPENCLAW_SPEC="$openclaw_spec" bash "$stage/installer/runtime.sh" {install_lock_fd}>&- )
   chmod 0700 "$stage"
   # Stable paths for the unit and for root: links into nvm's default Node.
   node_path=$(run_as_oc bash -c '. "$NVM_DIR/nvm.sh" --no-use; nvm which default' 2>/dev/null | tail -n 1)
@@ -835,7 +845,7 @@ RUNTIME
 fi
 node_now=$(installed_node)
 [[ -n $node_now ]] && node_supported "$node_now" ||
-  die "Node ${node_now:-(none)} is below this target's security floor (>=24.22.1 <25 or >=26.12.1)."
+  die "Node ${node_now:-(none)} is below this target's security floor (>=24.24.0 <25 or >=26.15.1)."
 [[ -x $OC_BIN && -n $(installed_openclaw) ]] || die "openclaw is not runnable at $OC_BIN."
 if exact_version "$OPENCLAW_VERSION" && [[ $(installed_openclaw) != "$OPENCLAW_VERSION" ]]; then
   die "OpenClaw $(installed_openclaw) is installed, not OPENCLAW_VERSION $OPENCLAW_VERSION."

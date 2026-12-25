@@ -67,7 +67,7 @@ msg=$(ROUTER_URL=http://router:8000 OPENCLAW_CONTEXT_LENGTH=8192 bash "$deploy_d
 [[ $msg == *'at least 32768'* ]] || fail "context refusal does not explain the minimum: $msg"
 msg=$(ROUTER_URL=http://router:8000 OPENCLAW_NODE_VERSION=24.20.0 bash "$deploy_dry/install-target.sh" --dry-run 2>&1 || true)
 [[ $msg == *"below this target's security floor"* ]] || fail "old Node refusal: $msg"
-dry ROUTER_URL=http://router:8000 OPENCLAW_NODE_VERSION=26.12.1 OPENCLAW_VERSION=beta >/dev/null || fail 'Node 26.12.1 or beta refused'
+dry ROUTER_URL=http://router:8000 OPENCLAW_NODE_VERSION=26.15.1 OPENCLAW_VERSION=beta >/dev/null || fail 'Node 26.15.1 or beta refused'
 rm "$deploy_dry/direct-dispatch.py"
 msg=$(dry ROUTER_URL=http://router:8000 2>&1 || true)
 [[ $msg == *'Missing the OpenClaw units or direct dispatcher'* ]] || fail "missing dispatcher: $msg"
@@ -105,16 +105,16 @@ pass 'the .env editor sets, removes and keeps lines'
 
 [[ $(printf 'v24.22.1\n' | version_of) == 24.22.1 && $(printf 'OpenClaw 2026.10.10-beta.5 (abc)\n' | version_of) == 2026.10.10-beta.5 ]] ||
   fail version_of
-for good in 24.22.1 24.30.0 26.12.1 27.0.0; do node_supported "$good" || fail "Node $good refused"; done
-for bad in 24.22.0 24.16.0 25.1.0 26.12.0 22.20.0 v24.22.1 24; do
+for good in 24.24.0 24.30.0 26.15.1 27.0.0; do node_supported "$good" || fail "Node $good refused"; done
+for bad in 24.23.9 24.22.2 25.1.0 26.15.0 22.24.0 v24.22.1 24; do
   if node_supported "$bad"; then fail "Node $bad accepted"; fi
 done
-node_spec_matches 24.30.0 24 && node_spec_matches 26.12.1 26.12.1 || fail 'node_spec_matches'
-if node_spec_matches 26.12.1 24 || node_spec_matches 24.30.0 24.22.1; then fail 'node_spec_matches accepted another Node'; fi
+node_spec_matches 24.30.0 24 && node_spec_matches 26.15.1 26.15.1 || fail 'node_spec_matches'
+if node_spec_matches 26.15.1 24 || node_spec_matches 24.30.0 24.22.1; then fail 'node_spec_matches accepted another Node'; fi
 exact_version 2026.10.9 && exact_version 2026.10.10-beta.5 || fail 'exact_version'
 if exact_version latest || exact_version beta; then fail 'a dist-tag is not an exact version'; fi
 [[ $(origins_json 18789 192.0.2.83 10.0.0.9) == '["http://192.0.2.83:18789","http://10.0.0.9:18789"]' ]] || fail origins_json
-pass 'versions: target security floor (>=24.22.1 <25 or >=26.12.1), Node line pins, exact npm versions, Control UI origins'
+pass 'versions: target security floor (>=24.24.0 <25 or >=26.15.1), Node line pins, exact npm versions, Control UI origins'
 
 printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"fast"}]}' > "$tmp_root/osr.json"
 printf '{"data":[{"id":"tool-model","owned_by":"strata-a"}]}' > "$tmp_root/strata.json"
@@ -266,7 +266,7 @@ mkdir -p "$NVM_DIR"
 cat > "$NVM_DIR/nvm.sh" <<'NVMSH'
 nvm() {
   echo "nvm $*" >> "$FAKE_LOG"
-  local version=${FAKE_NODE_VERSION:-24.22.1} dir
+  local version=${FAKE_NODE_VERSION:-24.24.0} dir
   dir=$NVM_DIR/versions/node/v$version/bin
   case $1 in
     install)
@@ -501,7 +501,7 @@ grep -q '^nvm install 24$' "$log" && grep -q '^nvm alias default 24$' "$log" || 
 grep -q '^npm install -g --no-fund --no-audit openclaw@latest$' "$log" || fail 'openclaw was not installed with npm -g'
 grep -q '^openclaw setup --baseline$' "$log" || fail 'the first config was not created with setup --baseline'
 for tool in node npm openclaw; do
-  [[ -L $home/.local/bin/$tool && $(readlink "$home/.local/bin/$tool") == "$home/.nvm/versions/node/v24.22.1/bin/$tool" ]] ||
+  [[ -L $home/.local/bin/$tool && $(readlink "$home/.local/bin/$tool") == "$home/.nvm/versions/node/v24.24.0/bin/$tool" ]] ||
     fail "$tool is not linked into nvm's default Node"
 done
 [[ $(kv gateway.mode "$config") == local && $(kv gateway.port "$config") == 18789 && $(kv gateway.bind "$config") == lan ]] ||
@@ -687,11 +687,26 @@ out=$(guest FAKE_NODE_VERSION=24.20.0) && fail 'an unsupported Node was accepted
 reset_tree; push_key
 guest >/dev/null || fail 'setup for the Node change'
 : > "$log"
-out=$(guest OPENCLAW_NODE_VERSION=26 FAKE_NODE_VERSION=26.12.1) || fail "Node 26: $out"
+out=$(guest OPENCLAW_NODE_VERSION=26 FAKE_NODE_VERSION=26.15.1) || fail "Node 26: $out"
 grep -q '^nvm install 26$' "$log" && grep -q '^npm install -g' "$log" || fail 'Node 26 did not get its own OpenClaw'
 grep -q '^nvm-install' "$log" && fail 'nvm was reinstalled'
-[[ $(readlink "$home/.local/bin/openclaw") == "$home/.nvm/versions/node/v26.12.1/bin/openclaw" ]] || fail 'links do not follow the new Node'
+[[ $(readlink "$home/.local/bin/openclaw") == "$home/.nvm/versions/node/v26.15.1/bin/openclaw" ]] || fail 'links do not follow the new Node'
 pass "a Node below the target's security floor is refused; switching the Node line reinstalls OpenClaw for it"
+
+# A CT whose Node fell below the floor since: healthy and unchanged is not enough.
+reset_tree; push_key
+guest OPENCLAW_VERSION=2026.9.36 >/dev/null || fail 'setup for an outdated Node'
+guest >/dev/null || fail 'setup: following latest again'
+old=$home/.nvm/versions/node/v24.24.0; mv "$old" "${old%24.24.0}24.22.2"
+printf '#!/usr/bin/env bash\necho v24.22.2\n' > "${old%24.24.0}24.22.2/bin/node"
+for tool in node npm openclaw; do ln -sfn "${old%24.24.0}24.22.2/bin/$tool" "$home/.local/bin/$tool"; done
+: > "$log"
+out=$(guest FAKE_NODE_VERSION=24.24.1) || fail "outdated Node: $out"
+[[ $out == *"Node 24.22.2 is below this target's security floor; installing"* && $out != *'nothing to do'* ]] || fail "outdated Node message: $out"
+[[ $(readlink "$home/.local/bin/node") == */v24.24.1/bin/node ]] || fail 'the outdated Node is still used'
+grep -q '^npm install -g .*openclaw@2026.9.36$' "$log" || fail 'replacing Node changed the OpenClaw release'
+grep -q '^systemctl restart openclaw-gateway.service' "$log" || fail 'the Gateway still runs on the old Node'
+pass 'an installed Node that fell below the floor is replaced, with the same OpenClaw release, and the Gateway restarted'
 
 # 16. Direct targets: one provider each; a removed one is unset; one that is down keeps its models.
 reset_tree; push_key

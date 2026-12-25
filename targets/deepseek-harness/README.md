@@ -51,7 +51,7 @@ An existing CT keeps its recorded number until reconfigured with
   provisioner keeps one rule there (`# osr-deepseek-harness-router`);
   `DSH_ROUTER_FIREWALL=false` leaves it to you.
 
-The guest installs Node.js 24.22.3+ (NodeSource's signed Node 24 repository if
+The guest installs Node.js 24.24.0+ (NodeSource's signed Node 24 repository if
 missing), then the official `@deepseek-ai/dsh` npm package as the unprivileged
 `deepseek-harness` account. No DeepSeek API subscription is needed.
 
@@ -61,7 +61,7 @@ the target installs `0.3.0-rc.4` (npm `latest` on 2026-12-21) unless
 --dump-config`), a headless chat through the OSR provider (system role,
 `max_tokens`, bearer key), the Web UI's start, the Honcho and Open Terminal
 MCP connections, and a chat with a tool call through the OpenAI-compatible
-endpoint, all with stand-in servers. It needs Node.js 24.22.3 or newer, which
+endpoint, all with stand-in servers. It needs Node.js 24.24.0 or newer, which
 the installer brings. Move the pin only after testing. `DSH_VERSION=latest` resolves npm `latest` on each run and records the
 exact version.
 
