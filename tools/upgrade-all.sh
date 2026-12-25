@@ -78,8 +78,9 @@ token; without it Open Terminal is still upgraded and its access is left alone.
 
 Before the plan it lists, for every CT it will upgrade, the version installed
 there now, the release pinned here (tested with this repository) and the
-newest upstream release (looked up on GitHub, PyPI or npm). On a terminal,
-each component in the version table asks before its upgrade: the pin (p,
+newest upstream release (looked up on GitHub, PyPI or npm), and whether the
+CT is up to date. On a terminal, each component in the version table shows
+that again and asks before its upgrade: the pin (p,
 the answer for --yes), the latest upstream (l, when offered), or keep what
 is installed (k), which skips every CT of that component in this run (--skip
 does that unattended). Components without a repository pin ask whether to
@@ -1389,12 +1390,13 @@ version_newer() {
 # Kinds: pypi NAME; gh-release OWNER/REPO [PREFIX] (the highest vX.Y.Z release
 # that is not a pre-release, else the newest release; PREFIX is what its tags
 # carry before the version); gh-tag-commit OWNER/REPO (that,
-# and the commit its tag names, which the installer checks); gh-branch
+# and the commit its tag names, which the installer checks); gh-latest
+# OWNER/REPO (the release GitHub marks latest, and its commit); gh-branch
 # OWNER/REPO BRANCH (the branch's tip commit); npm PACKAGE (its latest tag).
 declare -A UPSTREAM=(
     [open-webui]='pypi open-webui'
     [ollama]='gh-release ollama/ollama'
-    [llamacpp]='gh-release ggml-org/llama.cpp'
+    [llamacpp]='gh-latest ggml-org/llama.cpp'   # its nightly pre-releases crowd vX.Y.Z out of the list
     [comfyui]='gh-tag-commit Comfy-Org/ComfyUI'
     [open-terminal]='gh-tag-commit open-webui/open-terminal'
     [strata]='gh-branch Niko1221/Strata main'
@@ -1415,7 +1417,7 @@ declare -A UPSTREAM_UNPINNED=(
     [basalt]='follows the tip of main (github.com/jesdga95/basalt)'
     [basalt-ada]='follows the tip of main (github.com/KurrynDev13/Basalt-Ada)'
     [maya]='follows its newest vX.Y.Z tag (github.com/mw00/project-maya)'
-    [openclaw]='follows npm latest (openclaw)'
+    [openclaw]='npm latest at install; kept on upgrade (openclaw update moves it)'
     [rag-mcp]="this repository's own service (services/rag)"
     [gitea]="the community script's newest at install; kept on upgrade"
     [mattermost]="the community script's newest at install; kept on upgrade"
@@ -1429,6 +1431,18 @@ declare -A UPSTREAM_SHOWN=(
     [hcom]='gh-release aannoo/hcom'
     [monitoring]='gh-release prometheus/prometheus'
     [circuitbreaker]='gh-release BlkLeg/CircuitBreaker'
+)
+# Where the newest release of a component without a pin here is looked up, so
+# its question can say whether the CT is behind (same kinds as UPSTREAM; also
+# gh-tag OWNER/REPO, the highest vX.Y.Z tag).
+declare -A UPSTREAM_FOLLOWED=(
+    [basalt]='gh-branch jesdga95/basalt main'
+    [basalt-ada]='gh-branch KurrynDev13/Basalt-Ada main'
+    [maya]='gh-tag mw00/project-maya'
+    [openclaw]='npm openclaw'
+    [gitea]='gh-tag go-gitea/gitea'   # its release list is over 10 MB
+    [mattermost]='gh-release mattermost/mattermost'
+    [hermes]='gh-latest NousResearch/hermes-agent'
 )
 GITHUB_API=https://api.github.com
 UPSTREAM_OFFLINE=false
@@ -1456,11 +1470,38 @@ pinned_release() {
         hcom) sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$REPO_ROOT/targets/hcom/install-target.sh" ;;
         monitoring) sed -n 's/^readonly PROMETHEUS_DEFAULT_VERSION=//p' "$f" ;;
         circuitbreaker) sed -n 's/^CB_DEFAULT_VERSION=//p' "$f" ;;
+        rag-mcp) rag_release ;;
     esac 2>/dev/null | head -n 1 | tr -d '\r'
+}
+
+# rag_release: the release ID this clone's RAG service installs as: the hash
+# targets/rag-mcp/install-target.sh makes of the archive its provisioner packs.
+rag_release() {
+    local dir=$REPO_ROOT/services/rag
+    [[ -d $dir/osr_rag && -f $dir/requirements.lock ]] || return 0
+    { tar -C "$dir" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+        --exclude=__pycache__ --exclude='*.pyc' -cf - osr_rag && cat -- "$dir/requirements.lock"; } |
+        sha256sum | cut -c1-16
+}
+
+# shown_version VERSION: as the table and the questions print it. Upstreams
+# disagree about a leading v (v0.40.25, 0.30.0): it is dropped everywhere, and
+# a full commit is shortened to 12 digits.
+shown_version() {
+    if [[ $1 =~ ^[0-9a-f]{40}$ ]]; then echo "${1:0:12}"
+    elif [[ $1 =~ ^v[0-9] ]]; then echo "${1#v}"
+    else echo "$1"; fi
 }
 
 # upstream_spec TARGET: its UPSTREAM (offered) or UPSTREAM_SHOWN (shown) entry.
 upstream_spec() { printf '%s\n' "${UPSTREAM[$1]:-${UPSTREAM_SHOWN[$1]:-}}"; }
+
+# lookup_spec TARGET: where its newest release is looked up, pinned here or not.
+lookup_spec() {
+    local spec
+    spec=$(upstream_spec "$1")
+    printf '%s\n' "${spec:-${UPSTREAM_FOLLOWED[$1]:-}}"
+}
 
 # component_label TARGET: its name in the versions table (what the row is the version of).
 component_label() {
@@ -1535,8 +1576,7 @@ installed_release() {
     v=$(pct exec "$id" -- sh -c "$INSTALLED_PROBE" osr-installed-version "${I_TARGET[$i]}" </dev/null 2>/dev/null |
         head -n 1 | tr -d '\r')
     if [[ ! $v =~ ^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$ ]]; then echo '?'
-    elif [[ $v =~ ^[0-9a-f]{40}$ ]]; then echo "${v:0:12}"
-    else echo "$v"; fi
+    else shown_version "$v"; fi
 }
 
 # upstream_get URL [ACCEPT]: the body in UPSTREAM_BODY, over HTTPS only. GitHub
@@ -1565,7 +1605,7 @@ upstream_get() {
 # commit-checked kinds, its commit (REL_COMMIT). Fails when it cannot tell.
 latest_release() {
     local t=$1 kind repo ref v='' c=''
-    read -r kind repo ref <<< "$(upstream_spec "$t")"
+    read -r kind repo ref <<< "$(lookup_spec "$t")"
     case $kind in
         pypi)
             upstream_get "https://pypi.org/pypi/$repo/json" &&
@@ -1583,11 +1623,20 @@ rel = [dict(r, tag_name=r["tag_name"].removeprefix(prefix)) for r in json.load(s
 sem = [r["tag_name"] for r in rel if re.fullmatch(r"v?\d+\.\d+\.\d+", r["tag_name"])]
 key = lambda tag: tuple(int(x) for x in tag.lstrip("v").split("."))
 print(max(sem, key=key) if sem else (rel[0]["tag_name"] if rel else ""))' "$ref" <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
+        gh-latest)
+            upstream_get "$GITHUB_API/repos/$repo/releases/latest" &&
+                v=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
+        gh-tag)
+            upstream_get "$GITHUB_API/repos/$repo/tags?per_page=100" &&
+                v=$(python3 -c '
+import json, re, sys
+tags = [t["name"] for t in json.load(sys.stdin) if re.fullmatch(r"v\d+\.\d+\.\d+", t["name"])]
+print(max(tags, key=lambda tag: tuple(int(x) for x in tag[1:].split(".")), default=""))' <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
         gh-branch) v=$ref ;;
     esac
     [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || return 1
     case $kind in
-        gh-tag-commit|gh-branch)
+        gh-tag-commit|gh-branch|gh-latest)
             upstream_get "$GITHUB_API/repos/$repo/commits/$v" application/vnd.github.sha || return 1
             c=$(tr -d '[:space:]' <<< "$UPSTREAM_BODY")
             [[ $c =~ ^[0-9a-f]{40}$ ]] || return 1 ;;
@@ -1596,17 +1645,15 @@ print(max(sem, key=key) if sem else (rel[0]["tag_name"] if rel else ""))' "$ref"
     REL_COMMIT[$t]=$c
 }
 
-pinned_label() {
-    local p=${REL_PINNED[$1]:-}
-    if [[ $p =~ ^[0-9a-f]{40}$ ]]; then echo "${p:0:12}"; else echo "${p:-?}"; fi
-}
+pinned_label() { shown_version "${REL_PINNED[$1]:-?}"; }
 latest_label() {
-    local spec
-    spec=$(upstream_spec "$1")
+    local spec latest
+    spec=$(lookup_spec "$1")
+    latest=$(shown_version "${REL_LATEST[$1]}")
     case ${spec%% *} in
-        gh-branch) echo "${REL_LATEST[$1]} @ ${REL_COMMIT[$1]:0:12}" ;;
-        gh-tag-commit) echo "${REL_LATEST[$1]} (${REL_COMMIT[$1]:0:12})" ;;
-        *) echo "${REL_LATEST[$1]}" ;;
+        gh-branch) echo "$latest @ ${REL_COMMIT[$1]:0:12}" ;;
+        gh-tag-commit|gh-latest) echo "$latest (${REL_COMMIT[$1]:0:12})" ;;
+        *) echo "$latest" ;;
     esac
 }
 
@@ -1679,19 +1726,85 @@ installed_list() {
     else (IFS=,; printf '%s\n' "${found[*]}" | sed 's/,/, /g'); fi
 }
 
+# release_is_latest TARGET INSTALLED: is that the newest upstream release (or
+# its commit)?
+release_is_latest() {
+    [[ -n ${REL_LATEST[$1]:-} ]] || return 1
+    [[ ${2#v} == "${REL_LATEST[$1]#v}" ||
+       ( -n ${REL_COMMIT[$1]:-} && $2 == "${REL_COMMIT[$1]:0:12}" ) ]]
+}
+
 # installed_at_latest TARGET: all CTs being considered already run the newest
-# upstream release. Commit-based targets report the short commit instead.
+# upstream release.
 installed_at_latest() {
-    local t=$1 i v any=false
-    [[ -n ${REL_LATEST[$t]:-} ]] || return 1
+    local t=$1 i any=false
     for i in "${!I_TARGET[@]}"; do
         [[ ${I_TARGET[$i]} == "$t" && -z ${I_RESULT[$i]} ]] || continue
         any=true
-        v=${I_INSTALLED[$i]:-?}
-        [[ ${v#v} == "${REL_LATEST[$t]#v}" ||
-           ( -n ${REL_COMMIT[$t]:-} && $v == "${REL_COMMIT[$t]:0:12}" ) ]] || return 1
+        release_is_latest "$t" "${I_INSTALLED[$i]:-?}" || return 1
     done
     $any
+}
+
+# release_status TARGET INSTALLED: how that version compares with the pin and
+# the newest upstream release, in a few words.
+release_status() {
+    local t=$1 v=$2 pin='' latest=${REL_LATEST[$1]:-}
+    [[ -z ${REL_PINNED[$t]:-} ]] || pin=$(pinned_label "$t")
+    if [[ $v == '?'* ]]; then echo 'unknown'
+    elif release_is_latest "$t" "$v"; then echo 'up to date'
+    elif [[ -n $pin && $v == "$pin" ]]; then
+        # Without a newer release to compare with, the pin is all there is.
+        if [[ -z $(lookup_spec "$t") ]] || { [[ -n $latest ]] && ! release_offered "$t"; }; then echo 'up to date'
+        else echo 'at the pin'; fi
+    elif [[ -z ${REL_COMMIT[$t]:-} && -n $latest ]] && version_newer "$v" "$latest"; then echo 'up to date'
+    elif [[ -n $pin && $t != rag-mcp && ! ${REL_PINNED[$t]} =~ ^[0-9a-f]{40}$ ]] && version_newer "$v" "$pin"; then echo 'newer than pin'
+    elif [[ -n $latest ]]; then echo 'update available'
+    elif [[ -z $pin ]]; then echo 'unknown'
+    elif [[ $(lookup_spec "$t") != gh-branch* ]] && version_newer "$pin" "$v" && [[ $t != rag-mcp ]]; then echo 'update available'
+    else echo 'differs from pin'; fi
+}
+
+# keeps_newer TARGET: is an installed release newer than the pin left alone by
+# its upgrade (true), or replaced by the pin (false)?
+keeps_newer() {
+    case $1 in
+        open-webui|comfyui|open-terminal|honcho|deepseek-harness|opencode|freellmapi) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# pinned_answer TARGET: what answering p does, given what its CTs run.
+pinned_answer() {
+    local t=$1 i v pin same=true newer=true
+    pin=$(pinned_label "$t")
+    for i in "${!I_TARGET[@]}"; do
+        [[ ${I_TARGET[$i]} == "$t" && -z ${I_RESULT[$i]} ]] || continue
+        v=${I_INSTALLED[$i]:-?}
+        [[ $v == "$pin" ]] || same=false
+        if [[ ${REL_PINNED[$t]:-} =~ ^[0-9a-f]{40}$ ]] || ! version_newer "$v" "$pin"; then newer=false; fi
+    done
+    if $same; then echo "re-run its upgrade at the pinned $pin"
+    elif $newer && keeps_newer "$t"; then echo "re-run its upgrade, which keeps a release newer than the pinned $pin"
+    elif $newer; then echo "go back to the pinned $pin"
+    else echo "install the pinned $pin"; fi
+}
+
+# show_versions TARGET: before its question, one line for each CT: what it
+# runs, whether that is current, and what it is compared with.
+show_versions() {
+    local t=$1 i against=''
+    [[ -z ${REL_PINNED[$t]:-} ]] || against="pinned $(pinned_label "$t"), "
+    if [[ -n ${REL_LATEST[$t]:-} ]]; then against+="latest $(latest_label "$t")"
+    elif [[ -n $(lookup_spec "$t") ]]; then against+='latest unknown'
+    elif [[ -n $against ]]; then against=${against%, }
+    else against=${UPSTREAM_UNPINNED[$t]:-no version to compare with}; fi
+    printf '\n' >&2
+    for i in "${!I_TARGET[@]}"; do
+        [[ ${I_TARGET[$i]} == "$t" && -z ${I_RESULT[$i]} ]] || continue
+        printf '%s CT %s: installed %s - %s (%s)\n' "$(component_label "$t")" "${I_CT[$i]}" \
+            "${I_INSTALLED[$i]:-?}" "$(release_status "$t" "${I_INSTALLED[$i]:-?}")" "$against" >&2
+    done
 }
 
 # choose_release TARGET: REL_CHOICE pinned, latest or keep (for Hermes, latest
@@ -1705,7 +1818,10 @@ choose_release() {
         $UPDATE_HERMES && return 0
         if in_release_list hermes "$LATEST"; then UPDATE_HERMES=true; return 0; fi
         if $PINNED_ONLY || ! $INTERACTIVE || $DRY_RUN; then return 0; fi
-        ask_release "hermes: upgrade its integration with Hermes itself at its installed commit (p), also update Hermes with hermes update (l), or keep $(installed_list hermes) and skip its upgrade (k)?" plk l
+        show_versions hermes
+        text="  hermes: upgrade its integration only (p), also update Hermes with hermes update (l), or keep $(installed_list hermes) and skip its upgrade (k)?"
+        if installed_at_latest hermes; then ask_release "$text" plk k
+        else ask_release "$text" plk l; fi
         case $RELEASE_ANSWER in
             latest) UPDATE_HERMES=true ;;
             keep) REL_CHOICE[$t]=keep ;;
@@ -1716,12 +1832,14 @@ choose_release() {
     if [[ -z $(upstream_spec "$t") ]]; then
         if $INTERACTIVE && ! $DRY_RUN && ! $PINNED_ONLY && ! in_release_list "$t" "$LATEST"; then
             case $(method_of "$t") in
-                guest) text='run install-target.sh --upgrade' ;;
+                guest) text='upgrade to the latest with install-target.sh --upgrade' ;;
                 hcom) text='update its hcom installation' ;;
-                *) if unpinned_service "$t"; then text='re-apply its setup'
+                *) if unpinned_service "$t" || [[ $t == openclaw ]]; then text='re-apply its setup, which does not change its version'
+                   elif [[ $t == rag-mcp ]]; then text="install this clone's release with its provisioner --reconfigure"
                    else text='run its provisioner --reconfigure'; fi ;;
             esac
-            ask_unpinned "$(component_label "$t"): $text (u), or keep $(installed_list "$t") and skip its upgrade (k)?"
+            show_versions "$t"
+            ask_unpinned "  $(component_label "$t"): $text (u), or keep $(installed_list "$t") and skip its upgrade (k)?"
             REL_CHOICE[$t]=$RELEASE_ANSWER
         fi
         return 0
@@ -1732,7 +1850,8 @@ choose_release() {
     elif $PINNED_ONLY || in_release_list "$t" "$LATEST" || ! $INTERACTIVE || $DRY_RUN; then
         return 0
     else
-        text="$(component_label "$t"): install the pinned $(pinned_label "$t") (p)"
+        show_versions "$t"
+        text="  $(component_label "$t"): $(pinned_answer "$t") (p)"
         if $offered; then text+=", the latest upstream $(latest_label "$t") (l)"; fi
         text+=", or keep $(installed_list "$t") and skip its upgrade (k)?"
         if $offered; then
@@ -1791,21 +1910,30 @@ decide_releases() {
                 latest='unknown: the lookup failed'
             fi
             latest_of[$t]=$latest
-        elif [[ $t == hermes ]]; then
-            pinned_of[$t]='-'
-            latest_of[$t]='hermes update (never past a HERMES_COMMIT pin)'
         else
             pinned_of[$t]='-'
-            latest_of[$t]=${UPSTREAM_UNPINNED[$t]}
+            if [[ $t == rag-mcp ]]; then
+                REL_PINNED[$t]=$(pinned_release "$t")
+                pinned_of[$t]=$(pinned_label "$t")
+            fi
+            if [[ $t == hermes ]]; then latest='hermes update; never past a HERMES_COMMIT pin'
+            else latest=${UPSTREAM_UNPINNED[$t]}; fi
+            if [[ -n $(lookup_spec "$t") ]]; then
+                if latest_release "$t"; then latest="$(latest_label "$t") - $latest"
+                elif $UPSTREAM_OFFLINE; then latest="unknown: upstream not reachable - $latest"
+                else latest="unknown: the lookup failed - $latest"; fi
+            fi
+            latest_of[$t]=$latest
         fi
     done
     {
-        printf '%-18s %-6s %-22s %-22s %s\n' COMPONENT CT INSTALLED PINNED 'LATEST UPSTREAM'
+        printf '%-18s %-6s %-22s %-22s %-17s %s\n' COMPONENT CT INSTALLED PINNED STATUS 'LATEST UPSTREAM'
         for i in "${rows[@]}"; do
             t=${I_TARGET[$i]}
             status "Reading installed release from $t CT ${I_CT[$i]} ..."
             I_INSTALLED[i]=$(installed_release "$i")
-            printf '%-18s %-6s %-22s %-22s %s\n' "$(component_label "$t")" "${I_CT[$i]}" "${I_INSTALLED[$i]}" "${pinned_of[$t]}" "${latest_of[$t]}"
+            printf '%-18s %-6s %-22s %-22s %-17s %s\n' "$(component_label "$t")" "${I_CT[$i]}" "${I_INSTALLED[$i]}" \
+                "${pinned_of[$t]}" "$(release_status "$t" "${I_INSTALLED[$i]}")" "${latest_of[$t]}"
         done
     } >&2
     if $DRY_RUN && $INTERACTIVE && ! $PINNED_ONLY && ! in_release_list all "$LATEST"; then

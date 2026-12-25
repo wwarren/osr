@@ -766,9 +766,9 @@ echo 0.30.0 > "$tmp/mock/252.installed"
 printf 'e%.0s' {1..40} > "$tmp/mock/251.installed"
 run_tool '' --dry-run
 table=$(sed -n '/==== Versions ====/,/==== Plan ====/p' <<< "$out")
-assert_contains 'the table has an installed column' "$(printf '%-18s %-6s %-22s %-22s %s' COMPONENT CT INSTALLED PINNED 'LATEST UPSTREAM')" "$table"
-assert_contains 'Ollama: installed, the pin and the newest release (no pre-release or draft)' "$(printf '%-18s %-6s %-22s %-22s %s' ollama 252 0.30.0 "$ollama_pin" v99.0.0)" "$table"
-assert_contains 'Strata: the installed commit (shortened), the pinned commit and the tip of main' "$(printf '%-18s %-6s %-22s %-22s %s' strata 251 "$(printf 'e%.0s' {1..12})" "${strata_pin:0:12}" "main @ ${strata_tip:0:12}")" "$table"
+assert_contains 'the table has an installed column' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' COMPONENT CT INSTALLED PINNED STATUS 'LATEST UPSTREAM')" "$table"
+assert_contains 'Ollama: installed, the pin and the newest release (no pre-release or draft)' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' ollama 252 0.30.0 "${ollama_pin#v}" 'update available' 99.0.0)" "$table"
+assert_contains 'Strata: the installed commit (shortened), the pinned commit and the tip of main' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' strata 251 "$(printf 'e%.0s' {1..12})" "${strata_pin:0:12}" 'update available' "main @ ${strata_tip:0:12}")" "$table"
 rm "$tmp/mock/252.installed"; echo 'not a version; rm -rf /' > "$tmp/mock/251.installed"
 run_tool '' --dry-run
 table=$(sed -n '/==== Versions ====/,/==== Plan ====/p' <<< "$out")
@@ -778,9 +778,9 @@ assert_not_contains 'a dry run plans the pins' 'latest upstream)' "$(sed -n '/==
 reset_mock; upstream_fixtures
 run_tool 'l\np\ny\n'
 assert_eq 'asked, then upgraded' 0 "$rc"
-assert_contains 'asks with latest as the default' "ollama: install the pinned $ollama_pin (p), the latest upstream v99.0.0 (l), or keep ? and skip its upgrade (k)? [p/L/k]" "$out"
+assert_contains 'asks with latest as the default' "ollama: install the pinned ${ollama_pin#v} (p), the latest upstream 99.0.0 (l), or keep ? and skip its upgrade (k)? [p/L/k]" "$out"
 assert_contains 'the plan shows the choice' 'install-target.sh --upgrade with OLLAMA_VERSION=v99.0.0 (latest upstream)' "$out"
-assert_contains 'and warns it is untested' 'ollama: installing the latest upstream release v99.0.0, which this repository has not tested' "$out"
+assert_contains 'and warns it is untested' 'ollama: installing the latest upstream release 99.0.0, which this repository has not tested' "$out"
 assert_file_contains 'the installer gets the latest' 'INSTALL 252 env OLLAMA_VERSION=v99.0.0 bash /root/ollama-target-deploy/install-target.sh --upgrade' "$tmp/mock/installs.log"
 assert_eq 'the pinned one gets nothing' '' "$(grep '^INSTALL 251' "$tmp/mock/installs.log" | grep STRATA_COMMIT)"
 reset_mock; upstream_fixtures
@@ -807,10 +807,12 @@ reset_mock
 upstream 'https://api.github.com/repos/ollama/ollama/releases?per_page=50' "[{\"tag_name\": \"$ollama_pin\"}]"
 run_tool 'p\ny\n' --only ollama
 assert_contains 'a current pin is said so' '(the pin is current)' "$out"
-assert_contains 'and still asks before upgrading' "ollama: install the pinned $ollama_pin (p), or keep ? and skip its upgrade (k)? [P/k]" "$out"
+assert_contains 'and still asks before upgrading' "ollama: install the pinned ${ollama_pin#v} (p), or keep ? and skip its upgrade (k)? [P/k]" "$out"
 assert_eq 'ollama upgraded on its pin' upgraded "$(summary_line ollama 252)"
 echo "${ollama_pin#v}" > "$tmp/mock/252.installed"
 run_tool 'k\ny\n' --only ollama
+assert_contains 'the question says the CT is up to date' "ollama CT 252: installed ${ollama_pin#v} - up to date (pinned ${ollama_pin#v}, latest ${ollama_pin#v})" "$out"
+assert_contains 'and what p does then' "ollama: re-run its upgrade at the pinned ${ollama_pin#v} (p)" "$out"
 assert_contains 'installed at the pin can still be kept' "or keep ${ollama_pin#v} and skip its upgrade (k)? [P/k]" "$out"
 assert_eq 'k skips an already pinned CT' kept "$(summary_line ollama 252)"
 # k: keep what is installed, and skip every CT of that component.
@@ -818,7 +820,8 @@ reset_mock; upstream_fixtures
 echo 0.30.0 > "$tmp/mock/252.installed"
 run_tool 'k\np\ny\n'
 assert_eq 'k: the run succeeds' 0 "$rc"
-assert_contains 'k shows what is kept' "ollama: install the pinned $ollama_pin (p), the latest upstream v99.0.0 (l), or keep 0.30.0 and skip its upgrade (k)? [p/L/k]" "$out"
+assert_contains 'the question starts with what is installed and that it is behind' "ollama CT 252: installed 0.30.0 - update available (pinned ${ollama_pin#v}, latest 99.0.0)" "$out"
+assert_contains 'k shows what is kept' "ollama: install the pinned ${ollama_pin#v} (p), the latest upstream 99.0.0 (l), or keep 0.30.0 and skip its upgrade (k)? [p/L/k]" "$out"
 assert_contains 'the plan says it is kept' 'kept: not upgraded: kept at 0.30.0 (k)' "$out"
 assert_eq 'kept in the summary' kept "$(summary_line ollama 252)"
 assert_eq 'not installed' '' "$(grep '^INSTALL 252' "$tmp/mock/installs.log")"
@@ -845,7 +848,7 @@ reset_mock
 upstream 'https://api.github.com/repos/ollama/ollama/releases?per_page=50' "[{\"tag_name\": \"$ollama_pin\"}]"
 echo 0.1.0 > "$tmp/mock/252.installed"
 run_tool 'l\nk\ny\n' --only ollama
-assert_contains 'the pin would change it: asked' "ollama: install the pinned $ollama_pin (p), or keep 0.1.0 and skip its upgrade (k)? [P/k]" "$out"
+assert_contains 'the pin would change it: asked' "ollama: install the pinned ${ollama_pin#v} (p), or keep 0.1.0 and skip its upgrade (k)? [P/k]" "$out"
 assert_eq 'l is not an answer there; k is' kept "$(summary_line ollama 252)"
 run_tool 'p\ny\n' --only ollama
 assert_eq 'p upgrades it to the pin' upgraded "$(summary_line ollama 252)"
@@ -853,6 +856,7 @@ run_tool '' --yes --only ollama
 assert_eq 'unattended: the pin, unasked' upgraded "$(summary_line ollama 252)"
 echo 99.0.0 > "$tmp/mock/252.installed"
 run_tool 'k\ny\n' --only ollama
+assert_contains 'p on a newer Ollama is called going back' "ollama: go back to the pinned ${ollama_pin#v} (p)" "$out"
 assert_contains 'a newer installed release can be kept' 'or keep 99.0.0 and skip its upgrade (k)? [P/k]' "$out"
 assert_eq 'k skips a newer installed CT' kept "$(summary_line ollama 252)"
 echo 0.1.0 > "$tmp/mock/252.installed"
@@ -897,6 +901,53 @@ assert_not_contains '--pinned does not ask hcom' 'skip its upgrade (k)?' "$resul
 result=$(CHOICE_LATEST=all CHOICE_ANSWER=k tables choice_case gitea 2>&1)
 assert_not_contains '--latest all does not ask unpinned services' 'skip its upgrade (k)?' "$result"
 
+describe 'lookups that do not read the release list'
+latest_case() { latest_release "$1" && latest_label "$1"; }
+reset_mock
+upstream https://api.github.com/repos/ggml-org/llama.cpp/releases/latest '{"tag_name": "v9.1.0"}'
+upstream https://api.github.com/repos/ggml-org/llama.cpp/commits/v9.1.0 "$(printf 'd%.0s' {1..40})"
+assert_eq 'llama.cpp: the release marked latest' '9.1.0 (dddddddddddd)' "$(in_tool latest_case llamacpp)"
+upstream 'https://api.github.com/repos/go-gitea/gitea/tags?per_page=100' '[{"name": "v29.0.0-dev"}, {"name": "v9.9.9"}, {"name": "v28.5.0"}]'
+assert_eq 'Gitea: the highest release tag, no -dev' 28.5.0 "$(in_tool latest_case gitea)"
+
+describe 'what a question says about the installed version'
+status_case() {  # status_case TARGET INSTALLED PINNED LATEST COMMIT
+    REL_PINNED[$1]=$3 REL_LATEST[$1]=$4 REL_COMMIT[$1]=$5
+    release_status "$1" "$2"
+}
+pin_commit=$(printf 'a%.0s' {1..40}) tip_commit=$(printf 'b%.0s' {1..40})
+assert_eq 'installed is the latest, the pin older' 'up to date' "$(tables status_case freellmapi 0.16.84 v0.16.80 v0.16.84 '')"
+assert_eq 'the pin, which is the latest' 'up to date' "$(tables status_case open-webui 0.14.3 0.14.3 0.14.3 '')"
+assert_eq 'the pin, with a newer upstream' 'at the pin' "$(tables status_case router 1.114.2 1.114.2 1.115.1 '')"
+assert_eq 'the pin, upstream unknown' 'at the pin' "$(tables status_case router 1.114.2 1.114.2 '' '')"
+assert_eq 'older than the pin, upstream unknown' 'update available' "$(tables status_case router 1.114.1 1.114.2 '' '')"
+assert_eq 'between the pin and the latest' 'newer than pin' "$(tables status_case ollama 0.41.0 v0.40.25 v0.42.0 '')"
+assert_eq 'the pinned commit, main has moved' 'at the pin' "$(tables status_case strata aaaaaaaaaaaa "$pin_commit" main "$tip_commit")"
+assert_eq 'the tip of main' 'up to date' "$(tables status_case strata bbbbbbbbbbbb "$pin_commit" main "$tip_commit")"
+assert_eq 'another commit' 'update available' "$(tables status_case strata cccccccccccc "$pin_commit" main "$tip_commit")"
+assert_eq 'another commit, upstream unknown' 'differs from pin' "$(tables status_case strata cccccccccccc "$pin_commit" '' '')"
+assert_eq 'Basalt (no pin) behind main' 'update available' "$(tables status_case basalt cccccccccccc '' main "$tip_commit")"
+assert_eq 'Basalt at the tip' 'up to date' "$(tables status_case basalt bbbbbbbbbbbb '' main "$tip_commit")"
+assert_eq 'Gitea behind its newest release' 'update available' "$(tables status_case gitea 28.2.0 '' v28.5.0 '')"
+assert_eq 'the RAG release of this clone' 'up to date' "$(tables status_case rag-mcp 2b29390f75da7020 2b29390f75da7020 '' '')"
+assert_eq 'another RAG release' 'differs from pin' "$(tables status_case rag-mcp 2b29390f75da7020 848061bcc22c80c2 '' '')"
+assert_eq 'nothing to compare with' unknown "$(tables status_case mqtt 2.0.21 '' '' '')"
+assert_eq 'installed version not known' unknown "$(tables status_case router '?' 1.114.2 1.115.1 '')"
+answer_case() {  # answer_case TARGET INSTALLED PINNED: what p is said to do
+    add_item "$1" 901; I_INSTALLED[0]=$2 REL_PINNED[$1]=$3
+    pinned_answer "$1"
+}
+assert_eq 'p never claims a downgrade that does not happen' 're-run its upgrade, which keeps a release newer than the pinned 0.16.80' "$(tables answer_case freellmapi 0.16.84 v0.16.80)"
+assert_eq 'and says so where it does' 'go back to the pinned 0.40.25' "$(tables answer_case ollama 0.41.0 v0.40.25)"
+result=$(CHOICE_ANSWER=k tables choice_case gitea 2>&1)
+assert_contains 'Gitea: the step leaves its version alone' 're-apply its setup, which does not change its version (u)' "$result"
+# The RAG release ID is made as its provisioner and installer make it.
+rag_tmp=$(mktemp -d)
+eval "$(sed -n '/^tar -C "\$root\/services\/rag"/,/ osr_rag$/p' "$ROOT/targets/rag-mcp/provision-lxc.sh" | sed "s#\$root#$ROOT#; s#\$stage#$rag_tmp#")"
+assert_eq 'the RAG release of this clone matches its installer' \
+    "$(cat "$rag_tmp/app.tar" "$ROOT/services/rag/requirements.lock" | sha256sum | cut -c1-16)" "$(tables rag_release)"
+rm -r "$rag_tmp"
+
 # Hermes: k skips it.
 hermes_keep_case() {
     # shellcheck disable=SC2034  # read by decide_releases
@@ -913,6 +964,12 @@ assert_eq 'hermes k: kept' 'kept|not upgraded: kept at aaaaaaaaaaaa (k)|false' "
 assert_eq 'hermes l: hermes update' '||true' "$(HERMES_ANSWER=l in_tool hermes_keep_case 2>/dev/null)"
 assert_eq 'hermes p: the integration only' '||false' "$(HERMES_ANSWER=p in_tool hermes_keep_case 2>/dev/null)"
 assert_contains 'the question' 'or keep aaaaaaaaaaaa and skip its upgrade (k)? [p/L/k]' "$(HERMES_ANSWER=p in_tool hermes_keep_case 2>&1)"
+upstream https://api.github.com/repos/NousResearch/hermes-agent/releases/latest '{"tag_name": "v1.1.1"}'
+upstream https://api.github.com/repos/NousResearch/hermes-agent/commits/v1.1.1 "$(printf 'a%.0s' {1..40})"
+result=$(HERMES_ANSWER='' in_tool hermes_keep_case 2>&1)
+assert_contains 'Hermes at the latest release says so' 'hermes CT 282: installed aaaaaaaaaaaa - up to date (latest 1.1.1 (aaaaaaaaaaaa))' "$result"
+assert_contains 'and Enter keeps it' 'skip its upgrade (k)? [p/l/K]' "$result"
+rm -r "$tmp/mock/upstream"
 assert_eq 'Hermes Enter runs hermes update' '||true' "$(HERMES_ANSWER='' in_tool hermes_keep_case 2>/dev/null)"
 reset_mock
 export UPSTREAM_DOWN=1
@@ -945,7 +1002,7 @@ echo 0.3.40 > "$tmp/mock/287.installed"
 upstream 'https://api.github.com/repos/magnitudedev/magnitude/releases?per_page=50' \
     '[{"tag_name": "@magnitudedev/pi@9.9.9"}, {"tag_name": "@magnitudedev/cli@99.2.0-alpha.1", "prerelease": true}, {"tag_name": "@magnitudedev/cli@99.1.0"}, {"tag_name": "@magnitudedev/cli@99.0.9"}]'
 run_tool '' --yes --only magnitude --latest magnitude
-assert_contains 'Magnitude: installed, the pin and the latest CLI release' "$(printf '%-18s %-6s %-22s %-22s %s' magnitude 287 0.3.40 "$(sed -n 's/^version=//p' "$ROOT/targets/magnitude/magnitude-release.txt")" 99.1.0)" "$out"
+assert_contains 'Magnitude: installed, the pin and the latest CLI release' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' magnitude 287 0.3.40 "$(sed -n 's/^version=//p' "$ROOT/targets/magnitude/magnitude-release.txt")" 'update available' 99.1.0)" "$out"
 assert_file_contains 'which its installer gets' 'INSTALL 287 env MAGNITUDE_VERSION=99.1.0 bash /root/magnitude-target-deploy/install-target.sh --upgrade' "$tmp/mock/installs.log"
 # Open WebUI, Honcho, DeepSeek Harness and OpenCode: the chosen release replaces the pin.
 reset_mock
@@ -962,7 +1019,7 @@ assert_contains 'npm: the scoped package'"'"'s latest tag' 'OPENCODE_VERSION=9.0
 reset_mock
 conf 282 'ai;ai-tools;osr-target;hermes'; state 282 hermes-gateway
 run_tool '' --dry-run --only hermes
-assert_contains 'Hermes is listed' 'hermes update (never past a HERMES_COMMIT pin)' "$out"
+assert_contains 'Hermes is listed' 'hermes update; never past a HERMES_COMMIT pin' "$out"
 assert_contains 'and stays by default' 'Hermes itself stays at its installed version' "$out"
 run_tool '' --dry-run --only hermes --latest hermes
 assert_contains '--latest hermes is --update-hermes' 'then hermes update and a restart' "$out"
@@ -972,13 +1029,13 @@ conf 287 'ai;ai-tools;osr-target;hermes'; state 287 hermes-gateway osr-hcom-rela
 echo target=hermes > "$tmp/mock/287.hcom"; echo 0.7.30 > "$tmp/mock/287.installed"
 upstream 'https://api.github.com/repos/aannoo/hcom/releases?per_page=50' '[{"tag_name": "v9.0.0"}]'
 run_tool '' --dry-run --only hcom
-assert_contains 'hcom: installed, pin and latest' "$(printf '%-18s %-6s %-22s %-22s %s' hcom 287 0.7.30 "$(sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$ROOT/targets/hcom/install-target.sh")" 'v9.0.0 (not offered: this run installs the pin)')" "$out"
+assert_contains 'hcom: installed, pin and latest' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' hcom 287 0.7.30 "$(sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$ROOT/targets/hcom/install-target.sh")" 'update available' '9.0.0 (not offered: this run installs the pin)')" "$out"
 run_tool '' --dry-run --only hcom --latest hcom
 assert_contains '--latest refuses it' 'hcom has no pinned upstream release here' "$out"
 # Components with no pin here are shown, not asked about.
 conf 286 'ai;ai-tools;osr-target;openclaw'; state 286 openclaw-gateway
 run_tool '' --dry-run --only openclaw
-assert_contains 'OpenClaw follows npm latest' 'follows npm latest (openclaw)' "$out"
+assert_contains 'OpenClaw keeps its version on upgrade' 'npm latest at install; kept on upgrade' "$out"
 
 describe 'router configuration is pushed only after a good router step'
 reset_mock

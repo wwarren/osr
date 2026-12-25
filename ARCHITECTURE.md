@@ -500,7 +500,9 @@ before/after functional check and a Proxmox snapshot around each, then prompts
 or follows `--on-failure` when one fails
 ([updating guide](UPDATING.md#everything-at-once)). Before the plan it shows, per CT, the
 version installed there (one probe per CT, `INSTALLED_PROBE`) beside the pin and the newest upstream release (GitHub,
-PyPI, npm) and asks which to install (pin by default; `--latest`, `--pinned`);
+PyPI, npm) and whether the CT is up to date (`release_status`), and repeats that
+above each question on which to install (`--latest`, `--pinned`); components
+without a pin are compared with their newest upstream release (`UPSTREAM_FOLLOWED`);
 a chosen latest reaches the installer through its own version variables. Snapshots are deleted after success
 or a verified rollback; any other failure keeps its snapshot for recovery. A provisioner's
 failure defaults to rolling back, because a
