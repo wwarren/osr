@@ -27,7 +27,10 @@ adds the official OpenClaw Honcho plugin (conversation access, with this CT's
 own Honcho key and workspace, `openclaw-<CT>`) beside
 OpenClaw's own memory plugin; for a separate Honcho set `HONCHO_URL` and
 `HONCHO_CT_ID`. `--reconfigure` keeps the URL, key (while Honcho accepts it)
-and egress rule; `HONCHO_URL=` turns it off and revokes the key. The [hcom target](../hcom/README.md) adds
+and egress rule; `HONCHO_URL=` turns it off and revokes the key. OpenClaw
+asks for consent to a third-party plugin's capabilities; the installer gives it
+for one reviewed release (`HONCHO_PLUGIN` in `install-target.sh`), whose tools
+read this CT's own Honcho workspace. The [hcom target](../hcom/README.md) adds
 `osr-bus` and managed workspace instructions (OpenClaw polls through its
 terminal tool; hcom has no native OpenClaw hooks) and opens this CT's egress to
 the broker. With the [Open Terminal target](../open-terminal/README.md),

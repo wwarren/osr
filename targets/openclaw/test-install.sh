@@ -331,8 +331,10 @@ case $1 in
   plugins)
     marker=$HOME/.openclaw/plugin-$3
     case $2 in
-      inspect) [[ -e $marker ]] ;;
-      install) [[ $3 == @honcho-ai/openclaw-honcho ]] || exit 2; touch "$HOME/.openclaw/plugin-openclaw-honcho" ;;
+      inspect) [[ -e $marker ]] || { echo "Plugin not found: $3." >&2; exit 1; } ;;
+      install) [[ $3 == @honcho-ai/openclaw-honcho@[0-9]* ]] || exit 2
+        [[ $4 == --accept-capabilities ]] || { echo 'Plugin "openclaw-honcho" requires capability consent.' >&2; exit 1; }
+        touch "$HOME/.openclaw/plugin-openclaw-honcho" ;;
       enable|disable)
         [[ -e $marker ]] || exit 1
         grep -v "^plugins.entries.$3.enabled=" "$cfg" > "$cfg.new" 2>/dev/null || true
@@ -782,7 +784,7 @@ pass 'npm 11.16 and 12 allow OpenClaw lifecycle scripts; older npm keeps the com
 reset_tree; push_key
 printf 'honcho-key-A\n' > "$deploy/honcho-api-key"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000/) || fail "Honcho on: $out"
-[[ $(grep -c '^openclaw plugins install @honcho-ai/openclaw-honcho$' "$log") == 1 ]] || fail 'the plugin was not installed once'
+[[ $(grep -c '^openclaw plugins install @honcho-ai/openclaw-honcho@1.8.0 --accept-capabilities$' "$log") == 1 ]] || fail 'the plugin was not installed once'
 [[ $(kv plugins.entries.openclaw-honcho.enabled "$config") == true ]] || fail 'the plugin is not enabled'
 [[ $(kv plugins.entries.openclaw-honcho.hooks.allowConversationAccess "$config") == true ]] || fail 'no conversation access'
 [[ $(kv plugins.entries.openclaw-honcho.config.baseUrl "$config") == http://192.0.2.85:8000 ]] || fail 'baseUrl (trailing slash kept?)'
@@ -796,6 +798,10 @@ grep -q '"apiKey": "honcho-key-A"' "$honcho_cfg" || fail "Honcho key file: $(cat
 : > "$log"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000 OPENCLAW_DASHBOARD=false) || fail "Honcho rerun: $out"
 grep -q '^openclaw plugins install' "$log" && fail 'an installed plugin was installed again'
+rm "$home/.openclaw/plugin-openclaw-honcho"
+out=$(guest HONCHO_URL=http://192.0.2.85:8000) || fail "Honcho plugin files gone: $out"
+[[ $out == *'The Honcho plugin is not usable (Plugin not found: openclaw-honcho.); installing'* && -e $home/.openclaw/plugin-openclaw-honcho ]] ||
+  fail "a plugin whose files are gone was not repaired: $out"
 printf 'honcho-key-B\n' > "$deploy/honcho-api-key"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000 FAKE_CHAT_STATUS=400) && fail 'a failed probe was accepted'
 grep -q honcho-key-A "$honcho_cfg" || fail 'a failed run did not put the previous Honcho key file back'

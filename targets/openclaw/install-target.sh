@@ -364,6 +364,11 @@ OPENCLAW_MODEL=${OPENCLAW_MODEL:-auto}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-auto}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-8192}
 OPENCLAW_VERSION=${OPENCLAW_VERSION:-latest}
+# The Honcho plugin this target installs. OpenClaw asks for consent to what a
+# third-party plugin declares, which an unattended run gives with
+# --accept-capabilities: that covers this reviewed release only, so read a newer
+# one's openclaw.plugin.json (contracts.tools) and code before changing it.
+readonly HONCHO_PLUGIN=@honcho-ai/openclaw-honcho@1.8.0
 OPENCLAW_NODE_VERSION=${OPENCLAW_NODE_VERSION:-24}
 NVM_VERSION=${NVM_VERSION:-$DEFAULT_NVM_VERSION}
 if [[ -z ${NVM_INSTALLER_SHA256+set} ]]; then
@@ -1004,9 +1009,10 @@ run_oc config set gateway.http.endpoints.chatCompletions.enabled "$OPENCLAW_API"
 run_oc config set gateway.controlUi.enabled "$OPENCLAW_DASHBOARD" --strict-json
 if [[ -n $HONCHO_URL ]]; then
   # `plugins inspect` is how the plugin's own README checks it; it fails for a
-  # plugin OpenClaw does not know.
-  if ! run_oc plugins inspect openclaw-honcho >/dev/null 2>&1; then
-    run_oc plugins install @honcho-ai/openclaw-honcho
+  # plugin OpenClaw does not know, and for one on record whose files are gone.
+  if ! run_oc plugins inspect openclaw-honcho > "$stage/honcho-plugin" 2>&1; then
+    note "The Honcho plugin is not usable ($(grep -v '^[[:space:]]*$' "$stage/honcho-plugin" | head -n 1 | cut -c1-300)); installing $HONCHO_PLUGIN."
+    run_oc plugins install "$HONCHO_PLUGIN" --accept-capabilities
   fi
   run_oc plugins enable openclaw-honcho
   run_oc config set plugins.entries.openclaw-honcho.hooks.allowConversationAccess true --strict-json
