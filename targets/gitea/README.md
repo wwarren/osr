@@ -77,4 +77,8 @@ pointed at this repository before `commit` can push.
   stored root-only.
 - **Versions.** The checksum pins `ct/gitea.sh` only; it fetches `build.func`
   and `install/gitea-install.sh`, which install the latest Gitea release.
-  Update Gitea later with the community script's update inside the CT.
+  Move an older Gitea with `l` in `tools/upgrade-all.sh`, or with
+  `GITEA_VERSION=<X.Y.Z> provision-lxc.sh --reconfigure`: the release is
+  downloaded and checked against its published SHA-256 before Gitea stops, and
+  the program, SQLite database and `app.ini` are put back if it fails. A Gitea
+  with an external database is refused.

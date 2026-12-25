@@ -109,7 +109,11 @@ Environment:
   OPEN_TERMINAL_KEY_FILE       this CT's client key (default: open-terminal-key
                                next to this script, pushed by provision-lxc.sh)
   OPENCLAW_SKIP_CHAT_PROBE=false  true: skip the test chat request
-OpenClaw updates are made with `openclaw update` as the openclaw user.
+OpenClaw updates are made with `openclaw update` as the openclaw user, or by
+giving an exact OPENCLAW_VERSION: the Gateway is stopped, that release is
+installed and `openclaw doctor --fix` migrates its configuration and state.
+The old release may not be able to use them afterwards, so take a snapshot of
+the CT first (tools/upgrade-all.sh does).
 USAGE
 }
 
@@ -500,7 +504,25 @@ flock -n "$install_lock_fd" || die "Another install-target.sh run holds $LOCK_FI
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/openclaw-target.XXXXXX")
 cleanup() { rm -rf -- "$stage"; }
-trap cleanup EXIT
+# oc_moving: 1 while the Gateway is stopped for another OpenClaw release and the
+# configuration rollback below is not armed yet.
+oc_moving=0 oc_before=''
+move_failed() {
+  oc_moving=0
+  if [[ $(installed_openclaw) == "$oc_before" ]]; then
+    systemctl start "$UNIT" || true
+    note "OpenClaw $oc_before is still installed; $UNIT was started again."
+  else
+    note "Moving OpenClaw from $oc_before to $OPENCLAW_VERSION failed after the package was changed, and $UNIT is stopped. Roll the CT back to its snapshot."
+  fi
+}
+on_exit() {
+  local rc=$?
+  (( ! oc_moving )) || move_failed
+  cleanup
+  exit "$rc"
+}
+trap on_exit EXIT
 
 # --- the router key: the pushed file, else the one already configured ----------
 router_key=''
@@ -786,6 +808,17 @@ RUNTIME
   # stage (which holds the router key, mode 0600).
   chmod 0711 "$stage"
   note "Installing for $OC_USER:$( (( need_nvm )) && printf ' nvm %s,' "$NVM_VERSION")$( (( need_node )) && printf ' Node %s,' "$OPENCLAW_NODE_VERSION") openclaw@$OPENCLAW_VERSION."
+  # Another release of an installed OpenClaw: its files must not change under
+  # a running Gateway, and doctor needs the state to itself.
+  oc_before=$(installed_openclaw)
+  gateway_was_active=0
+  if systemctl is-active --quiet "$UNIT" 2>/dev/null; then gateway_was_active=1; fi
+  if (( need_openclaw )) && [[ -f $OC_CONFIG && -n $oc_before ]] && exact_version "$OPENCLAW_VERSION" &&
+     [[ $oc_before != "$OPENCLAW_VERSION" ]]; then
+    note "Stopping $UNIT to move OpenClaw from $oc_before to $OPENCLAW_VERSION."
+    oc_moving=1
+    systemctl stop "$UNIT"
+  fi
   # run_as_oc starts it in the agent home; every path it gets is absolute.
   ( run_as_oc env NEED_NVM="$need_nvm" NEED_NODE="$need_node" NEED_OPENCLAW="$need_openclaw" \
       NVM_INSTALLER="$stage/installer/nvm-install.sh" NODE_SPEC="$OPENCLAW_NODE_VERSION" \
@@ -807,6 +840,11 @@ node_now=$(installed_node)
 if exact_version "$OPENCLAW_VERSION" && [[ $(installed_openclaw) != "$OPENCLAW_VERSION" ]]; then
   die "OpenClaw $(installed_openclaw) is installed, not OPENCLAW_VERSION $OPENCLAW_VERSION."
 fi
+if (( oc_moving )); then
+  # external: the Gateway's unit is this target's; doctor must not add its own.
+  run_as_oc env OPENCLAW_SERVICE_REPAIR_POLICY=external "$OC_BIN" doctor --fix --non-interactive ||
+    die "openclaw doctor --fix failed for OpenClaw $OPENCLAW_VERSION."
+fi
 
 # --- configuration, with a rollback --------------------------------------------
 # Everything this run changes is set aside first; a failure puts it back.
@@ -820,8 +858,10 @@ owned_files=("$OC_CONFIG" "$OC_ENV" "$UNIT_DIR/$UNIT" "$UNIT_DIR/$DIRECT_UNIT" "
 for file in "${owned_files[@]}"; do
   if [[ -f $file ]]; then cp -a -- "$file" "$backup/$(basename "$file").prev"; fi
 done
-gateway_was_active=0
-if systemctl is-active --quiet "$UNIT" 2>/dev/null; then gateway_was_active=1; fi
+if (( ! oc_moving )); then
+  gateway_was_active=0
+  if systemctl is-active --quiet "$UNIT" 2>/dev/null; then gateway_was_active=1; fi
+fi
 direct_was_active=0
 if systemctl is-active --quiet "$DIRECT_UNIT" 2>/dev/null; then direct_was_active=1; fi
 
@@ -855,6 +895,7 @@ rollback() {
   restore
 }
 trap '[[ $BASHPID == "$$" ]] || exit 1; rollback; exit 1' ERR
+oc_moved=$oc_moving oc_moving=0
 
 # fail MESSAGE: undo this run and stop.
 fail() {
@@ -1024,6 +1065,8 @@ trap - ERR
 # The key now lives in the dispatcher's own file.
 rm -f -- "$ROUTER_API_KEY_FILE"
 version=$(installed_openclaw)
+# tools/upgrade-all.sh reads this line.
+(( ! oc_moved )) || printf 'OSR-RELEASE: moved %s to %s\n' "$oc_before" "$version"
 note "OpenClaw $version (Node $(installed_node)) discovers via $ROUTER_URL and calls model servers directly with model osr/$OPENCLAW_MODEL (context $(context_label))."
 exact_version "$OPENCLAW_VERSION" || note "Pin this version with OPENCLAW_VERSION=$version."
 [[ $OPENCLAW_API != true ]] || note "OpenAI-compatible API: http://0.0.0.0:$OPENCLAW_PORT/v1 (model $API_MODEL)."

@@ -19,7 +19,7 @@ bash -n "$script" || fail 'shell syntax'
 # --- helpers --------------------------------------------------------------------
 # shellcheck disable=SC1090
 source <(awk '/^# Install helpers/{c=1;next} /^# End install helpers\./{c=0} c' "$script")
-for helper in valid_handle valid_username valid_email json_find config_value dropin write_secret; do
+for helper in valid_handle valid_username valid_email json_find config_value version_newer package_release newest_package local_database dropin write_secret; do
   declare -F "$helper" >/dev/null || fail "helper extraction failed: $helper"
 done
 valid_handle osr-monitor && valid_username mmadmin || fail 'valid names refused'
@@ -32,12 +32,22 @@ for bad in X 9admin ab; do if valid_username "$bad"; then fail "accepted user na
 if printf '[]' | json_find name nope >/dev/null; then fail 'json_find matched nothing and succeeded'; fi
 [[ $(printf '"http://192.0.2.76:8065"\n' | config_value) == http://192.0.2.76:8065 ]] || fail 'config_value strips JSON quotes'
 [[ $(printf 'http://x:8065\n' | config_value) == http://x:8065 ]] || fail 'config_value keeps a plain value'
+madison=' mattermost | 12.3.0-0 | https://x noble/main amd64 Packages
+ mattermost | 12.2.1-0 | https://x noble/main amd64 Packages
+ mattermost | 12.0.1-0 | https://x noble/main amd64 Packages
+ mattermost | 11.7.18-0 | https://x noble/main amd64 Packages'
+[[ $(newest_package 12.0.1 12.2.1 <<< "$madison") == 12.2.1-0 ]] || fail 'newest_package'
+[[ $(newest_package 12.0.1 12.2.5 <<< "$madison") == 12.2.1-0 ]] || fail 'newest_package: the newest one up to it'
+[[ -z $(newest_package 12.2.1 12.2.5 <<< "$madison") ]] || fail 'newest_package: nothing newer'
+ds() { printf '{"SqlSettings": {"DriverName": "%s", "DataSource": "%s"}}' "$1" "$2"; }
+[[ $(ds postgres 'postgres://mmuser:p@localhost:5432/mattermost?sslmode=disable' | local_database) == mattermost ]] || fail 'local_database'
+if ds postgres 'postgres://u:p@db.lan:5432/mattermost' | local_database; then fail 'a remote database counted as local'; fi
 [[ $(dropin) == *'Environment=MM_SERVICESETTINGS_ENABLELOCALMODE=true'* ]] || fail 'drop-in'
 pass 'helpers: names, JSON lookups in every mmctl output shape, config values and the drop-in'
 
 out=$(bash "$script" --dry-run) || fail 'dry run'
 [[ $out == *'MM_SERVICESETTINGS_ENABLELOCALMODE=true'* && $out == *'incoming webhook for osr:osr-monitor'* ]] || fail "dry run: $out"
-for bad in 'MATTERMOST_TEAM=Ops Team' MATTERMOST_CHANNEL=x MATTERMOST_ADMIN_USER=Admin MATTERMOST_ADMIN_EMAIL=nope; do
+for bad in 'MATTERMOST_TEAM=Ops Team' MATTERMOST_CHANNEL=x MATTERMOST_ADMIN_USER=Admin MATTERMOST_ADMIN_EMAIL=nope MATTERMOST_VERSION=latest; do
   if env "$bad" bash "$script" --dry-run >/dev/null 2>&1; then fail "accepted $bad"; fi
 done
 pass 'the dry run plans the setup; bad team, channel, user and email values are refused'
@@ -57,7 +67,7 @@ stub runuser 'while [[ $1 != -- ]]; do shift; done; shift; exec "$@"'
 stub id '[[ $1 == mattermost ]]'
 stub sleep 'exit 0'
 stub hostname 'if [[ ${1:-} == -I ]]; then echo "192.0.2.76 fd00::76"; else echo mattermost; fi'
-stub systemctl 'case $1 in restart) [[ -n ${FAKE_NO_START:-} ]] || touch "$FAKE_STATE/running" ;; esac; exit 0'
+stub systemctl 'case $1 in stop) rm -f "$FAKE_STATE/running" ;; start|restart) [[ -n ${FAKE_NO_START:-} ]] || [[ -n ${FAKE_SICK:-} && $(cat "$FAKE_STATE/package") == "$FAKE_SICK" ]] || touch "$FAKE_STATE/running" ;; esac; exit 0'
 stub curl '[[ -e $FAKE_STATE/running ]] || exit 7; [[ ${*: -1} == */api/v4/system/ping ]]'
 cat > "$bin/mmctl" <<'EOF'
 #!/usr/bin/env python3
@@ -213,5 +223,66 @@ reset
 if out=$(guest MMCTL="$tmp/none"); then fail 'a CT without mmctl was accepted'; fi
 [[ $out == *'No mmctl at'* ]] || fail "missing mmctl message: $out"
 pass 'a CT without the community-script Mattermost is refused'
+
+# --- moving to another release ------------------------------------------------------
+stub dpkg-query '[[ -e $FAKE_STATE/package ]] && printf "%s-0" "$(cat "$FAKE_STATE/package")"'
+stub apt-get 'case " $* " in
+  *" update "*) exit "${FAKE_UPDATE_RC:-0}" ;;
+  *" --download-only "*) [[ -e $FAKE_STATE/running ]] || echo "downloaded while stopped" >> "$FAKE_LOG"; exit "${FAKE_DOWNLOAD_RC:-0}" ;;
+  *" install "*) v=${*: -1}; v=${v#mattermost=}; echo "${v%-0}" > "$FAKE_STATE/package" ;;
+esac'
+stub apt-cache 'printf " mattermost | %s-0 | https://x noble/main amd64 Packages\n" ${FAKE_PACKAGES:-12.2.1 12.0.1}'
+stub psql 'echo 1000'
+stub pg_dump '[[ -z ${FAKE_DUMP_FAIL:-} ]] || exit 1; echo "dump of ${*: -1}"'
+mmhome=$tmp/mm; backup=$tmp/backup
+ready_for_upgrade() {
+  reset; rm -rf -- "$mmhome" "$backup"; mkdir -p "$mmhome/config"; echo 12.0.1 > "$state/package"
+  printf '{"SqlSettings": {"DriverName": "postgres", "DataSource": "%s"}}\n' \
+    "${1:-postgres://mmuser:p@localhost:5432/mattermost?sslmode=disable}" > "$mmhome/config/config.json"
+  guest MM_HOME="$mmhome" >/dev/null || fail 'setup before an upgrade'
+  : > "$log"
+}
+move() { guest MM_HOME="$mmhome" MM_BACKUP_DIR="$backup" MATTERMOST_VERSION=12.2.1 "$@"; }
+
+ready_for_upgrade
+url=$(< "$target/webhook-url")
+out=$(move) || fail "upgrade: $out"
+[[ $out == *'OSR-RELEASE: moved 12.0.1 to 12.2.1'* && $(< "$state/package") == 12.2.1 ]] || fail "not upgraded: $out"
+stop=$(grep -n 'systemctl stop mattermost' "$log" | cut -d: -f1); dump=$(grep -n '^pg_dump .*mattermost$' "$log" | cut -d: -f1)
+inst=$(grep -n '^apt-get .*install --only-upgrade mattermost=12.2.1-0$' "$log" | cut -d: -f1)
+[[ -n $stop && -n $dump && -n $inst ]] && (( stop < dump && dump < inst )) || fail "order: $(cat "$log")"
+grep -q 'downloaded while stopped' "$log" && fail 'Mattermost was stopped before the download'
+[[ ! -e $backup && $(< "$target/webhook-url") == "$url" ]] || fail 'the dump was left behind, or the webhook was replaced'
+: > "$log"; out=$(move) || fail "rerun: $out"
+[[ $out == *'already 12.2.1'* ]] && ! grep -q '^apt-get\|systemctl stop' "$log" || fail "rerun: $out"
+pass 'MATTERMOST_VERSION moves an older Mattermost: downloaded first, stopped, dumped, then the package; webhook kept'
+
+ready_for_upgrade
+out=$(move FAKE_PACKAGES=12.0.1) || fail "nothing newer: $out"
+[[ $out == *'OSR-RELEASE: unavailable 12.2.1; stays at 12.0.1'* ]] && ! grep -q 'systemctl stop' "$log" || fail "nothing newer: $out"
+out=$(move FAKE_PACKAGES='12.1.2 12.0.1') || fail "an intermediate release: $out"
+[[ $out == *'OSR-RELEASE: moved 12.0.1 to 12.1.2'* ]] || fail "an intermediate release: $out"
+pass 'an apt repository behind upstream: its newest release is taken, or nothing changes'
+
+for bad in FAKE_UPDATE_RC=1 FAKE_DOWNLOAD_RC=1; do
+  ready_for_upgrade
+  if out=$(move "$bad"); then fail "$bad passed"; fi
+  [[ $out == *'was not changed'* && $(< "$state/package") == 12.0.1 ]] && ! grep -q 'systemctl stop' "$log" || fail "$bad: $out"
+done
+ready_for_upgrade
+if out=$(move FAKE_DUMP_FAIL=1); then fail 'a failed dump passed'; fi
+[[ $out == *'was not upgraded'* && $(< "$state/package") == 12.0.1 && -e $state/running ]] || fail "failed dump: $out"
+pass 'a failed update, download or dump leaves the installed Mattermost running'
+
+ready_for_upgrade
+if out=$(move FAKE_SICK=12.2.1); then fail 'a release that never answers passed'; fi
+[[ $out == *'roll the CT back to its snapshot'* && $(< "$backup/mattermost.dump") == 'dump of mattermost' && -s $backup/config.json ]] ||
+  fail "failed start: $out"
+pass 'a release that does not start says to roll back, and keeps the dump and config.json'
+
+ready_for_upgrade 'postgres://mmuser:p@db.lan:5432/mattermost'
+if out=$(move); then fail 'an external database was accepted'; fi
+[[ $out == *'does not use a PostgreSQL database in this CT'* && $(< "$state/package") == 12.0.1 ]] || fail "external database: $out"
+pass 'a Mattermost with its database elsewhere is not moved'
 
 printf '%s Mattermost target install cases passed. Nothing was installed.\n' "$passed"

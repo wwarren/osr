@@ -30,7 +30,7 @@ settings or rollback changes:
 | Open WebUI | `set-webui-version <pin> --apply` (never a downgrade) | `apply`'s snapshot and `webui.db` backup |
 | llama.cpp, AirLLM, Ollama, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI | Current files pushed to `/root/<target>-target-deploy` (both Strata variants use `/root/strata-target-deploy`; strata-avx compiles its engine again for a new Strata commit, which takes 10 to 40 minutes with the service stopped), then `install-target.sh --upgrade` (ComfyUI keeps a release newer than its pin; a llama.cpp target without the monitor dashboard gets it, as the plan and summary say). No model question, as for every other model target; with `--colibri-model`, an interactive run asks for each Colibri CT whether to serve another model afterwards (default no), and a yes shows the model menu and runs `install-target.sh --model` after its upgrade | Each target's settings record or env files; the served Colibri model unless `--colibri-model` chooses another |
 | Open Terminal | Current files pushed, installer rerun (running workspaces restart on their next request); then its Open WebUI connection is enabled for all users (needs the admin token; skipped without it) | Its recorded port, passed back; workspace limits kept by the installer; `OPEN_TERMINAL_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
-| Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) | Accounts, router token and webhook are kept by their installers |
+| Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) unless you choose the latest (`l`, or `--latest`): Gitea is replaced from its GitHub release after a checksum check, Mattermost from its apt repository | Accounts, router token and webhook are kept by their installers |
 | Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | RAG | `provision-lxc.sh --reconfigure`: the application of this checkout, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`RAG_WEBUI_ACCESS`); needs the admin token |
 | Hermes Agent itself | Not pinned here: the reconfigure upgrades its integration (units, dispatcher, settings) and Hermes stays at its installed version. `--update-hermes` also runs `hermes update` as the hermes user and restarts `hermes-gateway` (and `hermes-dashboard` on a Hermes still without the gateway's Webapp), unless `HERMES_COMMIT` pins it | The plan and summary say which: Hermes stayed, was updated (old and new commit), or stays at its pin |
@@ -77,18 +77,19 @@ GitHub, PyPI or npm (`GITHUB_TOKEN` raises GitHub's rate limit; it goes in a
 header file, never on a command line):
 
 ```
-COMPONENT          CT     INSTALLED              PINNED                 LATEST UPSTREAM
-router (LiteLLM)   200    1.75.5.post1           1.114.2                1.114.2 (the pin is current)
-open-webui         200    0.11.0                 0.14.3                 0.14.3 (the pin is current)
-ollama             210    0.33.1                 v0.40.25               v0.40.25 (the pin is current)
-strata             211    0123456789ab           0123456789ab           main @ 89abcdef0123
-hcom               220    0.7.31                 0.7.31                 v0.7.31 (the pin is current)
+COMPONENT          CT     INSTALLED              PINNED                 STATUS            LATEST UPSTREAM
+router (LiteLLM)   200    1.75.5.post1           1.114.2                update available  1.114.2 (the pin is current)
+open-webui         200    0.11.0                 0.14.3                 update available  0.14.3 (the pin is current)
+ollama             210    0.33.1                 0.40.25                update available  0.40.25 (the pin is current)
+strata             211    0123456789ab           0123456789ab           at the pin        main @ 89abcdef0123
+hcom               220    0.7.31                 0.7.31                 up to date        0.7.31 (the pin is current)
 ```
 
 The router's row is its LiteLLM; it, AirLLM, hcom and monitoring (its
 Prometheus) show their latest upstream release but are not offered it (their
 installers take only the pinned checksums).
-MQTT's row is the CT's Mosquitto package, which follows Debian.
+MQTT's row is the CT's Mosquitto package, compared with the version the CT's
+own apt repositories offer.
 
 | Component | Pin | Latest upstream | Given to its installer |
 |---|---|---|---|
@@ -108,7 +109,13 @@ newer upstream release or commit is available, they ask `[p/L/k]` and default
 to the latest (`l`); when every CT already runs that release, the default is
 `k` and the prompt shows `[p/l/K]`. Components without a pin (Basalt,
 Basalt-Ada, Maya, OpenClaw, Gitea, Mattermost and MQTT) ask `[U/k]`: run their existing upgrade
-or reconfigure step (`u`) or keep them (`k`). `k` skips every CT of that
+or reconfigure step (`u`) or keep them (`k`). When Gitea, Mattermost or
+OpenClaw has a newer upstream release they ask `[u/L/k]`: `l` also moves them
+to it (`GITEA_VERSION`, `MATTERMOST_VERSION`, `OPENCLAW_VERSION`), while `u`
+and `--yes` only re-apply their setup. Gitea's installer puts the old program,
+SQLite database and `app.ini` back if the new release fails. Mattermost and
+OpenClaw migrate data the old release cannot use, so they move only when the CT
+can be snapshotted; roll back to that snapshot if the new release fails. `k` skips every CT of that
 component for this run;
 the plan and summary show them as `kept` (not a failure). Hermes is asked the
 same way: `p` upgrades its integration, `l` also runs `hermes update`, `k`

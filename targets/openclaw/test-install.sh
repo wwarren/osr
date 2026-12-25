@@ -253,7 +253,8 @@ stub systemctl 'unit=${*: -1}; file=$FAKE_STATE/active
 [[ $unit != openclaw-direct.service ]] || file=$FAKE_STATE/direct-active
 case $1 in
   is-active) [[ -e $file ]]; exit ;;
-  restart) touch "$file" ;;
+  start|restart) touch "$file" ;;
+  stop) rm -f "$file" ;;
   disable) [[ $2 != --now ]] || rm -f "$file" ;;
 esac; exit 0'
 # The nvm installer: writes an nvm.sh whose nvm installs a fake Node, whose
@@ -275,6 +276,7 @@ nvm() {
 #!/usr/bin/env bash
 echo "npm $*" >> "$FAKE_LOG"
 if [[ $1 == --version ]]; then echo "${FAKE_NPM_VERSION:-11.15.0}"; exit 0; fi
+[[ -z ${FAKE_NPM_FAIL:-} ]] || exit 1
 spec=${*: -1}; spec=${spec#openclaw@}
 version=${FAKE_OC_VERSION:-}
 [[ -n $version ]] || { [[ $spec =~ ^[0-9] ]] && version=$spec || version=2026.10.9; }
@@ -297,6 +299,9 @@ echo "openclaw $*" >> "$FAKE_LOG"
 cfg=$HOME/.openclaw/openclaw.json
 case $1 in
   --version) echo 'OpenClaw @VERSION@ (test)' ;;
+  doctor)
+    echo "doctor policy=${OPENCLAW_SERVICE_REPAIR_POLICY:-} gateway=$([[ -e $FAKE_STATE/active ]] && echo up || echo stopped)" >> "$FAKE_LOG"
+    [[ -z ${FAKE_DOCTOR_FAIL:-} ]] || exit 1 ;;
   setup) [[ $2 == --baseline ]] || exit 2; mkdir -p "$HOME/.openclaw/workspace"; touch "$cfg" ;;
   config)
     case $2 in
@@ -656,11 +661,23 @@ grep -q '^npm install -g --no-fund --no-audit openclaw@2026.9.36$' "$log" || fai
 : > "$log"
 out=$(guest OPENCLAW_VERSION=2026.9.36) || fail "pinned rerun: $out"
 [[ $out == *'nothing to do'* ]] || fail 'an unchanged pinned install did work'
+grep -q '^doctor' "$log" && fail 'doctor ran without a move'
 out=$(guest OPENCLAW_VERSION=2026.10.9) || fail "re-pin: $out"
+[[ $out == *'OSR-RELEASE: moved 2026.9.36 to 2026.10.9'* ]] || fail "the move was not reported: $out"
+grep -qx 'openclaw doctor --fix --non-interactive' "$log" && grep -qx 'doctor policy=external gateway=stopped' "$log" ||
+  fail 'doctor did not migrate with the Gateway stopped and its unit left alone'
+[[ -e $state/active ]] || fail 'the Gateway was not started again'
 grep -q '^npm install -g --no-fund --no-audit openclaw@2026.10.9$' "$log" || fail 'a changed pin did not reinstall'
 grep -qE '^(nvm-install|nvm install)' "$log" && fail 'a new OpenClaw pin reinstalled nvm or Node'
 out=$(guest OPENCLAW_VERSION=2026.10.10 FAKE_OC_VERSION=2026.10.9) && fail 'an unapplied pin was accepted'
 [[ $out == *'not OPENCLAW_VERSION 2026.10.10'* ]] || fail "pin mismatch message: $out"
+reset_tree; push_key
+guest OPENCLAW_VERSION=2026.9.36 >/dev/null || fail 'setup for a failed move'
+out=$(guest OPENCLAW_VERSION=2026.10.9 FAKE_NPM_FAIL=1) && fail 'a failed npm install passed'
+[[ $out == *'OpenClaw 2026.9.36 is still installed'* && -e $state/active ]] || fail "failed npm install: $out"
+out=$(guest OPENCLAW_VERSION=2026.10.9 FAKE_DOCTOR_FAIL=1) && fail 'a failed doctor passed'
+[[ $out == *'Roll the CT back to its snapshot'* ]] || fail "failed doctor: $out"
+pass 'moving OpenClaw: a failed install starts the old Gateway again, a failed migration says to roll back'
 pass 'an exact OPENCLAW_VERSION is installed, left alone when unchanged, reinstalled when changed, and enforced'
 
 # 15. Node: an nvm Node below the target floor is refused; a new line reinstalls OpenClaw.

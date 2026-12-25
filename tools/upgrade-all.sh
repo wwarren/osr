@@ -61,8 +61,10 @@ reuse their settings records; provisioners take their recorded answers. Only
 versions move to this repository's pins; an interactive run asks before moving
 a Honcho, DeepSeek Harness or OpenCode release you pinned, and --yes accepts the move.
 Open WebUI and ComfyUI are
-never downgraded. Gitea and Mattermost releases are not pinned here: their setup
-is re-applied (accounts, token and webhook kept) and their version stays.
+never downgraded. Gitea, Mattermost and OpenClaw releases are not pinned here:
+their setup is re-applied (accounts, token and webhook kept) and their version
+stays, unless an interactive run chooses the latest or --latest names them.
+Mattermost and OpenClaw migrate their data, so they move only with a snapshot.
 Hermes Agent itself is not pinned either: its integration (units, dispatcher,
 settings) is upgraded and Hermes stays at its installed version unless
 --update-hermes is given or an interactive run chooses latest (the default;
@@ -84,7 +86,8 @@ that again and asks before its upgrade: the pin (p,
 the answer for --yes), the latest upstream (l, when offered), or keep what
 is installed (k), which skips every CT of that component in this run (--skip
 does that unattended). Components without a repository pin ask whether to
-run their upgrade or reconfigure step (u) or keep them (k). (The router's
+run their upgrade or reconfigure step (u) or keep them (k); Gitea, Mattermost
+and OpenClaw also offer a newer upstream release (l). (The router's
 row is its LiteLLM; it, AirLLM and hcom install their pins and do not offer
 the upstream release.) A commit the installer must check
 (ComfyUI, Open Terminal, Strata, Xolotl, Avalon, Kindi, Colibri, PolyStrata) is the one upstream
@@ -959,7 +962,11 @@ verify_item() {
 take_snapshot() {
     local i=$1 log=$2 id=${I_CT[$1]} name planned current
     SNAP=''
-    $SNAPSHOTS || return 0
+    if ! $SNAPSHOTS; then
+        needs_snapshot "$i" || return 0
+        note "Moving ${I_TARGET[$i]} to another release needs a snapshot (its data is migrated); not done with --no-snapshot."
+        return 1
+    fi
     if [[ ${I_TARGET[$i]} == freellmapi ]]; then
         # A replacement destroys CT snapshots; its provisioner takes a vzdump.
         # A same-release reconfigure keeps the CT and must honor --require-snapshot.
@@ -979,6 +986,10 @@ take_snapshot() {
     fi
     note "CT $id cannot be snapshotted (storage without snapshots, a bind mount, or a lock; see $log)."
     $REQUIRE_SNAPSHOT && return 1
+    if needs_snapshot "$i"; then
+        note "Moving ${I_TARGET[$i]} to another release needs one, because its data is migrated: not upgraded. Choose u to only re-apply its setup."
+        return 1
+    fi
     note 'Without a snapshot, recovery depends on the component updater; check its log after a failure.'
     if $INTERACTIVE && ! ask_yes "Upgrade CT $id without a snapshot?" y; then return 1; fi
     return 0
@@ -1158,7 +1169,7 @@ run_reconfigure() {  # run_reconfigure ITEM MODE
             fi ;;
     esac
     for word in ${I_INFO[$i]}; do
-        case $word in DSH_VERSION=*|HONCHO_REF=*|OPENCODE_VERSION=*|FREELLMAPI_VERSION=*) envs+=("$word") ;; esac
+        case $word in DSH_VERSION=*|HONCHO_REF=*|OPENCODE_VERSION=*|FREELLMAPI_VERSION=*|GITEA_VERSION=*|MATTERMOST_VERSION=*|OPENCLAW_VERSION=*) envs+=("$word") ;; esac
     done
     # FreeLLMAPI's provisioner moves a CT that follows the tested release to it
     # when no release is named. When this run keeps the CT's release (the same
@@ -1327,7 +1338,9 @@ describe_item() {  # what run_item does, for the plan
             esac
             echo ;;
         reconfigure)
-            if unpinned_service "$t"; then
+            if [[ -n ${RELEASE_ENV[$t]:-} && -n $(info_value "$i" "${RELEASE_ENV[$t]}") ]]; then
+                echo "${RELEASE_ENV[$t]}=$(info_value "$i" "${RELEASE_ENV[$t]}") targets/$t/provision-lxc.sh --reconfigure (moves it to the latest upstream release and re-applies its setup$(needs_snapshot "$i" && echo '; only with a snapshot'))"
+            elif unpinned_service "$t"; then
                 echo "targets/$t/provision-lxc.sh --reconfigure (re-applies its setup; this repository does not pin the $t release, so it stays as it is)"
             else
                 echo "$(grep -oE '(DSH_VERSION|HONCHO_REF|OPENCODE_VERSION|FREELLMAPI_VERSION)=[^ ]*' <<< "${I_INFO[$i]}" | tr '\n' ' ')targets/$t/provision-lxc.sh --reconfigure$([[ $t != hermes ]] || echo "; $(hermes_plan "$i")")"
@@ -1417,11 +1430,19 @@ declare -A UPSTREAM_UNPINNED=(
     [basalt]='follows the tip of main (github.com/jesdga95/basalt)'
     [basalt-ada]='follows the tip of main (github.com/KurrynDev13/Basalt-Ada)'
     [maya]='follows its newest vX.Y.Z tag (github.com/mw00/project-maya)'
-    [openclaw]='npm latest at install; kept on upgrade (openclaw update moves it)'
+    [openclaw]='npm latest at install; moves only when you choose the latest'
     [rag-mcp]="this repository's own service (services/rag)"
-    [gitea]="the community script's newest at install; kept on upgrade"
-    [mattermost]="the community script's newest at install; kept on upgrade"
+    [gitea]="the community script's newest at install; moves only when you choose the latest"
+    [mattermost]="the community script's newest at install; moves only when you choose the latest"
     [mqtt]="the CT's Debian package (apt, at each reconfigure)"
+)
+# Those whose provisioner can move the installed release to the latest when
+# asked to (l, or --latest), and the variable that names it. Their usual step
+# (u, --yes) leaves the release alone.
+declare -A RELEASE_ENV=(
+    [gitea]=GITEA_VERSION
+    [mattermost]=MATTERMOST_VERSION
+    [openclaw]=OPENCLAW_VERSION
 )
 # Components with a pin here whose upstream release is shown beside it but not
 # offered: their installers take no other version (same kinds as UPSTREAM).
@@ -1434,7 +1455,8 @@ declare -A UPSTREAM_SHOWN=(
 )
 # Where the newest release of a component without a pin here is looked up, so
 # its question can say whether the CT is behind (same kinds as UPSTREAM; also
-# gh-tag OWNER/REPO, the highest vX.Y.Z tag).
+# gh-tag OWNER/REPO, the highest vX.Y.Z tag; and ct-apt PACKAGE, the version the
+# CT's own apt repositories offer).
 declare -A UPSTREAM_FOLLOWED=(
     [basalt]='gh-branch jesdga95/basalt main'
     [basalt-ada]='gh-branch KurrynDev13/Basalt-Ada main'
@@ -1443,6 +1465,7 @@ declare -A UPSTREAM_FOLLOWED=(
     [gitea]='gh-tag go-gitea/gitea'   # its release list is over 10 MB
     [mattermost]='gh-release mattermost/mattermost'
     [hermes]='gh-latest NousResearch/hermes-agent'
+    [mqtt]='ct-apt mosquitto'
 )
 GITHUB_API=https://api.github.com
 UPSTREAM_OFFLINE=false
@@ -1560,7 +1583,8 @@ case $1 in
     freellmapi) kv /app/server/data/osr-target/settings FREELLMAPI_VERSION ;;
     gitea) /usr/local/bin/gitea --version 2>/dev/null | awk '{ print $3; exit }' ;;
     mattermost) /opt/mattermost/bin/mmctl version 2>/dev/null | sed -n 's/^Version:[[:space:]]*//p' | head -n 1 ;;
-    mqtt) mosquitto -h 2>&1 | sed -n 's/^mosquitto version \([^ ]*\).*/\1/p' | head -n 1 ;;
+    # The package version, so that Debian's own updates (2.0.21-1+deb13u1) count.
+    mqtt) dpkg-query -W -f='${Version}\n' mosquitto 2>/dev/null | grep . || mosquitto -h 2>&1 | sed -n 's/^mosquitto version \([^ ]*\).*/\1/p' | head -n 1 ;;
     hcom) /usr/local/bin/hcom --version 2>/dev/null | awk '{ print $2; exit }' ;;
     monitoring) kv /etc/monitoring-target/release PROMETHEUS_VERSION ;;
     circuitbreaker) cb version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 ;;
@@ -1577,6 +1601,29 @@ installed_release() {
         head -n 1 | tr -d '\r')
     if [[ ! $v =~ ^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$ ]]; then echo '?'
     else shown_version "$v"; fi
+}
+
+# Run in a CT with a package's name as $1: the version its repositories offer
+# now. The lists are fetched into a temporary directory, so the CT's own apt
+# state does not change; an unreachable repository is an error, not "current".
+read -r -d '' APT_CANDIDATE_PROBE <<'PROBE'
+# osr-apt-candidate
+p=$1; d=$(mktemp -d) || exit 1
+trap 'rm -rf "$d"' EXIT
+mkdir -p "$d/lists/partial" "$d/cache/archives/partial"
+set -- -o "Dir::State::lists=$d/lists" -o "Dir::Cache=$d/cache" -o APT::Sandbox::User=root
+timeout 60 apt-get "$@" -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || exit 1
+apt-cache "$@" policy "$p" 2>/dev/null | sed -n 's/^  Candidate: //p' | grep -v '^(none)$'
+PROBE
+
+# apt_candidate TARGET PACKAGE: that, from TARGET's first running CT.
+apt_candidate() {
+    local i
+    for i in "${!I_TARGET[@]}"; do
+        [[ ${I_TARGET[$i]} == "$1" && -z ${I_RESULT[$i]} ]] && ct_running "${I_CT[$i]}" || continue
+        pct exec "${I_CT[$i]}" -- sh -c "$APT_CANDIDATE_PROBE" osr-apt-candidate "$2" </dev/null 2>/dev/null | head -n 1 | tr -d '\r'
+        return
+    done
 }
 
 # upstream_get URL [ACCEPT]: the body in UPSTREAM_BODY, over HTTPS only. GitHub
@@ -1633,8 +1680,9 @@ import json, re, sys
 tags = [t["name"] for t in json.load(sys.stdin) if re.fullmatch(r"v\d+\.\d+\.\d+", t["name"])]
 print(max(tags, key=lambda tag: tuple(int(x) for x in tag[1:].split(".")), default=""))' <<< "$UPSTREAM_BODY" 2>/dev/null) ;;
         gh-branch) v=$ref ;;
+        ct-apt) v=$(apt_candidate "$t" "$repo") ;;
     esac
-    [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || return 1
+    [[ $v =~ ^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$ ]] || return 1
     case $kind in
         gh-tag-commit|gh-branch|gh-latest)
             upstream_get "$GITHUB_API/repos/$repo/commits/$v" application/vnd.github.sha || return 1
@@ -1701,16 +1749,53 @@ ask_release() {
     done
 }
 
-# ask_unpinned TEXT: run the component's usual upgrade/reconfigure step (u),
-# or keep all its CTs as they are (k).
+# ask_unpinned TEXT [latest]: run the component's usual upgrade/reconfigure step
+# (u), or keep all its CTs as they are (k). With latest, moving to the newest
+# release (l) is offered too, and is the default.
 ask_unpinned() {
+    local hint='[U/k]' default=u
+    if [[ ${2:-} == latest ]]; then hint='[u/L/k]' default=l; fi
     while true; do
-        ask "$1 [U/k] " u
+        ask "$1 $hint " "$default"
         case ${REPLY,,} in
             u|upgrade|reconfigure) RELEASE_ANSWER=pinned; return 0 ;;
+            l|latest) if [[ ${2:-} == latest ]]; then RELEASE_ANSWER=latest; return 0; fi ;;
             k|keep) RELEASE_ANSWER=keep; return 0 ;;
         esac
     done
+}
+
+# release_movable TARGET: can its provisioner move the release, and does some
+# CT run an older one than the newest upstream?
+release_movable() {
+    local i
+    [[ -n ${RELEASE_ENV[$1]:-} && ${REL_LATEST[$1]:-} =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    for i in "${!I_TARGET[@]}"; do
+        [[ ${I_TARGET[$i]} == "$1" && -z ${I_RESULT[$i]} ]] || continue
+        version_newer "${REL_LATEST[$1]}" "${I_INSTALLED[$i]:-?}" && return 0
+    done
+    return 1
+}
+
+# decide_move ITEM: give a component moving to the latest its version, unless
+# this CT already runs it (or its version is not known).
+decide_move() {
+    local i=$1 t=${I_TARGET[$1]} latest
+    [[ ${REL_CHOICE[$t]:-} == latest ]] || return 0
+    latest=${REL_LATEST[$t]#v}
+    if version_newer "$latest" "${I_INSTALLED[$i]:-?}"; then
+        I_INFO[i]+=" ${RELEASE_ENV[$t]}=$latest"
+        I_NOTE[i]="${I_INSTALLED[$i]} -> $latest (latest upstream)"
+    elif [[ ${I_INSTALLED[$i]:-?} == '?'* ]]; then
+        I_NOTE[i]='its installed release is not known, so only its setup is re-applied'
+    fi
+}
+
+# needs_snapshot ITEM: is this a move that migrates data the old release cannot
+# use afterwards? Gitea's installer puts its program and database back itself.
+needs_snapshot() {
+    local t=${I_TARGET[$1]}
+    [[ $t == mattermost || $t == openclaw ]] && [[ -n $(info_value "$1" "${RELEASE_ENV[$t]}") ]]
 }
 
 # installed_list TARGET: what its CTs to upgrade run, for a question
@@ -1830,18 +1915,31 @@ choose_release() {
     fi
     REL_CHOICE[$t]=pinned
     if [[ -z $(upstream_spec "$t") ]]; then
-        if $INTERACTIVE && ! $DRY_RUN && ! $PINNED_ONLY && ! in_release_list "$t" "$LATEST"; then
+        if release_movable "$t"; then offered=true; fi
+        if $offered && in_release_list "$t" "$LATEST"; then
+            REL_CHOICE[$t]=latest
+        elif $INTERACTIVE && ! $DRY_RUN && ! $PINNED_ONLY && ! in_release_list "$t" "$LATEST"; then
             case $(method_of "$t") in
                 guest) text='upgrade to the latest with install-target.sh --upgrade' ;;
                 hcom) text='update its hcom installation' ;;
-                *) if unpinned_service "$t" || [[ $t == openclaw ]]; then text='re-apply its setup, which does not change its version'
+                *) if $offered; then text='re-apply its setup only'
+                   elif [[ -n ${RELEASE_ENV[$t]:-} ]]; then text='re-apply its setup, which does not change its version'
+                   elif [[ $t == mqtt ]]; then text='run its provisioner --reconfigure, which installs the newest Debian package'
                    elif [[ $t == rag-mcp ]]; then text="install this clone's release with its provisioner --reconfigure"
                    else text='run its provisioner --reconfigure'; fi ;;
             esac
             show_versions "$t"
-            ask_unpinned "  $(component_label "$t"): $text (u), or keep $(installed_list "$t") and skip its upgrade (k)?"
+            text="  $(component_label "$t"): $text (u)"
+            if $offered; then
+                text+=", also upgrade it to $(latest_label "$t")"
+                [[ $t == gitea ]] || text+=', which needs a snapshot because its data is migrated'
+                text+=' (l)'
+            fi
+            ask_unpinned "$text, or keep $(installed_list "$t") and skip its upgrade (k)?" "$($offered && echo latest)"
             REL_CHOICE[$t]=$RELEASE_ANSWER
         fi
+        [[ ${REL_CHOICE[$t]} != latest ]] ||
+            note "$t: installing the latest upstream release $(latest_label "$t"), which this repository has not tested."
         return 0
     fi
     if [[ -n ${UPSTREAM[$t]:-} ]] && release_offered "$t"; then offered=true; fi
@@ -1937,7 +2035,7 @@ decide_releases() {
         done
     } >&2
     if $DRY_RUN && $INTERACTIVE && ! $PINNED_ONLY && ! in_release_list all "$LATEST"; then
-        note 'Without --dry-run, a run asks for each selected component not named by --latest: pinned (p), latest upstream (l) when offered, or keep (k); components without a pin ask to run their upgrade step (u) or keep (k). This plan proceeds with the repository choices.'
+        note 'Without --dry-run, a run asks for each selected component not named by --latest: pinned (p), latest upstream (l) when offered, or keep (k); components without a pin ask to run their upgrade step (u), take a newer release (l) where they can, or keep (k). This plan proceeds with the repository choices.'
     fi
     for t in "${targets[@]}"; do choose_release "$t"; done
     for i in "${!I_TARGET[@]}"; do
@@ -2086,6 +2184,7 @@ prepare() {
         fi
         case $t in
             open-webui) decide_webui "$i" ;;
+            gitea|mattermost|openclaw) decide_move "$i" ;;
             colibri) decide_colibri_model "$i" ;;
             deepseek-harness)
                 recorded=$(pct exec "$id" -- sed -n 's/^DSH_VERSION=//p' /etc/deepseek-harness/settings 2>/dev/null | head -n 1 | tr -d '"'\''\r')
@@ -2334,7 +2433,7 @@ ABORTED=false
 CURRENT_ITEM=''
 process_item() {
     local i=$1 t=${I_TARGET[$1]} id=${I_CT[$1]} label log pre post status broken unit mode=auto started=false attempt_start
-    local prefer_rollback
+    local prefer_rollback moved
     local -a inactive=()
     label=$(item_label "$i")
     SNAP=''
@@ -2380,6 +2479,14 @@ process_item() {
                     I_RESULT[i]=reapplied; I_NOTE[i]="setup re-applied; the $t release is not pinned here"
                 else
                     I_RESULT[i]=upgraded
+                fi
+                # What an installer that can move the release says it did.
+                if [[ -n ${RELEASE_ENV[$t]:-} ]]; then
+                    moved=$(tail -n "+$((attempt_start + 1))" "$log" | sed -n 's/^OSR-RELEASE: //p' | tail -n 1)
+                    case $moved in
+                        moved\ *) I_RESULT[i]=upgraded; I_NOTE[i]=${moved#moved } ;;
+                        unavailable\ *) I_NOTE[i]="setup re-applied; its package repository does not have ${moved#unavailable }" ;;
+                    esac
                 fi
                 if [[ $t == hermes ]]; then
                     I_NOTE[i]=$(hermes_outcome "$i" "$log" "$attempt_start")
@@ -2619,8 +2726,8 @@ main() {
     if $PINNED_ONLY && [[ -n $LATEST ]]; then die 'Use only one of --pinned and --latest.'; fi
     local word
     for word in ${LATEST//,/ }; do
-        [[ $word == all || $word == hermes || -n ${UPSTREAM[$word]:-} ]] ||
-            die "--latest: $word has no pinned upstream release here (choose from: all hermes $(printf '%s\n' "${!UPSTREAM[@]}" | csort | tr '\n' ' '))."
+        [[ $word == all || $word == hermes || -n ${UPSTREAM[$word]:-} || -n ${RELEASE_ENV[$word]:-} ]] ||
+            die "--latest: $word has no upstream release to choose here (choose from: all hermes $(printf '%s\n' "${!UPSTREAM[@]}" "${!RELEASE_ENV[@]}" | csort | tr '\n' ' '))."
     done
 
     [[ $(id -u) -eq 0 ]] || die 'Run as root on a Proxmox node.'

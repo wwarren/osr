@@ -218,6 +218,11 @@ Gateway can write only `/home/openclaw` and a private `/tmp`. With an exact
 `OPENCLAW_VERSION`, a rerun reinstalls it, so update or clear it when
 upgrading.
 
+`l` in `tools/upgrade-all.sh` moves OpenClaw to the latest release: it
+snapshots the CT, stops the Gateway, installs the release and runs `openclaw
+doctor --fix` to migrate configuration and state. If that fails, roll the CT
+back to the snapshot.
+
 | Provider | Goes to | Example |
 |---|---|---|
 | `osr` | The router-ranked dispatcher (default): `auto`, tiers, every usable router model | `/model osr/xlarge` |

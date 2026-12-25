@@ -167,6 +167,10 @@ case $cmd in
                 if [[ $3 == *osr-installed-version* ]]; then
                     [[ ! -e $MOCK/$id.installed ]] || cat "$MOCK/$id.installed"; exit 0
                 fi
+                if [[ $3 == *osr-apt-candidate* ]]; then
+                    [[ -e $MOCK/$id.candidate ]] || exit 1
+                    cat "$MOCK/$id.candidate"; exit 0
+                fi
                 if [[ $3 == *osr-hcom-relay* ]]; then
                     [[ -e $MOCK/$id.hcom ]] || exit 3
                     cat "$MOCK/$id.hcom"; exit 0
@@ -912,6 +916,7 @@ assert_eq 'Gitea: the highest release tag, no -dev' 28.5.0 "$(in_tool latest_cas
 
 describe 'what a question says about the installed version'
 status_case() {  # status_case TARGET INSTALLED PINNED LATEST COMMIT
+    # shellcheck disable=SC2034  # read by the sourced functions
     REL_PINNED[$1]=$3 REL_LATEST[$1]=$4 REL_COMMIT[$1]=$5
     release_status "$1" "$2"
 }
@@ -932,9 +937,13 @@ assert_eq 'Gitea behind its newest release' 'update available' "$(tables status_
 assert_eq 'the RAG release of this clone' 'up to date' "$(tables status_case rag-mcp 2b29390f75da7020 2b29390f75da7020 '' '')"
 assert_eq 'another RAG release' 'differs from pin' "$(tables status_case rag-mcp 2b29390f75da7020 848061bcc22c80c2 '' '')"
 assert_eq 'nothing to compare with' unknown "$(tables status_case mqtt 2.0.21 '' '' '')"
+assert_eq 'the Debian package its repository offers' 'up to date' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1 '')"
+assert_eq 'a Debian security update of the same release' 'update available' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1+deb13u1 '')"
 assert_eq 'installed version not known' unknown "$(tables status_case router '?' 1.114.2 1.115.1 '')"
 answer_case() {  # answer_case TARGET INSTALLED PINNED: what p is said to do
-    add_item "$1" 901; I_INSTALLED[0]=$2 REL_PINNED[$1]=$3
+    add_item "$1" 901
+    # shellcheck disable=SC2034  # read by the sourced functions
+    I_INSTALLED[0]=$2 REL_PINNED[$1]=$3
     pinned_answer "$1"
 }
 assert_eq 'p never claims a downgrade that does not happen' 're-run its upgrade, which keeps a release newer than the pinned 0.16.80' "$(tables answer_case freellmapi 0.16.84 v0.16.80)"
@@ -1031,11 +1040,11 @@ upstream 'https://api.github.com/repos/aannoo/hcom/releases?per_page=50' '[{"tag
 run_tool '' --dry-run --only hcom
 assert_contains 'hcom: installed, pin and latest' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' hcom 287 0.7.30 "$(sed -n "s/.*== 'hcom \([^']*\)'.*/\1/p" "$ROOT/targets/hcom/install-target.sh")" 'update available' '9.0.0 (not offered: this run installs the pin)')" "$out"
 run_tool '' --dry-run --only hcom --latest hcom
-assert_contains '--latest refuses it' 'hcom has no pinned upstream release here' "$out"
+assert_contains '--latest refuses it' 'hcom has no upstream release to choose here' "$out"
 # Components with no pin here are shown, not asked about.
 conf 286 'ai;ai-tools;osr-target;openclaw'; state 286 openclaw-gateway
 run_tool '' --dry-run --only openclaw
-assert_contains 'OpenClaw keeps its version on upgrade' 'npm latest at install; kept on upgrade' "$out"
+assert_contains 'OpenClaw keeps its version on upgrade' 'npm latest at install; moves only when you choose the latest' "$out"
 
 describe 'router configuration is pushed only after a good router step'
 reset_mock
@@ -1602,6 +1611,76 @@ item_case() {  # item_case TARGET ID OUTPUT: run one item whose upgrade prints O
 rm -rf "$tmp/run"
 assert_eq 'reported as re-applied' reapplied "$(in_tool item_case gitea 275 'Gitea setup done')"
 
+describe 'Gitea, Mattermost and OpenClaw move to a newer release when asked'
+move_fixtures() {
+    reset_mock
+    upstream 'https://api.github.com/repos/go-gitea/gitea/tags?per_page=100' '[{"name": "v28.5.0"}]'
+    upstream 'https://api.github.com/repos/mattermost/mattermost/releases?per_page=50' '[{"tag_name": "v11.7.18"}, {"tag_name": "v12.2.1"}]'
+    upstream https://registry.npmjs.org/-/package/openclaw/dist-tags '{"latest": "2026.12.20"}'
+}
+# move_case TARGET INSTALLED ANSWER: the question, the choice, the plan and what the provisioner gets.
+move_case() {
+    # shellcheck disable=SC2034  # read by decide_releases
+    INTERACTIVE=${MOVE_INTERACTIVE:-true} INCLUDE_STOPPED=false PINNED_ONLY=false UPDATE_HERMES=false LATEST=${MOVE_LATEST:-} WEBUI_TOKEN=x
+    ct_running() { return 0; }
+    ask() { printf '%s\n' "$1"; REPLY=${ANSWER:-$2}; }
+    installed_release() { echo "$INSTALLED"; }
+    local INSTALLED=$2 ANSWER=$3
+    add_item "$1" 275
+    decide_releases 2>&1
+    [[ -n ${I_RESULT[0]} ]] || decide_move 0
+    printf 'RESULT %s|%s\nPLAN %s\n' "${I_RESULT[0]}" "${I_NOTE[0]}" "$(describe_item 0)"
+    env() { printf 'ARGS %s\n' "$*"; }
+    [[ -n ${I_RESULT[0]} ]] || run_reconfigure 0 unattended 2>/dev/null
+}
+move_fixtures
+out=$(in_tool move_case gitea 28.2.0 '')
+assert_contains 'Gitea offers the newer release, as the default' 're-apply its setup only (u), also upgrade it to 28.5.0 (l), or keep 28.2.0 and skip its upgrade (k)? [u/L/k]' "$out"
+assert_contains 'its provisioner gets it' ' GITEA_VERSION=28.5.0 bash ' "$(grep '^ARGS' <<< "$out")"
+assert_contains 'the plan says so' 'PLAN GITEA_VERSION=28.5.0 targets/gitea/provision-lxc.sh --reconfigure (moves it' "$out"
+assert_contains 'and the note' 'RESULT |28.2.0 -> 28.5.0 (latest upstream)' "$out"
+out=$(in_tool move_case gitea 28.2.0 u)
+assert_eq 'u leaves the release alone' '' "$(grep '^ARGS' <<< "$out" | grep GITEA_VERSION)"
+out=$(in_tool move_case gitea 28.5.0 '')
+assert_contains 'nothing newer: not offered' 'which does not change its version (u), or keep 28.5.0 and skip its upgrade (k)? [U/k]' "$out"
+out=$(in_tool move_case mattermost 12.0.1 l)
+assert_contains 'Mattermost: highest release, not the newest listed' ' MATTERMOST_VERSION=12.2.1 bash ' "$(grep '^ARGS' <<< "$out")"
+assert_contains 'and says it needs a snapshot' 'upgrade it to 12.2.1, which needs a snapshot because its data is migrated (l)' "$out"
+out=$(in_tool move_case openclaw 2026.10.9 l)
+assert_contains 'OpenClaw' ' OPENCLAW_VERSION=2026.12.20 bash ' "$(grep '^ARGS' <<< "$out")"
+out=$(MOVE_INTERACTIVE=false in_tool move_case openclaw 2026.10.9 '')
+assert_eq 'unattended: the release stays' '' "$(grep '^ARGS' <<< "$out" | grep OPENCLAW_VERSION)"
+out=$(MOVE_INTERACTIVE=false MOVE_LATEST=openclaw in_tool move_case openclaw 2026.10.9 '')
+assert_contains 'unless --latest names it' ' OPENCLAW_VERSION=2026.12.20 bash ' "$(grep '^ARGS' <<< "$out")"
+out=$(MOVE_LATEST=all in_tool move_case gitea '?' '')
+assert_eq 'an unknown installed release is not moved' '' "$(grep '^ARGS' <<< "$out" | grep GITEA_VERSION)"
+rm -rf "$tmp/run"
+assert_eq 'a move is reported as upgraded' upgraded "$(in_tool item_case gitea 275 'OSR-RELEASE: moved 28.2.0 to 28.5.0')"
+rm -rf "$tmp/run"
+assert_eq 'an apt repository without it is not' reapplied "$(in_tool item_case mattermost 275 'OSR-RELEASE: unavailable 12.2.1; stays at 12.0.1')"
+snapshot_case() {  # snapshot_case TARGET INFO SNAPSHOTS
+    # shellcheck disable=SC2034  # read by take_snapshot
+    SNAPSHOTS=$3 REQUIRE_SNAPSHOT=false RUN_STAMP=t
+    add_item "$1" 275; I_INFO[0]=$2
+    if take_snapshot 0 "$RUN_DIR/snap.log" 2>/dev/null; then echo goes on; else echo not upgraded; fi
+}
+touch "$tmp/mock/275.nosnap"
+assert_eq 'Mattermost does not move without a snapshot' 'not upgraded' "$(in_tool snapshot_case mattermost ' MATTERMOST_VERSION=12.2.1' true)"
+assert_eq 'nor OpenClaw with --no-snapshot' 'not upgraded' "$(in_tool snapshot_case openclaw ' OPENCLAW_VERSION=2026.12.20' false)"
+assert_eq 'its setup alone does' 'goes on' "$(in_tool snapshot_case mattermost '' true)"
+assert_eq 'and Gitea, which restores itself' 'goes on' "$(in_tool snapshot_case gitea ' GITEA_VERSION=28.5.0' true)"
+rm -rf "$tmp/run"
+
+describe 'MQTT is compared with the package its CT is offered'
+reset_mock
+conf 290 'ai;ai-tools;osr-target;mqtt'; state 290 mosquitto
+echo 2.0.21-1 > "$tmp/mock/290.installed"; echo 2.0.21-1+deb13u1 > "$tmp/mock/290.candidate"
+run_tool '' --dry-run --only mqtt
+assert_contains 'an update is seen' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' 'mqtt (Mosquitto)' 290 2.0.21-1 - 'update available' '2.0.21-1+deb13u1')" "$out"
+rm "$tmp/mock/290.candidate"
+run_tool '' --dry-run --only mqtt
+assert_contains 'an unreachable repository is not "up to date"' 'unknown: the lookup failed' "$out"
+
 describe 'only the last attempt says whether anything changed'
 reset_mock
 rm -rf "$tmp/run"; mkdir -p "$tmp/run"
@@ -1772,7 +1851,7 @@ assert_status 'bad --on-failure' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}"
 assert_status 'snapshot options conflict' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --no-snapshot --require-snapshot
 assert_status 'empty --only is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --only=
 assert_status '--pinned with --latest is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --pinned --latest all
-assert_status '--latest with an unknown component is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --latest gitea --list
+assert_status '--latest with an unknown component is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --latest mqtt --list
 assert_status 'empty --latest is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --latest=
 assert_status 'empty --node is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --node=
 assert_status 'unknown --node is refused' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --node=pve9 --list

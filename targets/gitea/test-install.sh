@@ -19,7 +19,7 @@ bash -n "$script" || fail 'shell syntax'
 # --- helpers --------------------------------------------------------------------
 # shellcheck disable=SC1090
 source <(awk '/^# Install helpers/{c=1;next} /^# End install helpers\./{c=0} c' "$script")
-for helper in valid_username valid_email app_ini install_locked token_from_output root_url user_listed write_secret; do
+for helper in valid_username valid_email app_ini install_locked token_from_output root_url version_newer ini_value user_listed write_secret; do
   declare -F "$helper" >/dev/null || fail "helper extraction failed: $helper"
 done
 valid_username osr-router && valid_username gitea-admin || fail 'valid names refused'
@@ -38,6 +38,10 @@ for line in 'INSTALL_LOCK = true' 'DISABLE_REGISTRATION = true' 'ROOT_URL = http
 done
 printf '%s\n' "$ini" > "$tmp/app.ini"
 install_locked "$tmp/app.ini" || fail 'a locked app.ini was not recognised'
+[[ $(ini_value "$tmp/app.ini" database DB_TYPE) == sqlite3 && $(ini_value "$tmp/app.ini" database PATH) == /var/lib/gitea/data/gitea.db ]] || fail 'ini_value'
+[[ -z $(ini_value "$tmp/app.ini" server DB_TYPE) ]] || fail 'ini_value read another section'
+version_newer 28.10.0 28.9.0 && version_newer 28.0.0 1.27.3 || fail 'version_newer'
+if version_newer 28.2.0 28.2.0 || version_newer 28.2.0 28.5.0; then fail 'version_newer: same or older'; fi
 [[ $(root_url "$tmp/app.ini") == http://192.0.2.75:3000 ]] || fail "root_url: $(root_url "$tmp/app.ini")"
 printf '[security]\nINSTALL_LOCK = false\n' > "$tmp/app.ini"
 if install_locked "$tmp/app.ini"; then fail 'an unlocked app.ini counted as locked'; fi
@@ -53,7 +57,7 @@ pass 'helpers: names, app.ini, the lock, ROOT_URL, token output and the user lis
 
 out=$(bash "$script" --dry-run) || fail 'dry run'
 [[ $out == *'INSTALL_LOCK, registration off'* && $out == *'write:repository,write:user token'* ]] || fail "dry run: $out"
-for bad in GITEA_ROUTER_USER=admin GITEA_SITE_ADMIN=osr-router GITEA_SITE_ADMIN_EMAIL=nope; do
+for bad in GITEA_ROUTER_USER=admin GITEA_SITE_ADMIN=osr-router GITEA_SITE_ADMIN_EMAIL=nope GITEA_VERSION=latest; do
   if env "$bad" bash "$script" --dry-run >/dev/null 2>&1; then fail "accepted $bad"; fi
 done
 pass 'the dry run plans the setup; reserved or clashing names and bad emails are refused'
@@ -75,10 +79,12 @@ stub chown 'exit 0'
 stub sleep 'exit 0'
 stub hostname '[[ $1 == -I ]] && echo "192.0.2.75 fd00::75"'
 stub install 'a=(); while (( $# )); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
-stub systemctl 'case $1 in stop) rm -f "$FAKE_STATE/running" ;; restart) [[ -n ${FAKE_NO_START:-} ]] || touch "$FAKE_STATE/running" ;; esac; exit 0'
+stub systemctl 'case $1 in stop) rm -f "$FAKE_STATE/running" ;; start|restart) [[ -n ${FAKE_NO_START:-} ]] || touch "$FAKE_STATE/running" ;; esac; exit 0'
 # gitea: generate secret, migrate, admin user list/create/generate-access-token.
 cat > "$bin/gitea" <<'EOF'
 #!/usr/bin/env bash
+version=28.2.0
+if [[ $1 == --version ]]; then echo "gitea version $version built with GNU Make"; exit 0; fi
 echo "gitea $*" >> "$FAKE_LOG"
 args=()
 while (( $# )); do case $1 in --config|--work-path) shift 2 ;; *) args+=("$1"); shift ;; esac; done
@@ -86,7 +92,9 @@ set -- "${args[@]}"
 users=$FAKE_STATE/users
 case "$1 $2 $3" in
   "generate secret "*) printf 'secret-%s-%s\n' "$3" "$RANDOM" ;;
-  migrate*) touch "$FAKE_STATE/migrated" ;;
+  migrate*) touch "$FAKE_STATE/migrated"
+    [[ -z ${FAKE_DB:-} ]] || echo "schema of $version" > "$FAKE_DB"
+    [[ $version != "${FAKE_MIGRATE_FAIL:-}" ]] || exit 1 ;;
   "admin user list")
     printf 'ID   Username   Email   IsActive IsAdmin 2FA\n'
     if [[ -f $users ]]; then cat "$users"; fi ;;
@@ -109,7 +117,17 @@ chmod +x "$bin/gitea"
 cat > "$bin/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "curl $*" >> "$FAKE_LOG"
+out=/dev/stdout prev=''
+for a; do [[ $prev != -o ]] || out=$a; prev=$a; done
+case ${*: -1} in
+  https://github.com/go-gitea/gitea/releases/download/v28.5.0/*.sha256)
+    [[ -e $FAKE_STATE/running ]] || echo 'downloaded while stopped' >> "$FAKE_LOG"
+    echo "${FAKE_SUM:-$(sha256sum < "$FAKE_NEW" | cut -d' ' -f1)}  gitea-28.5.0"; exit ;;
+  https://github.com/go-gitea/gitea/releases/download/v28.5.0/*) cp "$FAKE_NEW" "$out"; exit ;;
+  https://*) exit 22 ;;
+esac
 [[ -e $FAKE_STATE/running ]] || exit 7
+if [[ -n ${FAKE_SICK:-} && $("$GITEA_BIN" --version) == *" $FAKE_SICK "* ]]; then exit 22; fi
 hdr=''
 while (( $# )); do
   [[ $1 == -H && $2 == @* ]] && hdr=$(cat "${2#@}")
@@ -192,5 +210,62 @@ reset
 if out=$(guest GITEA_BIN="$tmp/none"); then fail 'a CT without Gitea was accepted'; fi
 [[ $out == *'No Gitea at'* ]] || fail "missing binary message: $out"
 pass 'a CT without the community-script Gitea is refused'
+
+# --- moving to another release ------------------------------------------------------
+cp "$bin/gitea" "$tmp/gitea-28.2.0"
+sed 's/^version=28.2.0$/version=28.5.0/' "$bin/gitea" > "$tmp/gitea-28.5.0"; chmod +x "$tmp/gitea-28.5.0"
+db=$work/data/gitea.db
+ready_for_upgrade() {
+  reset
+  cp -p "$tmp/gitea-28.2.0" "$bin/gitea"
+  guest >/dev/null || fail 'setup before an upgrade'
+  echo 'schema of 28.2.0' > "$db"; echo 'wal of 28.2.0' > "$db-wal"
+  config=$(< "$etc/app.ini"); token=$(< "$target/router-token"); : > "$log"
+}
+move() { guest GITEA_VERSION="${want:-28.5.0}" FAKE_NEW="$tmp/gitea-28.5.0" FAKE_DB="$db" "$@"; }
+untouched() {  # the old Gitea, its data and settings are in place and it runs
+  [[ $("$bin/gitea" --version) == *' 28.2.0 '* ]] || fail "$1: the program was replaced"
+  [[ $(< "$db") == 'schema of 28.2.0' && $(< "$db-wal") == 'wal of 28.2.0' ]] || fail "$1: the database is not the old one"
+  [[ $(< "$etc/app.ini") == "$config" && -e $state/running ]] || fail "$1: app.ini changed or Gitea is stopped"
+  [[ ! -e $bin/gitea.new ]] && ! compgen -G "$work/osr-upgrade-*" >/dev/null || fail "$1: files left behind"
+}
+
+ready_for_upgrade
+out=$(move) || fail "upgrade: $out"
+[[ $out == *'OSR-RELEASE: moved 28.2.0 to 28.5.0'* && $("$bin/gitea" --version) == *' 28.5.0 '* ]] || fail "not upgraded: $out"
+[[ $(< "$db") == 'schema of 28.5.0' && $(< "$target/router-token") == "$token" ]] || fail 'not migrated, or the token was replaced'
+grep -q 'downloaded while stopped' "$log" && fail 'Gitea was stopped before the download'
+if compgen -G "$work/osr-upgrade-*" >/dev/null || [[ -e $bin/gitea.new ]]; then fail 'the backup was left behind'; fi
+: > "$log"; out=$(move) || fail "rerun at the release: $out"
+[[ $out == *'already 28.5.0'* && $out != *OSR-RELEASE* ]] && ! grep -q 'systemctl stop' "$log" || fail "rerun: $out"
+out=$(want=28.4.0 move) || fail "older release: $out"
+[[ $out == *'Keeping Gitea 28.5.0, newer than 28.4.0'* ]] || fail "downgraded: $out"
+pass 'GITEA_VERSION moves an older Gitea: checked download, migrated database, token kept; never a downgrade'
+
+ready_for_upgrade
+if out=$(move FAKE_SUM="$(printf '%064d' 0)"); then fail 'a wrong checksum was accepted'; fi
+[[ $out == *'does not match its checksum'* ]] || fail "checksum message: $out"
+grep -q 'systemctl stop' "$log" && fail 'Gitea was stopped for a bad download'
+untouched 'bad checksum'
+if out=$(want=28.9.9 move); then fail 'a missing release was accepted'; fi
+untouched 'missing release'
+pass 'a bad or missing download changes nothing and never stops Gitea'
+
+ready_for_upgrade
+if out=$(move FAKE_MIGRATE_FAIL=28.5.0); then fail 'a failed migration passed'; fi
+[[ $out == *'The previous Gitea is running again.'* ]] || fail "restore message: $out"
+untouched 'failed migration'
+ready_for_upgrade
+if out=$(move FAKE_SICK=28.5.0); then fail 'a release that never answers passed'; fi
+[[ $out == *'did not answer'* && $out == *'The previous Gitea is running again.'* ]] || fail "sick message: $out"
+untouched 'a release that never answers'
+pass 'a failed migration or start puts the program, the database and app.ini back'
+
+ready_for_upgrade
+sed -i 's/^DB_TYPE = sqlite3$/DB_TYPE = postgres/' "$etc/app.ini"; config=$(< "$etc/app.ini")
+if out=$(move); then fail 'an external database was accepted'; fi
+[[ $out == *'external database'* ]] || fail "external database message: $out"
+untouched 'external database'
+pass 'a Gitea with an external database is not moved'
 
 printf '%s Gitea target install cases passed. Nothing was installed.\n' "$passed"

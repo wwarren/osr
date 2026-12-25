@@ -16,6 +16,10 @@
 # a webhook that still exists is kept.
 #   bash install-target.sh            configure, or check and repair
 #   bash install-target.sh --dry-run  print the plan; change nothing
+# With MATTERMOST_VERSION set, an older Mattermost is first moved to that
+# release from its apt repository. The new server migrates the database, and
+# the old package cannot use it afterwards: take a snapshot of the CT first
+# (tools/upgrade-all.sh does).
 set -Eeuo pipefail
 umask 077
 
@@ -40,6 +44,9 @@ Settings (environment; all optional):
   MATTERMOST_CHANNEL=osr-monitor    alert channel (its URL name)
   MATTERMOST_ADMIN_USER=mmadmin        administrator account
   MATTERMOST_ADMIN_EMAIL=<admin>@<host>.local
+  MATTERMOST_VERSION=<X.Y.Z>           move an older Mattermost to this release
+                                       (or the newest one up to it that its apt
+                                       repository has); snapshot the CT first
 Results (root-only, 0600) in /etc/mattermost-target: url, admin-user,
 admin-password, webhook-url.
 USAGE
@@ -97,6 +104,45 @@ print(value if isinstance(value, str) else json.dumps(value))
 '
 }
 
+# version_newer A B: is release A (X.Y.Z) newer than B?
+version_newer() {
+  [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]
+}
+
+# package_release VERSION: the release in a package version (12.0.1-0 -> 12.0.1).
+package_release() { local v=${1#*:}; printf '%s\n' "${v%%-*}"; }
+
+# newest_package HAVE WANT < `apt-cache madison` output: the newest package
+# version whose release is newer than HAVE and not newer than WANT, or nothing.
+newest_package() {
+  local line version release best='' best_release=$1
+  while IFS= read -r line; do
+    version=$(awk -F'|' '{ gsub(/[[:space:]]/, "", $2); print $2 }' <<< "$line")
+    release=$(package_release "$version")
+    [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    if version_newer "$release" "$2" || ! version_newer "$release" "$best_release"; then continue; fi
+    best=$version best_release=$release
+  done
+  [[ -z $best ]] || printf '%s\n' "$best"
+}
+
+# local_database < config.json: the name of the PostgreSQL database on this
+# host the server uses. Exit 1 for any other.
+local_database() {
+  python3 -c '
+import json, sys
+from urllib.parse import urlparse
+sql = json.load(sys.stdin).get("SqlSettings", {})
+url = urlparse(sql.get("DataSource", ""))
+name = url.path.lstrip("/")
+if sql.get("DriverName") != "postgres" or url.scheme not in ("postgres", "postgresql") or not name:
+    sys.exit(1)
+if url.hostname not in ("localhost", "127.0.0.1", "::1"):
+    sys.exit(1)
+print(name)
+'
+}
+
 # dropin: the systemd drop-in that turns local mode on.
 dropin() {
   printf '%s\n' '# Written by the open-smart-router mattermost target: lets mmctl --local' \
@@ -144,9 +190,14 @@ valid_handle "$MATTERMOST_CHANNEL" || die "MATTERMOST_CHANNEL '$MATTERMOST_CHANN
 valid_username "$MATTERMOST_ADMIN_USER" || die "MATTERMOST_ADMIN_USER '$MATTERMOST_ADMIN_USER' must be 3-22 lowercase letters, digits, . _ or -, starting with a letter."
 valid_email "$MATTERMOST_ADMIN_EMAIL" || die 'Invalid MATTERMOST_ADMIN_EMAIL.'
 [[ $HEALTH_TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] || die 'Invalid HEALTH_TIMEOUT.'
+MATTERMOST_VERSION=${MATTERMOST_VERSION:-}
+MATTERMOST_VERSION=${MATTERMOST_VERSION#v}
+[[ -z $MATTERMOST_VERSION || $MATTERMOST_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'MATTERMOST_VERSION must be a release such as 12.2.1.'
 
 if (( dry_run )); then
   printf '+ write %s/10-local-mode.conf (MM_SERVICESETTINGS_ENABLELOCALMODE=true); restart mattermost\n' "$MM_DROPIN_DIR"
+  [[ -z $MATTERMOST_VERSION ]] ||
+    printf '+ if Mattermost is older than %s: download its package, stop mattermost, dump the database, upgrade the package and start it\n' "$MATTERMOST_VERSION"
   printf '+ wait for http://127.0.0.1:%s/api/v4/system/ping and %s\n' "$MM_PORT" "$MM_SOCKET"
   printf '+ create administrator %s (password in %s/admin-password), team %s, channel %s if missing\n' \
     "$MATTERMOST_ADMIN_USER" "$MM_TARGET_ETC" "$MATTERMOST_TEAM" "$MATTERMOST_CHANNEL"
@@ -182,6 +233,85 @@ mm_ready() {
   return 1
 }
 
+# --- moving to another release ----------------------------------------------------
+# upgrade_stage: 0 nothing changed, 1 mattermost stopped, 2 package being replaced.
+upgrade_stage=0 upgrade_backup=''
+finish_upgrade() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  set +e
+  (( upgrade_stage )) || exit "$rc"
+  (( rc )) || rc=1
+  if (( upgrade_stage == 1 )); then
+    systemctl start mattermost.service
+    rm -rf -- "$upgrade_backup"
+    note 'Mattermost was not upgraded; the installed release was started again.'
+  else
+    note 'The upgrade failed after the package was changed. The old release cannot use a migrated database: roll the CT back to its snapshot.'
+    note "The database dump and config.json from before the upgrade are in $upgrade_backup."
+  fi
+  exit "$rc"
+}
+
+# upgrade_mattermost VERSION: move an older Mattermost package to VERSION, or to
+# the newest release up to it that the CT's apt repository has. Everything that
+# can fail without touching Mattermost comes first.
+upgrade_mattermost() {
+  local want=$1 have package db config=$MM_HOME/config/config.json need avail
+  local -a apt=(env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -y -o DPkg::Lock::Timeout=300
+                -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+  # shellcheck disable=SC2016  # dpkg-query expands it
+  have=$(dpkg-query -W -f='${Version}' mattermost 2>/dev/null) ||
+    die 'Mattermost is not installed from its apt package here; upgrade it by hand. Nothing was changed.'
+  have=$(package_release "$have")
+  [[ $have =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Cannot tell which release is installed ($have); nothing was changed."
+  if [[ $have == "$want" ]]; then note "Mattermost is already $want."; return 0; fi
+  if version_newer "$have" "$want"; then note "Keeping Mattermost $have, newer than $want."; return 0; fi
+  if systemctl show -p Environment mattermost.service 2>/dev/null | grep -qE 'MM_(CONFIG|SQLSETTINGS_DATASOURCE)='; then
+    die 'This Mattermost takes its database from the environment, which this script cannot back up; upgrade it by hand. Nothing was changed.'
+  fi
+  db=$(local_database < "$config") ||
+    die 'This Mattermost does not use a PostgreSQL database in this CT, so it cannot be backed up here; upgrade it by hand. Nothing was changed.'
+
+  "${apt[@]}" update >/dev/null || die "apt-get update failed; Mattermost was not changed."
+  package=$(apt-cache madison mattermost | newest_package "$have" "$want")
+  if [[ -z $package ]]; then
+    note "Mattermost's apt repository has nothing newer than $have yet (upstream released $want)."
+    # tools/upgrade-all.sh reads the OSR-RELEASE lines.
+    printf 'OSR-RELEASE: unavailable %s; stays at %s\n' "$want" "$have"
+    return 0
+  fi
+  need=$(( $( cd / && runuser -u postgres -- psql -Atqc "SELECT pg_database_size('${db//\'/\'\'}') / 1024" ) * 2 + 2048 * 1024 ))
+  avail=$(df -Pk -- "$MM_HOME" | awk 'NR == 2 { print $4 }')
+  (( avail >= need )) || die "Not enough disk space: $((need / 1024)) MiB needed, $((avail / 1024)) MiB free. Mattermost was not changed."
+  note "Downloading Mattermost $package; $have keeps running."
+  "${apt[@]}" install --download-only --only-upgrade "mattermost=$package" >/dev/null ||
+    die "Could not download Mattermost $package; Mattermost was not changed."
+
+  trap finish_upgrade EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  note 'Stopping Mattermost and dumping its database.'
+  # MM_BACKUP_DIR is for the tests.
+  upgrade_backup=${MM_BACKUP_DIR:-/var/backups/osr-mattermost-$have-$(date +%Y%m%d%H%M%S)}
+  install -d -m 0700 "$upgrade_backup"
+  upgrade_stage=1
+  systemctl stop mattermost.service
+  ( cd / && runuser -u postgres -- pg_dump -Fc -- "$db" ) > "$upgrade_backup/mattermost.dump"
+  cp -p -- "$config" "$upgrade_backup/config.json"
+  upgrade_stage=2
+  note "Installing Mattermost $package (the server migrates its database when it starts)."
+  "${apt[@]}" install --only-upgrade "mattermost=$package"
+  # The package keeps config.json; put it back should a release ever not.
+  [[ -s $config && $(local_database < "$config" || true) == "$db" ]] || cp -p -- "$upgrade_backup/config.json" "$config"
+  systemctl daemon-reload
+  systemctl restart mattermost.service
+  mm_ready || die "Mattermost $package did not come up within ${HEALTH_TIMEOUT}s; see: journalctl -u mattermost"
+  upgrade_stage=0
+  trap - EXIT INT TERM HUP
+  rm -rf -- "$upgrade_backup"
+  printf 'OSR-RELEASE: moved %s to %s\n' "$have" "$(package_release "$package")"
+}
+
 install -d -m 0700 "$MM_TARGET_ETC"
 
 # --- local mode -----------------------------------------------------------------------
@@ -194,6 +324,7 @@ if [[ "$(cat "$MM_DROPIN_DIR/10-local-mode.conf" 2>/dev/null)" != "$(dropin)" ]]
   note 'Enabled mmctl local mode (systemd drop-in) and restarted Mattermost.'
 fi
 mm_ready || die "Mattermost or its local socket $MM_SOCKET did not come up within ${HEALTH_TIMEOUT}s; see: journalctl -u mattermost"
+[[ -z $MATTERMOST_VERSION ]] || upgrade_mattermost "$MATTERMOST_VERSION"
 
 site_url=$(mm config get ServiceSettings.SiteURL 2>/dev/null | config_value || true)
 if [[ -z $site_url ]]; then

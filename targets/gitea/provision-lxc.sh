@@ -49,7 +49,10 @@ GitHub, so the Gitea version is not pinned either.
 --dry-run validates inputs and prints the commands without running anything.
 --create-only creates the CT only and prints the browser setup steps.
 --reconfigure runs install-target.sh again in the existing CT_ID (no community
-script), e.g. to repair the setup or after a failed first run.
+script), e.g. to repair the setup or after a failed first run. With
+GITEA_VERSION=<X.Y.Z> it also moves an older Gitea to that release;
+its program, database and
+app.ini are put back if that fails.
 For an unattended run without a terminal, set IP_CIDR (and GATEWAY for a
 static IP); a dry run also needs CT_ID, since it makes no cluster query.
 USAGE
@@ -122,6 +125,7 @@ SSH_PUBLIC_KEY=${SSH_PUBLIC_KEY:-}
 READY_TIMEOUT=${READY_TIMEOUT:-120}
 COMMUNITY_SCRIPT_URL=${COMMUNITY_SCRIPT_URL:-$COMMUNITY_SCRIPT_DEFAULT_URL}
 COMMUNITY_SCRIPT_SHA256=${COMMUNITY_SCRIPT_SHA256:-}
+GITEA_VERSION=${GITEA_VERSION:-}
 # Host paths, overridable for the tests only.
 PVE_NODES_DIR=${PVE_NODES_DIR:-/etc/pve/nodes}
 SYS_NET_DIR=${SYS_NET_DIR:-/sys/class/net}
@@ -174,6 +178,8 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 [[ -z $SSH_PUBLIC_KEY || -r $SSH_PUBLIC_KEY || $dry_run == 1 ]] || die "SSH_PUBLIC_KEY is not readable: $SSH_PUBLIC_KEY"
 [[ $COMMUNITY_SCRIPT_URL =~ ^https://[A-Za-z0-9./_-]+\.sh$ ]] || die 'COMMUNITY_SCRIPT_URL must be an https URL of a .sh file.'
 [[ -z $COMMUNITY_SCRIPT_SHA256 || $COMMUNITY_SCRIPT_SHA256 =~ ^[0-9A-Fa-f]{64}$ ]] || die 'COMMUNITY_SCRIPT_SHA256 must be 64 hex digits.'
+[[ -z $GITEA_VERSION || $mode == reconfigure ]] || die 'GITEA_VERSION needs --reconfigure (a new CT gets the newest release).'
+[[ -z $GITEA_VERSION || $GITEA_VERSION =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'GITEA_VERSION must be a release such as 28.5.0.'
 [[ -z $TEMPLATE_STORAGE || $TEMPLATE_STORAGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid TEMPLATE_STORAGE.'
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -273,7 +279,7 @@ else
     run pct push "$CT_ID" "$source_dir/install-target.sh" "$deploy/install-target.sh" --perms 0755
     run pct exec "$CT_ID" -- env "GITEA_DOMAIN=$domain" "GITEA_SITE_ADMIN=${GITEA_SITE_ADMIN:-}" "GITEA_ROUTER_USER=${GITEA_ROUTER_USER:-}" \
         "GITEA_SITE_ADMIN_EMAIL=${GITEA_SITE_ADMIN_EMAIL:-}" "GITEA_ROUTER_EMAIL=${GITEA_ROUTER_EMAIL:-}" \
-        bash "$deploy/install-target.sh"
+        ${GITEA_VERSION:+"GITEA_VERSION=$GITEA_VERSION"} bash "$deploy/install-target.sh"
     if (( ! dry_run )); then
         url=$(pct exec "$CT_ID" -- cat /etc/gitea-target/url 2>/dev/null || true)
         admin=$(pct exec "$CT_ID" -- cat /etc/gitea-target/admin-user 2>/dev/null || true)

@@ -91,6 +91,14 @@ refuse 'MATTERMOST_ADMIN_USER' MATTERMOST_ADMIN_USER=X
 refuse 'MATTERMOST_TEAM' MATTERMOST_TEAM='Ops Team'
 pass 'the guest settings and modes are checked before anything is created'
 
+plan --reconfigure
+lacks 'MATTERMOST_VERSION='
+plan --reconfigure MATTERMOST_VERSION=v12.2.1
+has 'MATTERMOST_VERSION=v12.2.1 bash /root/'
+refuse 'MATTERMOST_VERSION needs --reconfigure' MATTERMOST_VERSION=12.2.1
+refuse 'MATTERMOST_VERSION must be a release' --reconfigure MATTERMOST_VERSION=latest
+pass 'MATTERMOST_VERSION is handed to the guest setup of an existing CT only'
+
 "$bash_bin" -n "$tool"
 "$bash_bin" -n "$here/install-target.sh"
 

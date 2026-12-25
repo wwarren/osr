@@ -51,7 +51,10 @@ when it runs.
 --dry-run validates inputs and prints the commands without running anything.
 --create-only creates the CT only and prints the browser setup steps.
 --reconfigure runs install-target.sh again in the existing CT_ID (no community
-script), e.g. to repair the setup or after a failed first run.
+script), e.g. to repair the setup or after a failed first run. With
+MATTERMOST_VERSION=<X.Y.Z> it also moves an older Mattermost to that release;
+take a snapshot of the CT
+first, because the new server migrates the database.
 USAGE
 }
 
@@ -124,6 +127,7 @@ MATTERMOST_CHANNEL=${MATTERMOST_CHANNEL:-}
 READY_TIMEOUT=${READY_TIMEOUT:-120}
 COMMUNITY_SCRIPT_URL=${COMMUNITY_SCRIPT_URL:-$COMMUNITY_SCRIPT_DEFAULT_URL}
 COMMUNITY_SCRIPT_SHA256=${COMMUNITY_SCRIPT_SHA256:-}
+MATTERMOST_VERSION=${MATTERMOST_VERSION:-}
 MATTERMOST_CT_VERSION=${MATTERMOST_CT_VERSION:-24.04}
 # Host paths, overridable for the tests only.
 PVE_NODES_DIR=${PVE_NODES_DIR:-/etc/pve/nodes}
@@ -185,6 +189,8 @@ if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 40
 # 26.04 remains selectable for future testing, but Mattermost does not currently support it.
 [[ $MATTERMOST_CT_VERSION =~ ^(24\.04|26\.04)$ ]] ||
     die 'MATTERMOST_CT_VERSION must be 24.04 or 26.04 (Mattermost publishes for Ubuntu only).'
+[[ -z $MATTERMOST_VERSION || $mode == reconfigure ]] || die 'MATTERMOST_VERSION needs --reconfigure (a new CT gets the newest release).'
+[[ -z $MATTERMOST_VERSION || $MATTERMOST_VERSION =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'MATTERMOST_VERSION must be a release such as 12.2.1.'
 [[ -z $TEMPLATE_STORAGE || $TEMPLATE_STORAGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid TEMPLATE_STORAGE.'
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -285,7 +291,7 @@ else
     run pct push "$CT_ID" "$source_dir/install-target.sh" "$deploy/install-target.sh" --perms 0755
     run pct exec "$CT_ID" -- env "MATTERMOST_CHANNEL=$MATTERMOST_CHANNEL" "MATTERMOST_TEAM=${MATTERMOST_TEAM:-}" \
         "MATTERMOST_ADMIN_USER=${MATTERMOST_ADMIN_USER:-}" "MATTERMOST_ADMIN_EMAIL=${MATTERMOST_ADMIN_EMAIL:-}" \
-        bash "$deploy/install-target.sh"
+        ${MATTERMOST_VERSION:+"MATTERMOST_VERSION=$MATTERMOST_VERSION"} bash "$deploy/install-target.sh"
     if (( ! dry_run )); then
         url=$(pct exec "$CT_ID" -- cat /etc/mattermost-target/url 2>/dev/null || true)
         admin=$(pct exec "$CT_ID" -- cat /etc/mattermost-target/admin-user 2>/dev/null || true)
