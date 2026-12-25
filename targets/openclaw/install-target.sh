@@ -964,6 +964,14 @@ providers_sha256=$(sha256sum "$stage/providers.json" | cut -d' ' -f1)
 if [[ ! -f $OC_CONFIG ]]; then
   run_oc setup --baseline
 fi
+# OpenClaw sends `config set` to a Gateway that owns its state: one that is
+# still starting refuses it (restarting the dispatcher above restarts the
+# Gateway, which requires it), and a running one fails every change that needs
+# a restart. So it is stopped here and started with the new settings in step 4.
+if [[ -f $UNIT_DIR/$UNIT ]]; then
+  note "Stopping $UNIT while its configuration is written."
+  systemctl stop "$UNIT"
+fi
 if [[ ! -s $OC_ETC/api-key ]]; then
   openssl rand -hex 32 > "$OC_ETC/api-key.new"
   chmod 0600 "$OC_ETC/api-key.new"

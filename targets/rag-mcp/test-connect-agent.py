@@ -62,6 +62,39 @@ class Connector(unittest.TestCase):
             with self.assertRaises(module.urllib.error.HTTPError):
                 module.whoami("http://192.0.2.70:8091", "k")
 
+    def openclaw_calls(self, action, active=True, fail=False):
+        """The commands ACTION runs for an OpenClaw whose Gateway is ACTIVE."""
+        calls = []
+
+        def run(command, **options):
+            calls.append(command[:1] + command[-1:] if command[0] == "runuser" else command)
+            if command[0] == "runuser" and fail:
+                raise module.subprocess.CalledProcessError(1, command)
+            return mock.Mock(returncode=0 if command[1] != "is-active" or active else 3)
+
+        with mock.patch.object(module.subprocess, "run", side_effect=run), \
+                mock.patch.object(module, "environment"), mock.patch.object(module.os.path, "exists", return_value=True):
+            try:
+                action()
+            except module.subprocess.CalledProcessError:
+                calls.append("failed")
+        return calls
+
+    def test_openclaw_is_configured_with_its_gateway_stopped(self):
+        unit = "openclaw-gateway.service"
+        ask, stop, start = (["systemctl", "is-active", "--quiet", unit], ["systemctl", "stop", unit],
+                            ["systemctl", "start", unit])
+        write = ["runuser", "--replace"]
+
+        def connect():
+            module.configure("openclaw", "http://192.0.2.70:8091", "k")
+
+        self.assertEqual(self.openclaw_calls(connect), [ask, stop, write, start])
+        self.assertEqual(self.openclaw_calls(connect, active=False), [ask, stop, write])
+        self.assertEqual(self.openclaw_calls(connect, fail=True), [ask, stop, write, start, "failed"])
+        self.assertEqual(self.openclaw_calls(lambda: module.remove("openclaw")),
+                         [ask, stop, ["runuser", "mcp.servers.osr-rag"], start])
+
 
 if __name__ == "__main__":
     unittest.main()

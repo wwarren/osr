@@ -5,6 +5,7 @@
   remove KIND       take it out again
 """
 
+import contextlib
 import json
 import os
 import pathlib
@@ -84,6 +85,20 @@ def deepseek_overlay(content, url):
     return content.rstrip() + "\n" + block
 
 
+@contextlib.contextmanager
+def openclaw_stopped():
+    """OpenClaw sends config writes to a running Gateway, which fails those
+    that need a restart: stop it for them, and start it again if it ran."""
+    unit = "openclaw-gateway.service"
+    active = subprocess.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+    subprocess.run(["systemctl", "stop", unit], check=True)
+    try:
+        yield
+    finally:
+        if active:
+            subprocess.run(["systemctl", "start", unit], check=True)
+
+
 def unset(user, home, binary, name):
     try:
         as_agent(user, home, binary, "config", "unset", name)
@@ -101,8 +116,9 @@ def remove(kind):
         unset("hermes", "/home/hermes", "/home/hermes/.local/bin/hermes", "mcp_servers.osr_rag")
         unit = "hermes-gateway.service"
     elif kind == "openclaw":
-        unset("openclaw", "/home/openclaw", "/home/openclaw/.local/bin/openclaw", "mcp.servers.osr-rag")
-        unit = "openclaw-gateway.service"
+        with openclaw_stopped():
+            unset("openclaw", "/home/openclaw", "/home/openclaw/.local/bin/openclaw", "mcp.servers.osr-rag")
+        return
     elif kind == "opencode":
         path = pathlib.Path("/home/opencode/.config/opencode/opencode.json")
         if path.exists():
@@ -150,9 +166,10 @@ def configure(kind, url, key):
         environment(home + "/.openclaw/.env", key)
         server = {"url": url + "/mcp", "transport": "streamable-http",
                   "headers": {"Authorization": "Bearer ${OSR_RAG_KEY}"}}
-        as_agent("openclaw", home, home + "/.local/bin/openclaw", "config", "set", "mcp.servers.osr-rag",
-                 json.dumps(server, separators=(",", ":")), "--strict-json", "--replace")
-        unit = "openclaw-gateway.service"
+        with openclaw_stopped():
+            as_agent("openclaw", home, home + "/.local/bin/openclaw", "config", "set", "mcp.servers.osr-rag",
+                     json.dumps(server, separators=(",", ":")), "--strict-json", "--replace")
+        return
     elif kind == "opencode":
         environment("/etc/opencode-target/opencode.env", key)
         path = pathlib.Path("/home/opencode/.config/opencode/opencode.json")

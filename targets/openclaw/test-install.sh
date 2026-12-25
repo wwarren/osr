@@ -304,6 +304,10 @@ case $1 in
     [[ -z ${FAKE_DOCTOR_FAIL:-} ]] || exit 1 ;;
   setup) [[ $2 == --baseline ]] || exit 2; mkdir -p "$HOME/.openclaw/workspace"; touch "$cfg" ;;
   config)
+    # A Gateway that owns the state refuses, or fails, writes made around it.
+    if [[ $2 != validate && -e $FAKE_STATE/active ]]; then
+      echo 'Gateway owning the state could not complete config.get: Gateway not reachable (ECONNREFUSED)' >&2; exit 1
+    fi
     case $2 in
       validate) exit "${FAKE_VALIDATE_RC:-0}" ;;
       unset)
