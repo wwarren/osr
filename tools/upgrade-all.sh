@@ -82,12 +82,14 @@ Before the plan it lists, for every CT it will upgrade, the version installed
 there now, the release pinned here (tested with this repository) and the
 newest upstream release (looked up on GitHub, PyPI or npm), and whether the
 CT is up to date. On a terminal, each component in the version table shows
-that again and asks before its upgrade: the pin (p,
-the answer for --yes), the latest upstream (l, when offered), or keep what
-is installed (k), which skips every CT of that component in this run (--skip
-does that unattended). Components without a repository pin ask whether to
-run their upgrade or reconfigure step (u) or keep them (k); Gitea, Mattermost
-and OpenClaw also offer a newer upstream release (l). (The router's
+that again and asks what to do, offering what applies:
+  R  re-apply its setup; the release stays
+  U  upgrade to latest
+  P  install the release pinned here, where that is not the same as R or U
+  K  keep it: every CT of that component is skipped in this run (--skip does
+     that unattended)
+--yes takes the pins, and re-applies the setup of what has none.
+(The router's
 row is its LiteLLM; it, AirLLM and hcom install their pins and do not offer
 the upstream release.) A commit the installer must check
 (ComfyUI, Open Terminal, Strata, Xolotl, Avalon, Kindi, Colibri, PolyStrata) is the one upstream
@@ -987,7 +989,7 @@ take_snapshot() {
     note "CT $id cannot be snapshotted (storage without snapshots, a bind mount, or a lock; see $log)."
     $REQUIRE_SNAPSHOT && return 1
     if needs_snapshot "$i"; then
-        note "Moving ${I_TARGET[$i]} to another release needs one, because its data is migrated: not upgraded. Choose u to only re-apply its setup."
+        note "Moving ${I_TARGET[$i]} to another release needs one, because its data is migrated: not upgraded. Choose R to only re-apply its setup."
         return 1
     fi
     note 'Without a snapshot, recovery depends on the component updater; check its log after a failure.'
@@ -1437,8 +1439,8 @@ declare -A UPSTREAM_UNPINNED=(
     [mqtt]="the CT's Debian package (apt, at each reconfigure)"
 )
 # Those whose provisioner can move the installed release to the latest when
-# asked to (l, or --latest), and the variable that names it. Their usual step
-# (u, --yes) leaves the release alone.
+# asked to (U, or --latest), and the variable that names it. Their usual step
+# (R, --yes) leaves the release alone.
 declare -A RELEASE_ENV=(
     [gitea]=GITEA_VERSION
     [mattermost]=MATTERMOST_VERSION
@@ -1727,41 +1729,37 @@ in_release_list() {
     return 1
 }
 
-# ask_release TEXT pk|plk DEFAULT: RELEASE_ANSWER pinned (p), latest (l,
-# offered with plk only) or keep (k). DEFAULT is shown in uppercase.
+# ask_choice TARGET DEFAULT LETTER TEXT [LETTER TEXT ...]: ask what to do with a
+# component; RELEASE_ANSWER is the letter chosen. A letter means the same in
+# every question: r re-applies the setup, u upgrades to the latest, p installs
+# the release pinned here (only where that is another choice than r and u), and
+# k, always offered, keeps every CT of it as it is. The hint shows DEFAULT in
+# uppercase.
 RELEASE_ANSWER=''
-ask_release() {
-    local hint='[P/k]' default=${3:-p}
-    if [[ $2 == plk ]]; then
-        case $default in
-            l) hint='[p/L/k]' ;;
-            k) hint='[p/l/K]' ;;
-            *) hint='[P/l/k]' ;;
-        esac
-    fi
-    while true; do
-        ask "$1 $hint " "$default"
-        case ${REPLY,,} in
-            p|pin|pinned) RELEASE_ANSWER=pinned; return 0 ;;
-            l|latest) if [[ $2 == plk ]]; then RELEASE_ANSWER=latest; return 0; fi ;;
-            k|keep) RELEASE_ANSWER=keep; return 0 ;;
-        esac
+ask_choice() {
+    local t=$1 default=$2 text='' letters='' hint='' letter
+    shift 2
+    while (( $# )); do
+        text+="$2 (${1^^}), "
+        letters+=$1
+        shift 2
     done
-}
-
-# ask_unpinned TEXT [latest]: run the component's usual upgrade/reconfigure step
-# (u), or keep all its CTs as they are (k). With latest, moving to the newest
-# release (l) is offered too, and is the default.
-ask_unpinned() {
-    local hint='[U/k]' default=u
-    if [[ ${2:-} == latest ]]; then hint='[u/L/k]' default=l; fi
+    letters+=k
+    for (( letter = 0; letter < ${#letters}; letter++ )); do
+        if [[ ${letters:letter:1} == "$default" ]]; then hint+="/${default^^}"; else hint+="/${letters:letter:1}"; fi
+    done
     while true; do
-        ask "$1 $hint " "$default"
+        ask "  $(component_label "$t"): ${text}keep $(installed_list "$t") (K)? [${hint#/}] " "$default"
         case ${REPLY,,} in
-            u|upgrade|reconfigure) RELEASE_ANSWER=pinned; return 0 ;;
-            l|latest) if [[ ${2:-} == latest ]]; then RELEASE_ANSWER=latest; return 0; fi ;;
-            k|keep) RELEASE_ANSWER=keep; return 0 ;;
+            r|re-apply|reapply) letter=r ;;
+            u|upgrade|l|latest) letter=u ;;
+            p|pin|pinned) letter=p ;;
+            k|keep) letter=k ;;
+            *) continue ;;
         esac
+        [[ $letters == *"$letter"* ]] || continue
+        RELEASE_ANSWER=$letter
+        return 0
     done
 }
 
@@ -1859,8 +1857,11 @@ keeps_newer() {
     esac
 }
 
-# pinned_answer TARGET: what answering p does, given what its CTs run.
-pinned_answer() {
+# pinned_step TARGET OFFERED: what installing the pin does to its CTs, as the
+# letter and text of a choice (STEP_LETTER, STEP_TEXT). OFFERED: is a release
+# newer than the pin a choice too?
+STEP_LETTER='' STEP_TEXT=''
+pinned_step() {
     local t=$1 i v pin same=true newer=true
     pin=$(pinned_label "$t")
     for i in "${!I_TARGET[@]}"; do
@@ -1869,10 +1870,20 @@ pinned_answer() {
         [[ $v == "$pin" ]] || same=false
         if [[ ${REL_PINNED[$t]:-} =~ ^[0-9a-f]{40}$ ]] || ! version_newer "$v" "$pin"; then newer=false; fi
     done
-    if $same; then echo "re-run its upgrade at the pinned $pin"
-    elif $newer && keeps_newer "$t"; then echo "re-run its upgrade, which keeps a release newer than the pinned $pin"
-    elif $newer; then echo "go back to the pinned $pin"
-    else echo "install the pinned $pin"; fi
+    if $same || { $newer && keeps_newer "$t"; }; then STEP_LETTER=r STEP_TEXT='re-apply its setup'
+    elif $newer; then STEP_LETTER=p STEP_TEXT="go back to the pinned $pin"
+    elif $2; then STEP_LETTER=p STEP_TEXT="install the pinned $pin"
+    elif release_is_latest "$t" "$pin"; then STEP_LETTER=u STEP_TEXT="upgrade to latest $pin"
+    else STEP_LETTER=p STEP_TEXT="upgrade to the pinned $pin"; fi
+}
+
+# all_up_to_date TARGET: does every CT of it run the newest known release?
+all_up_to_date() {
+    local i
+    for i in "${!I_TARGET[@]}"; do
+        [[ ${I_TARGET[$i]} == "$1" && -z ${I_RESULT[$i]} ]] || continue
+        [[ $(release_status "$1" "${I_INSTALLED[$i]:-?}") == 'up to date' ]] || return 1
+    done
 }
 
 # show_versions TARGET: before its question, one line for each CT: what it
@@ -1892,24 +1903,29 @@ show_versions() {
     done
 }
 
-# choose_release TARGET: REL_CHOICE pinned, latest or keep (for Hermes, latest
-# runs hermes update). Every selected, running component is asked on a
-# terminal. keep leaves every CT of TARGET as it is: decide_releases marks
-# them kept.
+# choose_release TARGET: REL_CHOICE pinned (its usual step), latest or keep (for
+# Hermes, latest runs hermes update). Every selected, running component is
+# asked on a terminal. keep leaves every CT of TARGET as it is: decide_releases
+# marks them kept.
 # --latest and --pinned answer instead.
 choose_release() {
     local t=$1 offered=false text
+    local -a choices=()
     if [[ $t == hermes ]]; then
         $UPDATE_HERMES && return 0
         if in_release_list hermes "$LATEST"; then UPDATE_HERMES=true; return 0; fi
         if $PINNED_ONLY || ! $INTERACTIVE || $DRY_RUN; then return 0; fi
         show_versions hermes
-        text="  hermes: upgrade its integration only (p), also update Hermes with hermes update (l), or keep $(installed_list hermes) and skip its upgrade (k)?"
-        if installed_at_latest hermes; then ask_release "$text" plk k
-        else ask_release "$text" plk l; fi
+        if installed_at_latest hermes; then
+            ask_choice hermes k r 're-apply its setup'
+        else
+            text='upgrade to latest'
+            [[ -z ${REL_LATEST[$t]:-} ]] || text+=" $(latest_label hermes)"
+            ask_choice hermes u r 're-apply its setup' u "$text"
+        fi
         case $RELEASE_ANSWER in
-            latest) UPDATE_HERMES=true ;;
-            keep) REL_CHOICE[$t]=keep ;;
+            u) UPDATE_HERMES=true ;;
+            k) REL_CHOICE[$t]=keep ;;
         esac
         return 0
     fi
@@ -1919,24 +1935,28 @@ choose_release() {
         if $offered && in_release_list "$t" "$LATEST"; then
             REL_CHOICE[$t]=latest
         elif $INTERACTIVE && ! $DRY_RUN && ! $PINNED_ONLY && ! in_release_list "$t" "$LATEST"; then
-            case $(method_of "$t") in
-                guest) text='upgrade to the latest with install-target.sh --upgrade' ;;
-                hcom) text='update its hcom installation' ;;
-                *) if $offered; then text='re-apply its setup only'
-                   elif [[ -n ${RELEASE_ENV[$t]:-} ]]; then text='re-apply its setup, which does not change its version'
-                   elif [[ $t == mqtt ]]; then text='run its provisioner --reconfigure, which installs the newest Debian package'
-                   elif [[ $t == rag-mcp ]]; then text="install this clone's release with its provisioner --reconfigure"
-                   else text='run its provisioner --reconfigure'; fi ;;
-            esac
             show_versions "$t"
-            text="  $(component_label "$t"): $text (u)"
-            if $offered; then
-                text+=", also upgrade it to $(latest_label "$t")"
-                [[ $t == gitea ]] || text+=', which needs a snapshot because its data is migrated'
-                text+=' (l)'
+            if [[ -n ${RELEASE_ENV[$t]:-} ]]; then
+                # Two steps: its setup alone, or with the newer release.
+                if $offered; then
+                    text="upgrade to latest $(latest_label "$t")"
+                    [[ $t == gitea ]] || text+=' after a snapshot'
+                    ask_choice "$t" u r 're-apply its setup' u "$text"
+                    if [[ $RELEASE_ANSWER == u ]]; then REL_CHOICE[$t]=latest; fi
+                else
+                    ask_choice "$t" r r 're-apply its setup'
+                fi
+            # One step, which installs the newest there is.
+            elif all_up_to_date "$t"; then
+                ask_choice "$t" r r 're-apply its setup'
+            elif [[ $t == rag-mcp ]]; then
+                ask_choice "$t" u u "upgrade to this clone's $(pinned_label "$t")"
+            else
+                text='upgrade to latest'
+                [[ -z ${REL_LATEST[$t]:-} ]] || text+=" $(latest_label "$t")"
+                ask_choice "$t" u u "$text"
             fi
-            ask_unpinned "$text, or keep $(installed_list "$t") and skip its upgrade (k)?" "$($offered && echo latest)"
-            REL_CHOICE[$t]=$RELEASE_ANSWER
+            [[ $RELEASE_ANSWER != k ]] || REL_CHOICE[$t]=keep
         fi
         [[ ${REL_CHOICE[$t]} != latest ]] ||
             note "$t: installing the latest upstream release $(latest_label "$t"), which this repository has not tested."
@@ -1949,16 +1969,25 @@ choose_release() {
         return 0
     else
         show_versions "$t"
-        text="  $(component_label "$t"): $(pinned_answer "$t") (p)"
-        if $offered; then text+=", the latest upstream $(latest_label "$t") (l)"; fi
-        text+=", or keep $(installed_list "$t") and skip its upgrade (k)?"
-        if $offered; then
-            if installed_at_latest "$t"; then ask_release "$text" plk k
-            else ask_release "$text" plk l; fi
-        else
-            ask_release "$text" pk
+        if $offered && installed_at_latest "$t"; then
+            # Already past the pin: the setup is re-applied at that release.
+            choices=(r 're-apply its setup')
+            keeps_newer "$t" || choices+=(p "go back to the pinned $(pinned_label "$t")")
+            ask_choice "$t" k "${choices[@]}"
+            case $RELEASE_ANSWER in
+                r) REL_CHOICE[$t]=latest; return 0 ;;
+                k) REL_CHOICE[$t]=keep ;;
+            esac
+            return 0
         fi
-        REL_CHOICE[$t]=$RELEASE_ANSWER
+        pinned_step "$t" "$offered"
+        if $offered; then
+            ask_choice "$t" u "$STEP_LETTER" "$STEP_TEXT" u "upgrade to latest $(latest_label "$t")"
+            if [[ $RELEASE_ANSWER == u ]]; then REL_CHOICE[$t]=latest; fi
+        else
+            ask_choice "$t" "$STEP_LETTER" "$STEP_LETTER" "$STEP_TEXT"
+        fi
+        [[ $RELEASE_ANSWER != k ]] || REL_CHOICE[$t]=keep
     fi
     [[ ${REL_CHOICE[$t]} != latest ]] ||
         note "$t: installing the latest upstream release $(latest_label "$t"), which this repository has not tested."
@@ -2035,14 +2064,14 @@ decide_releases() {
         done
     } >&2
     if $DRY_RUN && $INTERACTIVE && ! $PINNED_ONLY && ! in_release_list all "$LATEST"; then
-        note 'Without --dry-run, a run asks for each selected component not named by --latest: pinned (p), latest upstream (l) when offered, or keep (k); components without a pin ask to run their upgrade step (u), take a newer release (l) where they can, or keep (k). This plan proceeds with the repository choices.'
+        note 'Without --dry-run, a run asks for each selected component not named by --latest: re-apply its setup (R), upgrade to latest (U), install the pinned release where that is another one (P), or keep (K). This plan proceeds with the repository choices.'
     fi
     for t in "${targets[@]}"; do choose_release "$t"; done
     for i in "${!I_TARGET[@]}"; do
         t=${I_TARGET[$i]}
         [[ -z ${I_RESULT[$i]} && ${REL_CHOICE[$t]:-} == keep ]] || continue
         I_RESULT[i]=kept
-        I_NOTE[i]="not upgraded: kept at ${I_INSTALLED[$i]:-its installed version} (k)"
+        I_NOTE[i]="not upgraded: kept at ${I_INSTALLED[$i]:-its installed version} (K)"
     done
     for i in "${!I_TARGET[@]}"; do
         t=${I_TARGET[$i]}

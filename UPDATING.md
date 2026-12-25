@@ -30,7 +30,7 @@ settings or rollback changes:
 | Open WebUI | `set-webui-version <pin> --apply` (never a downgrade) | `apply`'s snapshot and `webui.db` backup |
 | llama.cpp, AirLLM, Ollama, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI | Current files pushed to `/root/<target>-target-deploy` (both Strata variants use `/root/strata-target-deploy`; strata-avx compiles its engine again for a new Strata commit, which takes 10 to 40 minutes with the service stopped), then `install-target.sh --upgrade` (ComfyUI keeps a release newer than its pin; a llama.cpp target without the monitor dashboard gets it, as the plan and summary say). No model question, as for every other model target; with `--colibri-model`, an interactive run asks for each Colibri CT whether to serve another model afterwards (default no), and a yes shows the model menu and runs `install-target.sh --model` after its upgrade | Each target's settings record or env files; the served Colibri model unless `--colibri-model` chooses another |
 | Open Terminal | Current files pushed, installer rerun (running workspaces restart on their next request); then its Open WebUI connection is enabled for all users (needs the admin token; skipped without it) | Its recorded port, passed back; workspace limits kept by the installer; `OPEN_TERMINAL_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
-| Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) unless you choose the latest (`l`, or `--latest`): Gitea is replaced from its GitHub release after a checksum check, Mattermost from its apt repository | Accounts, router token and webhook are kept by their installers |
+| Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) unless you choose the latest (`U`, or `--latest`): Gitea is replaced from its GitHub release after a checksum check, Mattermost from its apt repository | Accounts, router token and webhook are kept by their installers |
 | Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | RAG | `provision-lxc.sh --reconfigure`: the application of this checkout, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`RAG_WEBUI_ACCESS`); needs the admin token |
 | Hermes Agent itself | Not pinned here: the reconfigure upgrades its integration (units, dispatcher, settings) and Hermes stays at its installed version. `--update-hermes` also runs `hermes update` as the hermes user and restarts `hermes-gateway` (and `hermes-dashboard` on a Hermes still without the gateway's Webapp), unless `HERMES_COMMIT` pins it | The plan and summary say which: Hermes stayed, was updated (old and new commit), or stays at its pin |
@@ -103,23 +103,28 @@ own apt repositories offer.
 | Hermes | none (stays at its commit) | `hermes update` | as `--update-hermes` |
 
 On a terminal, the run asks about every selected component before the plan.
-Pinned components ask `[P/k]`: apply the repository pin (`p`, the answer for
-`--yes`) or keep what is installed (`k`), even when the pin is current. When a
-newer upstream release or commit is available, they ask `[p/L/k]` and default
-to the latest (`l`); when every CT already runs that release, the default is
-`k` and the prompt shows `[p/l/K]`. Components without a pin (Basalt,
-Basalt-Ada, Maya, OpenClaw, Gitea, Mattermost and MQTT) ask `[U/k]`: run their existing upgrade
-or reconfigure step (`u`) or keep them (`k`). When Gitea, Mattermost or
-OpenClaw has a newer upstream release they ask `[u/L/k]`: `l` also moves them
-to it (`GITEA_VERSION`, `MATTERMOST_VERSION`, `OPENCLAW_VERSION`), while `u`
-and `--yes` only re-apply their setup. Gitea's installer puts the old program,
+It offers only what applies, and a letter means the same for every component:
+
+| Answer | What it does |
+|---|---|
+| `R` | Re-apply its setup; the release stays |
+| `U` | Upgrade to latest |
+| `P` | Install the release pinned here, where that is another choice than `R` and `U`: the pin is behind the latest, or going back to it |
+| `K` | Keep it: every CT of that component is skipped in this run, and the plan and summary show it as `kept` (not a failure) |
+
+The answer Enter takes is the uppercase one in the brackets, such as `[r/U/k]`:
+the latest when there is a newer release, `K` when a component is already past
+its pin at the latest, else its only step.
+
+For Gitea, Mattermost and OpenClaw, `U` hands the release to their provisioner
+(`GITEA_VERSION`, `MATTERMOST_VERSION`, `OPENCLAW_VERSION`), while `R` and
+`--yes` only re-apply their setup. Gitea's installer puts the old program,
 SQLite database and `app.ini` back if the new release fails. Mattermost and
 OpenClaw migrate data the old release cannot use, so they move only when the CT
-can be snapshotted; roll back to that snapshot if the new release fails. `k` skips every CT of that
-component for this run;
-the plan and summary show them as `kept` (not a failure). Hermes is asked the
-same way: `p` upgrades its integration, `l` also runs `hermes update`, `k`
-skips it. To keep one CT of several, or to keep a component unattended, use
+can be snapshotted; roll back to that snapshot if the new release fails. For
+Hermes, `R` upgrades its integration and `U` also runs `hermes update`. For
+RAG, `U` installs this clone's service.
+To keep one CT of several, or to keep a component unattended, use
 `--skip`. `--latest ollama,comfyui` (or `all`) takes the latest without asking,
 and `--pinned` takes every pin. The latest is untested here, and a commit the
 installer checks is the one upstream names at that moment, not a reviewed one;

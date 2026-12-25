@@ -84,7 +84,7 @@ bash install/manage-model-servers.sh test-alert
   root-only.
 - **Versions.** The checksum pins `ct/mattermost.sh` only; it fetches
   `build.func`, the install script and Mattermost's repository script.
-  Move an older Mattermost with `l` in `tools/upgrade-all.sh`, which snapshots
+  Move an older Mattermost with `U` in `tools/upgrade-all.sh`, which snapshots
   the CT first, or snapshot it yourself and run `MATTERMOST_VERSION=<X.Y.Z>
   provision-lxc.sh --reconfigure`. It takes the newest release up to that one
   from Mattermost's apt repository. The new server migrates the database, so
