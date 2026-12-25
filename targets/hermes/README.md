@@ -91,6 +91,13 @@ and a model on several servers the smallest of its replicas. Hermes checks an
 endpoint's window when a session starts and keeps it for about five minutes,
 so a change in LM Studio reaches new sessions within that time.
 
+A direct target (`custom:<name>`, `/t/<name>/v1/models`) reads the same values
+from its own server, so they are right even when the router is down or was
+never asked. The exception is LM Studio with Max Concurrent Predictions above
+1: whether its slots share one cache is the router's `lmstudio_unified_kv`
+setting, so the dispatcher asks the router (2 s at most) and otherwise counts
+one slot's share.
+
 A number (64000 or more) pins that window for every model instead, as before
 this setting took `auto`; the host must then really serve it. An existing CT
 keeps its recorded number until you reconfigure it with

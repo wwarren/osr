@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -64,8 +65,12 @@ TARGET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 AUTO_MIN_CONTEXT = 64000
 AUTO_ASSUMED_CONTEXT = 65536
 # How old an inventory a direct target's model list may still take served
-# contexts from (Hermes keeps an endpoint's context for as long).
+# contexts from when the server itself could not be read (Hermes keeps an
+# endpoint's context for as long).
 CACHED_INVENTORY_SECONDS = 300
+# The longest a direct target's model list waits for its server's context
+# details (Ollama's /api/show per model, LM Studio's native list).
+CONTEXT_SECONDS = 5
 
 
 def read_env(path):
@@ -162,6 +167,38 @@ def request_json(url, key, body=None, timeout=10):
         return json.load(response)
 
 
+def positive_int(value):
+    """value if it is a positive int (not a bool), else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+# What a model server says it serves, read as the router's discovery does
+# (services/osr-router/router.py): context_length is the most a model can get,
+# served_context_length the window in use now, None when not reported.
+
+def openai_context(model):
+    """One /v1/models entry: these servers list the window they run with."""
+    meta = model.get("meta") if isinstance(model.get("meta"), dict) else {}
+    context = next(filter(None, (
+        *(positive_int(model.get(k)) for k in ("context_length", "max_model_len", "context_window")),
+        positive_int(meta.get("n_ctx")))), None)
+    return {"context_length": context, "served_context_length": context}
+
+
+def ollama_context(show):
+    """One /api/show answer: a num_ctx parameter is the window in use; without
+    one only the model's own limit is known."""
+    info = show.get("model_info")
+    limits = [positive_int(v) for k, v in info.items() if k.endswith(".context_length")] \
+        if isinstance(info, dict) else []
+    parameters = show.get("parameters")
+    lines = [line.split() for line in parameters.splitlines()] if isinstance(parameters, str) else []
+    windows = [int(parts[1]) for parts in lines
+               if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit()]
+    context = min(filter(None, limits + windows), default=None)
+    return {"context_length": context, "served_context_length": context if windows else None}
+
+
 def uncertain_kindi_timeout(exc):
     """A timeout after connecting may mean Kindi is still running the POST."""
     reason = exc.reason if isinstance(exc, URLError) else exc
@@ -214,8 +251,8 @@ class Dispatcher:
     def __init__(self, router_url, router_key, backend_keys=None, min_context=0, targets=None,
                  assumed_context=None):
         self.router_url = router_url.rstrip("/")
-        # Direct targets bypass the router entirely: listing and chat go to
-        # the one server, with no inventory, ranking or failover.
+        # Direct targets bypass the router: listing and chat go to the one
+        # server, with no ranking or failover, and work while it is down.
         self.targets = targets or {}
         # HERMES_CONTEXT_LENGTH: a model reported to serve less is never used.
         self.min_context = min_context
@@ -343,13 +380,11 @@ class Dispatcher:
         nothing is known. The agents read this from /v1/models, so they follow
         what the servers serve (an LM Studio model loaded with 262144 tokens,
         Strata started with 131072)."""
-        def number(value):
-            return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
         values = []
         for entry in entries:
-            value = number(entry.get("served_context_length"))
+            value = positive_int(entry.get("served_context_length"))
             if value is None:
-                value, limit = number(self.assumed_context), number(entry.get("context_length"))
+                value, limit = positive_int(self.assumed_context), positive_int(entry.get("context_length"))
                 if value and limit:
                     value = min(value, limit)
             values.append(value)
@@ -435,7 +470,9 @@ class Dispatcher:
         return self.backend_keys.get(KEY_NAMES.get(kind, ""), "")
 
     def target_models(self, name):
-        """The models one direct target serves, asked of the server itself."""
+        """The models one direct target serves and the context it serves each
+        with, both asked of the server itself. Only a model whose context
+        could not be read takes it from a recent inventory."""
         server = self.targets[name]
         kind, base = server_parts(server)
         if kind == "ollama":
@@ -446,24 +483,109 @@ class Dispatcher:
         else:
             data = request_json(base + "/v1/models", self.backend_key(server))
             names = [m.get("id") for m in data.get("data") or [] if isinstance(m, dict)]
+        names = [n for n in names if isinstance(n, str) and n]
+        if kind == "ollama":
+            reported = self._ollama_contexts(base, names)
+        elif kind == "lmstudio":
+            reported = self._lmstudio_contexts(server)
+        else:
+            reported = {m["id"]: openai_context(m) for m in data.get("data") or []
+                        if isinstance(m, dict) and isinstance(m.get("id"), str)}
         listed = self._cached_models()
         result = []
         for n in names:
-            if not isinstance(n, str) or not n:
-                continue
             item = {"id": n, "object": "model", "owned_by": name}
-            entries = [m for m in listed if m.get("server") == server and m.get("name") == n]
+            entries = ([reported[n]] if n in reported else
+                       [m for m in listed if m.get("server") == server and m.get("name") == n])
             context = self.served_context(entries or [{}])
             if context:
                 item["context_length"] = context
             result.append(item)
         return {"object": "list", "data": result}
 
+    @staticmethod
+    def _ollama_contexts(base, names):
+        """{model: its context} from /api/show, asked for all models at once.
+        Models without an answer within CONTEXT_SECONDS are left out."""
+        def show(model):
+            return ollama_context(request_json(base + "/api/show", "", {"model": model},
+                                               timeout=CONTEXT_SECONDS))
+        found = {}
+        if not names:
+            return found
+        pool = ThreadPoolExecutor(max_workers=8)
+        try:
+            asked = {pool.submit(show, n): n for n in names}
+            for future in wait(asked, timeout=CONTEXT_SECONDS).done:
+                try:
+                    found[asked[future]] = future.result()
+                except (http.client.HTTPException, OSError, ValueError, TypeError, AttributeError) as exc:
+                    LOG.debug("no context for %s at %s (%s)", asked[future], base, exc)
+                    if isinstance(exc, HTTPError):
+                        exc.close()
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return found
+
+    def _lmstudio_contexts(self, server):
+        """{model: its context} from LM Studio's native list (0.4's, else
+        0.3's); its /v1/models gives names only. {} when neither answers."""
+        base, key = server_parts(server)[1], self.backend_key(server)
+        for path in ("/api/v1/models", "/api/v0/models"):
+            try:
+                data = request_json(base + path, key, timeout=CONTEXT_SECONDS)
+                if path == "/api/v0/models":
+                    # 0.3 gives the model's limit, not the loaded window.
+                    return {m["id"]: {"context_length": m.get("max_context_length")}
+                            for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")}
+                found = {}
+                for m in data.get("models") or []:
+                    if not isinstance(m, dict) or not m.get("key"):
+                        continue
+                    limit, windows = positive_int(m.get("max_context_length")), []
+                    for instance in m.get("loaded_instances") or []:
+                        window = self._lmstudio_window(server, m["key"], instance.get("config") or {})
+                        if window:
+                            windows.append(window)
+                            # A second or renamed instance is listed under its own id.
+                            if instance.get("id") and instance["id"] != m["key"]:
+                                found[instance["id"]] = {"served_context_length": window}
+                    served = min(windows, default=None)
+                    found[m["key"]] = {"context_length": served or limit, "served_context_length": served}
+                return found
+            except HTTPError as exc:
+                exc.close()
+                if exc.code not in (404, 405):
+                    LOG.debug("no contexts from %s%s (%s)", base, path, exc)
+                    return {}
+            except (http.client.HTTPException, OSError, ValueError, TypeError, AttributeError) as exc:
+                LOG.debug("no contexts from %s%s (%s)", base, path, exc)
+                return {}
+        return {}
+
+    def _lmstudio_window(self, server, model, config):
+        """The tokens one request may use on a loaded LM Studio instance. With
+        parallel > 1 that is one slot's share, or the whole context with the
+        Unified KV Cache on. LM Studio does not report which; the router's
+        lmstudio_unified_kv setting says, so its inventory listing the whole
+        context means unified. This is the one case that asks the router,
+        briefly; without an answer the share counts, which always fits."""
+        context, parallel = positive_int(config.get("context_length")), positive_int(config.get("parallel"))
+        if not context or not parallel or parallel == 1:
+            return context
+        if not self._cached_models():
+            try:
+                self.inventory(timeout=2)
+            except (http.client.HTTPException, OSError, ValueError, TypeError, AttributeError) as exc:
+                LOG.debug("no router inventory for LM Studio's cache setting (%s)", exc)
+        if any(m.get("server") == server and m.get("name") == model
+               and m.get("served_context_length") == context for m in self._cached_models()):
+            return context
+        return context // parallel or None
+
     def _cached_models(self):
-        """The models of an inventory fetched for the router-ranked provider
-        in the last CACHED_INVENTORY_SECONDS, or none. A direct target never
-        asks the router, so without a recent one its models count as serving
-        the floor."""
+        """The models of an inventory fetched in the last
+        CACHED_INVENTORY_SECONDS, or none."""
         with self._lock:
             data, age = self._inventory, time.monotonic() - self._inventory_time
         models = data.get("models") if isinstance(data, dict) and age < CACHED_INVENTORY_SECONDS else None

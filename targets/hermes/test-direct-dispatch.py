@@ -47,12 +47,17 @@ class Backend(Quiet):
     requests = []
     errors = {}
     stream_gate = threading.Event()
+    models = None      # /v1/models entries, None for the two plain ids
+    shows = {}         # /api/show answers by model
+    lmstudio = {}      # LM Studio's native lists by path
 
     def do_GET(self):
         self.requests.append((self.server.server_port, self.path,
                               self.headers.get("Authorization"), None))
         if self.path == "/v1/models":
-            self.send_json({"data": [{"id": "tool-model"}, {"id": "other-model"}]})
+            self.send_json({"data": self.models or [{"id": "tool-model"}, {"id": "other-model"}]})
+        elif self.path in self.lmstudio:
+            self.send_json(self.lmstudio[self.path])
         elif self.path == "/api/tags":
             self.send_json({"models": [{"name": "llama3:8b"}, {"model": "gemma4:12b"}]})
         else:
@@ -64,6 +69,12 @@ class Backend(Quiet):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.requests.append((self.server.server_port, self.path,
                               self.headers.get("Authorization"), body))
+        if self.path == "/api/show":
+            if body["model"] in self.shows:
+                self.send_json(self.shows[body["model"]])
+            else:
+                self.send_error(404)
+            return
         if self.server.server_port in self.errors:
             code, data = self.errors[self.server.server_port]
             self.send_response(code)
@@ -917,17 +928,20 @@ class TestDirectTargets(unittest.TestCase):
     def setUp(self):
         Backend.requests = []
         Backend.errors = {}
+        Backend.models, Backend.shows, Backend.lmstudio = None, {}, {}
         Router.requests = []
         port = self.backend.server_port
         self.strata = f"strata+http://127.0.0.1:{port}"
         self.ollama = f"http://127.0.0.1:{port}"
+        self.lmstudio = f"lmstudio+http://127.0.0.1:{port}"
         self.dispatcher(f"http://127.0.0.1:{self.router.server_port}")
         self.base = f"http://127.0.0.1:{self.proxy.server_port}"
 
     def dispatcher(self, router_url):
         direct.Handler.dispatcher = direct.Dispatcher(
-            router_url, "router-secret", {"STRATA_API_KEY": "backend-secret"}, 65536,
-            {"strata-a": self.strata, "ollama-b": self.ollama})
+            router_url, "router-secret",
+            {"STRATA_API_KEY": "backend-secret", "LMSTUDIO_API_TOKEN": "lm-secret"}, 65536,
+            {"strata-a": self.strata, "ollama-b": self.ollama, "lm-c": self.lmstudio})
 
     def get(self, path):
         with urlopen(self.base + path, timeout=5) as response:
@@ -946,28 +960,101 @@ class TestDirectTargets(unittest.TestCase):
         self.assertEqual(Backend.requests[-1][1:3], ("/v1/models", "Bearer backend-secret"))
         self.assertEqual(Router.requests, [])
 
-    def test_a_target_listing_takes_contexts_from_a_recent_inventory_only(self):
+    def contexts(self, target):
+        return {m["id"]: m.get("context_length") for m in self.get(f"/t/{target}/v1/models")["data"]}
+
+    def cache(self, *models):
         dispatcher = direct.Handler.dispatcher
-        listed = self.get("/t/strata-a/v1/models")
-        # No inventory: every model counts as serving the floor.
-        self.assertEqual({m["id"]: m["context_length"] for m in listed["data"]},
-                         {"tool-model": 65536, "other-model": 65536})
-        dispatcher._inventory = {"models": [
-            {"server": self.strata, "name": "tool-model", "served_context_length": 262144},
-            {"server": self.ollama, "name": "other-model", "served_context_length": 131072}]}
+        dispatcher._inventory = {"models": list(models)}
         dispatcher._inventory_time = direct.time.monotonic()
-        listed = self.get("/t/strata-a/v1/models")
-        self.assertEqual({m["id"]: m["context_length"] for m in listed["data"]},
-                         {"tool-model": 262144, "other-model": 65536})
-        dispatcher._inventory_time -= direct.CACHED_INVENTORY_SECONDS
-        listed = self.get("/t/strata-a/v1/models")
-        self.assertEqual(listed["data"][0]["context_length"], 65536)
+
+    def test_a_target_listing_reads_contexts_from_the_server(self):
+        Backend.models = [{"id": "a", "context_length": 131072}, {"id": "b", "max_model_len": 98304},
+                          {"id": "c", "meta": {"n_ctx": 262144, "n_ctx_train": 1048576}},
+                          {"id": "d", "context_length": "junk", "meta": []}]
+        # An older inventory does not override what the server says now.
+        self.cache({"server": self.strata, "name": "a", "served_context_length": 32768})
+        self.assertEqual(self.contexts("strata-a"), {"a": 131072, "b": 98304, "c": 262144, "d": 65536})
         self.assertEqual(Router.requests, [])
+
+    def test_an_ollama_listing_reads_api_show(self):
+        Backend.shows = {
+            "llama3:8b": {"model_info": {"llama.context_length": 131072}, "parameters": "stop x\nnum_ctx 98304"},
+            # Only the model's limit: it caps the assumed window.
+            "gemma4:12b": {"model_info": {"gemma4.context_length": 8192}, "parameters": None}}
+        self.assertEqual(self.contexts("ollama-b"), {"llama3:8b": 98304, "gemma4:12b": 8192})
+        self.assertEqual(Router.requests, [])
+
+    def test_an_unanswered_context_comes_from_a_recent_inventory_only(self):
+        dispatcher = direct.Handler.dispatcher
+        self.assertEqual(self.contexts("ollama-b"), {"llama3:8b": 65536, "gemma4:12b": 65536})
+        self.cache({"server": self.ollama, "name": "llama3:8b", "served_context_length": 262144},
+                   {"server": self.strata, "name": "gemma4:12b", "served_context_length": 131072})
+        self.assertEqual(self.contexts("ollama-b"), {"llama3:8b": 262144, "gemma4:12b": 65536})
+        dispatcher._inventory_time -= direct.CACHED_INVENTORY_SECONDS
+        self.assertEqual(self.contexts("ollama-b"), {"llama3:8b": 65536, "gemma4:12b": 65536})
+        self.assertEqual(Router.requests, [])
+
+    def test_a_hung_api_show_does_not_hold_the_listing(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        real = direct.request_json
+
+        def request_json(url, *args, **kwargs):
+            if url.endswith("/api/show"):
+                release.wait(5)
+                raise TimeoutError("hung")
+            return real(url, *args, **kwargs)
+
+        with mock.patch.object(direct, "request_json", request_json), \
+                mock.patch.object(direct, "CONTEXT_SECONDS", 0.2):
+            began = time.monotonic()
+            self.assertEqual(self.contexts("ollama-b"), {"llama3:8b": 65536, "gemma4:12b": 65536})
+            self.assertLess(time.monotonic() - began, 2)
+
+    def lm_model(self, key, *instances):
+        return {"key": key, "max_context_length": 262144, "loaded_instances": [
+            {"id": name, "config": {"context_length": context, "parallel": parallel}}
+            for name, context, parallel in instances]}
+
+    def test_an_lmstudio_listing_reads_the_loaded_instance(self):
+        Backend.models = [{"id": "tool-model"}, {"id": "tool-model:2"}, {"id": "cold"}]
+        Backend.lmstudio = {"/api/v1/models": {"models": [
+            self.lm_model("tool-model", ("tool-model", 262144, 1), ("tool-model:2", 131072, 1)),
+            self.lm_model("cold")]}}
+        self.assertEqual(self.contexts("lm-c"), {"tool-model": 131072, "tool-model:2": 131072, "cold": 65536})
+        self.assertEqual(Backend.requests[-1][1:3], ("/api/v1/models", "Bearer lm-secret"))
+        self.assertEqual(Router.requests, [])
+
+    def test_lmstudio_slots_share_the_context_unless_the_router_says_unified(self):
+        Backend.models = [{"id": "tool-model"}]
+        Backend.lmstudio = {"/api/v1/models": {"models": [
+            self.lm_model("tool-model", ("tool-model", 262144, 4))]}}
+        old = Router.inventory
+        self.addCleanup(setattr, Router, "inventory", old)
+        for served, expected in ((262144, 262144), (65536, 65536)):
+            Router.inventory = {"enabled": True, "servers": [self.lmstudio],
+                                "server_status": {self.lmstudio: {"up": True}},
+                                "models": [{"server": self.lmstudio, "name": "tool-model",
+                                            "served_context_length": served}]}
+            self.dispatcher(f"http://127.0.0.1:{self.router.server_port}")
+            self.assertEqual(self.contexts("lm-c"), {"tool-model": expected})
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            self.dispatcher(f"http://127.0.0.1:{unused.getsockname()[1]}")
+        self.assertEqual(self.contexts("lm-c"), {"tool-model": 65536})
+
+    def test_an_older_lmstudio_gives_only_the_model_limit(self):
+        Backend.models = [{"id": "small"}, {"id": "big"}]
+        Backend.lmstudio = {"/api/v0/models": {"data": [
+            {"id": "small", "max_context_length": 8192}, {"id": "big", "max_context_length": 262144}]}}
+        self.assertEqual(self.contexts("lm-c"), {"small": 8192, "big": 65536})
 
     def test_an_ollama_target_lists_api_tags_without_a_key(self):
         listed = self.get("/t/ollama-b/v1/models")
         self.assertEqual([m["id"] for m in listed["data"]], ["llama3:8b", "gemma4:12b"])
-        self.assertEqual(Backend.requests[-1][1:3], ("/api/tags", None))
+        self.assertEqual(Backend.requests[0][1:3], ("/api/tags", None))
+        self.assertEqual({r[1:3] for r in Backend.requests[1:]}, {("/api/show", None)})
 
     def test_chat_goes_to_the_target_only(self):
         response, data = self.chat("strata-a", {"model": "other-model", "messages": []})
