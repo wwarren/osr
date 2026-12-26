@@ -58,7 +58,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer " + get("router-key"):
             return self.send(401, {"error": "bad key"})
         if self.path == "/v1/models":
-            return self.send(200, {"data": [{"id": m} for m in ("auto", "code-model", "chat-only")]})
+            # A model OSR added since the last run, from $fake/added (none when absent).
+            names = ["auto", "code-model", "chat-only"] + ([get("added")] if get("added") else [])
+            return self.send(200, {"data": [{"id": m, **({"owned_by": "router"} if m == "auto" else {})}
+                                            for m in names]})
         if self.path == "/routing/inventory":
             # The served context of code-model, from $fake/served (none when absent).
             served = int(get("served", "0")) or None
@@ -316,6 +319,31 @@ push_deploy
 assert_ok "a number pins the window again" install_run
 assert_file_contains "into the overlay" 'contextWindow: 32768' "$DSH_ETC_DIR/osr.patch.yml"
 assert_ok "and the record has no served window" bash -c "! grep -q DSH_SERVED_CONTEXT '$DSH_ETC_DIR/settings'"
+
+describe install_model_list
+push_deploy
+assert_ok "an install" install_run
+assert_file_contains "lists the default model" '- id: "code-model"' "$DSH_ETC_DIR/osr.patch.yml"
+assert_file_contains "and auto in the Web UI" '- id: "auto"' "$DSH_ETC_DIR/osr.patch.yml"
+assert_ok "but never a model without tools" bash -c "! grep -q chat-only '$DSH_ETC_DIR/osr.patch.yml'"
+assert_file_contains "the record holds the list's hash" 'DSH_MODELS_SHA256=' "$DSH_ETC_DIR/settings"
+push_deploy
+assert_ok "an unchanged list" install_run
+assert_contains "is nothing to do" "nothing to do" "$out"
+printf 'cloud-model\n' > "$fake/added"
+push_deploy
+assert_ok "a model OSR added" install_run
+assert_not_contains "is a change" "nothing to do" "$out"
+assert_file_contains "now listed too" '- id: "cloud-model"' "$DSH_ETC_DIR/osr.patch.yml"
+assert_contains "and the run says what it lists" "Web UI models: code-model, auto, cloud-model (default code-model)" "$out"
+push_deploy
+assert_ok "then unchanged again" install_run
+assert_contains "is nothing to do once more" "nothing to do" "$out"
+rm -f "$fake/added"
+push_deploy
+assert_ok "a model OSR dropped" install_run
+assert_not_contains "is a change as well" "nothing to do" "$out"
+assert_ok "and leaves the list" bash -c "! grep -q cloud-model '$DSH_ETC_DIR/osr.patch.yml'"
 
 describe install_upgrade_rollback
 push_deploy

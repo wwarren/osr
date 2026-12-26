@@ -19,6 +19,12 @@ const LEGACY_BLOCK_BEGINS = [
 function usage() {
   return `Usage: node configure.mjs --router-url URL --model ID --output FILE [options]
        node configure.mjs --router-url URL --model ID --context-window auto --print-context
+       node configure.mjs --router-url URL --model ID --context-window N|auto --print-models
+
+The overlay offers ID as the default model and, after it, every other model
+OSR advertises that it does not report without tool support (auto, the tiers,
+cloud and discovered models), each with the window it is served with. The list
+is fixed when the overlay is written: regenerate it after OSR's models change.
 
 Options:
   --context-window N    Context served by this model (default: 32768), or auto:
@@ -27,6 +33,7 @@ Options:
                         limit if smaller; for an alias, the smallest over every
                         tool-capable model it may route to)
   --print-context       Print the context window (resolving auto) and exit
+  --print-models        Print the overlay's model list (YAML) and exit
   --max-tokens N        Maximum output tokens (default: 8192)
   --api-key-env NAME    Environment variable holding the router key (default: OSR_API_KEY)
   --honcho-mcp-url URL  Honcho MCP endpoint (http(s)://host:port/mcp); adds Honcho memory
@@ -53,6 +60,10 @@ const ID = /^[A-Za-z0-9_-]{1,100}$/;
 // --context-window auto: a server that does not report what it serves is
 // taken to serve the window every OSR model target defaults to.
 export const AUTO_ASSUMED_CONTEXT = 65536;
+// The smallest window a listed model needs: DeepSeek's own tools take about
+// 6,000 tokens, and Honcho's MCP tools about as many again.
+export const MIN_LISTED_CONTEXT = 16384;
+export const HONCHO_MIN_CONTEXT = 32768;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function parseArgs(argv) {
@@ -77,12 +88,15 @@ export function parseArgs(argv) {
     if (arg === '--skip-honcho-check') { options.skipHonchoCheck = true; continue; }
     if (arg === '--skip-open-terminal-check') { options.skipOpenTerminalCheck = true; continue; }
     if (arg === '--print-context') { options.printContext = true; continue; }
+    if (arg === '--print-models') { options.printModels = true; continue; }
     const key = names.get(arg);
     if (!key || i + 1 >= argv.length) throw new Error(`Unknown or incomplete option: ${arg}`);
     options[key] = argv[++i];
     if (key === 'honchoWorkspace') options.honchoWorkspaceGiven = true;
   }
-  for (const key of options.printContext ? ['routerUrl', 'model'] : ['routerUrl', 'model', 'output']) {
+  if (options.printContext && options.printModels) throw new Error('Pass --print-context or --print-models, not both');
+  const printing = options.printContext || options.printModels;
+  for (const key of printing ? ['routerUrl', 'model'] : ['routerUrl', 'model', 'output']) {
     if (!options[key]) throw new Error(`Missing --${key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}`);
   }
   for (const key of ['contextWindow', 'maxTokens']) {
@@ -92,7 +106,7 @@ export function parseArgs(argv) {
     }
     options[key] = Number(options[key]);
   }
-  if (options.contextWindow === 'auto' && !options.printContext) {
+  if (options.contextWindow === 'auto' && !printing) {
     throw new Error('Resolve --context-window auto with --print-context first; the overlay takes a number');
   }
   if (options.contextWindow !== 'auto' && options.maxTokens >= options.contextWindow) {
@@ -172,6 +186,45 @@ export function servedContext(inventory, model, exact) {
   const windows = entries.map(entry => number(entry.served_context_length) ??
     Math.min(AUTO_ASSUMED_CONTEXT, number(entry.context_length) ?? AUTO_ASSUMED_CONTEXT));
   return windows.length ? Math.min(...windows) : AUTO_ASSUMED_CONTEXT;
+}
+
+// modelList: the models the Web UI offers. MODEL first, with the window and
+// reply limit given; then every other model OSR advertises that it does not
+// report without tool support (the test validateModel applies to MODEL), each
+// with its own window: a discovered model what its servers serve, an alias
+// (owned by the router: auto, a tier) the smallest over every tool-capable chat
+// model, anything else (cloud, FreeLLMAPI) AUTO_ASSUMED_CONTEXT. Replies are
+// capped at half the window. A model served with less than DeepSeek needs is
+// skipped and named in `skipped`.
+export function modelList(models, inventory, options) {
+  const list = [{ id: options.model, contextWindow: options.contextWindow, maxTokens: options.maxTokens }];
+  const skipped = [];
+  const seen = new Set([options.model]);
+  const known = Array.isArray(inventory?.models) ? inventory.models.filter(Boolean) : [];
+  const min = options.honchoMcpUrl ? HONCHO_MIN_CONTEXT : MIN_LISTED_CONTEXT;
+  for (const item of Array.isArray(models?.data) ? models.data : []) {
+    const id = item?.id;
+    if (typeof id !== 'string' || !id.trim() || id !== id.trim() || seen.has(id)) continue;
+    seen.add(id);
+    const named = known.filter(entry => entry.name === id);
+    const chat = named.filter(entry => !entry.is_embedding);
+    if (named.length && !chat.length) continue;
+    if (chat.length && chat.every(entry => entry.tools === false)) continue;
+    const window = chat.length ? servedContext(inventory, id, true)
+      : item.owned_by === 'router' ? servedContext(inventory, id, false) : AUTO_ASSUMED_CONTEXT;
+    if (window < min) { skipped.push(id); continue; }
+    list.push({ id, contextWindow: window, maxTokens: Math.min(options.maxTokens, Math.floor(window / 2)) });
+  }
+  return { list, skipped };
+}
+
+// modelsYaml: the provider's models: entries, exactly as the overlay writes
+// them (the installer hashes this text to notice a changed list).
+export function modelsYaml(list) {
+  return list.map(model => `          - id: ${JSON.stringify(model.id)}
+            contextWindow: ${model.contextWindow}
+            maxTokens: ${model.maxTokens}
+`).join('');
 }
 
 // Streamable HTTP may return one JSON message or an SSE stream. Read through
@@ -314,7 +367,7 @@ async function checkOpenTerminal(options, key) {
 export function overlay(options) {
   const q = value => JSON.stringify(value); // JSON strings are valid YAML scalars.
   let text = `# Generated for DeepSeek Harness by OSR. No API key is stored here.
-# Regenerate after changing the router address, model, or advertised capacity.
+# Regenerate after changing the router address, model, OSR's model list, or advertised capacity.
 - id: llm-pi-ai
   config:
     providers:
@@ -327,10 +380,7 @@ export function overlay(options) {
           supportsDeveloperRole: false
           maxTokensField: max_tokens
         models:
-          - id: ${q(options.model)}
-            contextWindow: ${options.contextWindow}
-            maxTokens: ${options.maxTokens}
-- id: agent-default-model
+${modelsYaml(options.models ?? [{ id: options.model, contextWindow: options.contextWindow, maxTokens: options.maxTokens }])}- id: agent-default-model
   config:
     provider: osr
     model: ${q(options.model)}
@@ -427,7 +477,15 @@ async function main() {
     process.stdout.write(`${window}\n`);
     return;
   }
+  if (options.printModels) {
+    const exact = validateModel(models, inventory, options.model, 0);
+    if (options.contextWindow === 'auto') options.contextWindow = servedContext(inventory, options.model, exact);
+    process.stdout.write(modelsYaml(modelList(models, inventory, options).list));
+    return;
+  }
   const exact = validateModel(models, inventory, options.model, options.contextWindow);
+  const { list, skipped } = modelList(models, inventory, options);
+  options.models = list;
   if (options.honchoMcpUrl) {
     const key = process.env[options.honchoKeyEnv];
     if (!key) throw new Error(`Set ${options.honchoKeyEnv} with --honcho-mcp-url`);
@@ -447,6 +505,10 @@ async function main() {
   }
   await writeFile(options.output, overlay(options), { flag: options.force ? 'w' : 'wx', mode: 0o600 });
   process.stdout.write(`Wrote ${options.output}\n`);
+  process.stdout.write(`Web UI models: ${list.map(model => model.id).join(', ')} (default ${options.model}).\n`);
+  if (skipped.length) {
+    process.stdout.write(`Not listed, served with less context than DeepSeek needs here: ${skipped.join(', ')}.\n`);
+  }
   if (options.instructions) {
     let current = '';
     try { current = await readFile(options.instructions, 'utf8'); }

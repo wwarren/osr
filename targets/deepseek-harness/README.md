@@ -82,7 +82,7 @@ is ever deleted.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `DSH_MODEL` | `auto` | OSR model ID or tier. `auto` is recommended; a model name pins one tool-capable model, and a reconfigure or upgrade stops once OSR no longer lists it |
+| `DSH_MODEL` | `auto` | The default model: an OSR model ID or tier. `auto` is recommended; a model name pins one tool-capable model, and a reconfigure or upgrade stops once OSR no longer lists it. The Web UI lists the other models too ([below](#use-and-recovery)) |
 | `DSH_CONTEXT_WINDOW` | `auto` | `auto`: what the model's servers serve ([above](#requirements)). A number: the context the model serves; an exact model is checked against every reporting host. At least 32768 with Honcho |
 | `DSH_MAX_TOKENS` | `8192` | Max reply tokens, below the context window |
 | `DSH_VERSION` | `0.3.0-rc.4` | Exact npm release or `latest` |
@@ -267,10 +267,24 @@ DeepSeek's permission preset; releases are root-owned, so the agent cannot
 change its own code. Outbound traffic is allowed (npm, agent tools), subject to
 DeepSeek's policy.
 
-**Models chosen in the Web UI** (Settings > Models) edit the profile's own
-`cordis.patch.yml`, but this target's overlay is applied after it and replaces
-whole entries, so such edits do not stick: change the model with a
-reconfigure.
+**Models in the Web UI.** The model picker lists `DSH_MODEL` first (the
+default for new sessions), then every other model OSR's `/v1/models`
+advertises that its inventory does not report without tool support: `auto`,
+the tiers, cloud and FreeLLMAPI models, and discovered models whose tool
+support is reported or unknown. Each comes with the window it is served with
+(a discovered model: what its servers serve; an alias: the smallest over
+every tool-capable model, as for `DSH_MODEL=auto`; a cloud or FreeLLMAPI
+model: 65536), and replies are capped at `DSH_MAX_TOKENS` or half that window.
+A model served with less than 16384 tokens (32768 with Honcho) is left out,
+and the run names it.
+
+The list is fixed when the overlay is written. After OSR gains or loses a
+model, run `--reconfigure`: the settings record holds the list's hash, so a
+changed list is not "nothing to do". Models added in Settings > Models edit the
+profile's own `cordis.patch.yml`, but this target's overlay is applied after it
+and replaces whole entries, so such edits do not stick; change the default
+with `DSH_MODEL` and a reconfigure. The Open WebUI endpoint (`deepseek-harness`)
+always runs `DSH_MODEL`.
 
 **Reconfigure** after a router key rotation, model change or package upgrade,
 with the **existing** CT ID:

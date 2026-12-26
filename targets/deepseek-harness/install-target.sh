@@ -14,7 +14,9 @@ Install or reconfigure DeepSeek Harness as an unprivileged systemd service.
 Keys: router-api-key (empty for a keyless OSR), with Honcho honcho-api-key,
   with Open Terminal open-terminal-key (this CT's client key), next to this
   script or already in /etc/deepseek-harness.
-Environment: DSH_ROUTER_URL, DSH_BIND_IP, DSH_MODEL=auto,
+Environment: DSH_ROUTER_URL, DSH_BIND_IP, DSH_MODEL=auto (the default model;
+  the Web UI also lists every other tool-capable OSR model, as OSR lists them
+  on this run: rerun after OSR's models change),
   DSH_CONTEXT_WINDOW=auto (what DSH_MODEL's servers serve, from the router's
   inventory, read on every run; or a number of tokens), DSH_MAX_TOKENS=8192,
   DSH_PORT=3080,
@@ -129,6 +131,8 @@ settings_record() {
   # auto: the window it resolved to, so a server that now serves another one
   # is a change.
   [[ $CONTEXT_WINDOW != auto ]] || printf 'DSH_SERVED_CONTEXT=%s\n' "${window:-unknown}"
+  # The Web UI's model list, so a model OSR added or dropped is a change.
+  printf 'DSH_MODELS_SHA256=%s\n' "${models_sha:-unknown}"
   printf 'DSH_API=%s\nDSH_API_PORT=%s\nDSH_API_PERMISSIONS=%s\nAPI_KEY_SHA256=%s\n' \
     "$API" "$API_PORT" "$API_PERMISSIONS" "${api_key_sha:-none}"
 }
@@ -282,6 +286,19 @@ resolve_window() {
   OSR_API_KEY="$service_router_key" node "$SOURCE_DIR/configure.mjs" --router-url "$ROUTER_URL" \
     --model "$MODEL" --context-window auto --print-context
 }
+# model_list WINDOW: the overlay's model list (configure.mjs --print-models),
+# DSH_MODEL first with WINDOW.
+model_list() {
+  local args=(--router-url "$ROUTER_URL" --model "$MODEL" --context-window "$1" --max-tokens "$MAX_TOKENS")
+  [[ -z $HONCHO_MCP_URL ]] || args+=(--honcho-mcp-url "$HONCHO_MCP_URL")
+  OSR_API_KEY="$service_router_key" node "$SOURCE_DIR/configure.mjs" "${args[@]}" --print-models
+}
+# models_sha_of TEXT: the hash recorded for a model list.
+models_sha_of() { printf '%s\n' "$1" | sha256sum | cut -d' ' -f1; }
+# overlay_models FILE: the model list an overlay holds, as model_list prints it.
+overlay_models() {
+  awk '/^- id: agent-default-model$/ { exit } listing { print } /^        models:$/ { listing = 1 }' "$1"
+}
 honcho_key='' honcho_key_file=''
 if [[ -n $HONCHO_MCP_URL ]]; then
   honcho_key_file=$(key_source honcho-api-key) || die 'DSH_HONCHO_MCP_URL needs honcho-api-key.'
@@ -312,6 +329,11 @@ window=$CONTEXT_WINDOW
 if [[ $CONTEXT_WINDOW == auto ]]; then
   window=unknown
   if node_ok; then window=$(resolve_window 2>/dev/null) || window=unknown; fi
+fi
+# The model list too, so a changed one is not "nothing to do" either.
+models_sha=unknown
+if [[ $window != unknown ]] && node_ok && listed=$(model_list "$window" 2>/dev/null); then
+  models_sha=$(models_sha_of "$listed")
 fi
 previous_record=''
 [[ ! -r $ETC_DIR/settings ]] || previous_record=$(< "$ETC_DIR/settings")
@@ -525,6 +547,7 @@ if ! OSR_API_KEY="$service_router_key" HONCHO_API_KEY="$honcho_key" OSR_OPEN_TER
   rm -f -- "$overlay_tmp"
   die 'The OSR, Honcho or Open Terminal check failed (above).'
 fi
+models_sha=$(models_sha_of "$(overlay_models "$overlay_tmp")")
 [[ ! -f $DSH_HOME_DIR/AGENTS.md ]] || { chown "$SERVICE_USER:$SERVICE_USER" "$DSH_HOME_DIR/AGENTS.md"; chmod 0640 "$DSH_HOME_DIR/AGENTS.md"; }
 # The RAG MCP server that targets/rag-mcp/connect-agent.sh added on the host,
 # and its key below, outlast a reinstall.

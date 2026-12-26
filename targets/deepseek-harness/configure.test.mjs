@@ -16,7 +16,9 @@ async function withRouter(run, onMcp, onWhoami) {
     }
     response.setHeader('Content-Type', 'application/json');
     if (request.url === '/v1/models') {
-      response.end(JSON.stringify({ data: [{ id: 'auto' }, { id: 'code-model' }, { id: 'chat-only' }] }));
+      response.end(JSON.stringify({ data: [
+        { id: 'auto', owned_by: 'router' }, { id: 'code-model' }, { id: 'chat-only' },
+      ] }));
     } else if (request.url === '/routing/inventory') {
       response.end(JSON.stringify({ models: [
         { name: 'code-model', tools: true, context_length: 65536 },
@@ -64,6 +66,10 @@ test('generates a model route and keeps the secret out of the overlay', async ()
     assert.match(yaml, /apiKeyEnv: OSR_API_KEY/);
     assert.match(yaml, /maxTokensField: max_tokens/);
     assert.match(yaml, /model: "code-model"/);
+    // The Web UI lists the default first, then auto; never a model without tools.
+    assert.match(yaml, /models:\n {10}- id: "code-model"\n {12}contextWindow: 32768\n {12}maxTokens: 8192\n {10}- id: "auto"\n/);
+    assert.doesNotMatch(yaml, /chat-only/);
+    assert.match(result.stdout, /Web UI models: code-model, auto \(default code-model\)/);
     assert.doesNotMatch(yaml, /test-secret/);
     assert.equal((await invoke(args)).code, 1, 'refuses to replace existing config');
   });
@@ -84,7 +90,63 @@ test('rejects missing and overclaimed models', async () => {
   });
 });
 
-const { overlay, parseArgs, withBlock, instructionsBlock, servedContext } = await import('./configure.mjs');
+const { overlay, parseArgs, withBlock, instructionsBlock, servedContext, modelList, modelsYaml } =
+  await import('./configure.mjs');
+
+test('the Web UI lists every tool-capable OSR model after the default', () => {
+  const models = { data: [
+    { id: 'auto', owned_by: 'router' }, { id: 'fast', owned_by: 'router' },
+    { id: 'claude-x', owned_by: 'anthropic' }, { id: 'big' }, { id: 'unknown-tools' },
+    { id: 'no-tools' }, { id: 'mid' }, { id: 'big' }, { id: ' spaced' },
+  ] };
+  const inventory = { models: [
+    { name: 'big', tools: true, served_context_length: 131072 },
+    { name: 'unknown-tools', tools: null, context_length: 262144 },  // not known to lack tools
+    { name: 'no-tools', tools: false, served_context_length: 131072 },
+    { name: 'mid', tools: true, served_context_length: 20480 },
+    { name: 'embed', is_embedding: true },
+  ] };
+  const options = { model: 'big', contextWindow: 131072, maxTokens: 8192 };
+  let { list, skipped } = modelList(models, inventory, options);
+  assert.deepEqual(list, [
+    { id: 'big', contextWindow: 131072, maxTokens: 8192 },          // the default, as given
+    { id: 'auto', contextWindow: 20480, maxTokens: 8192 },          // an alias: the smallest usable window
+    { id: 'fast', contextWindow: 20480, maxTokens: 8192 },
+    { id: 'claude-x', contextWindow: 65536, maxTokens: 8192 },      // not discovered: assumed
+    { id: 'unknown-tools', contextWindow: 65536, maxTokens: 8192 }, // a limit only
+    { id: 'mid', contextWindow: 20480, maxTokens: 8192 },
+  ]);
+  assert.deepEqual(skipped, []);
+  // Honcho needs 32768: smaller models, and aliases that may route to them, drop out.
+  ({ list, skipped } = modelList(models, inventory, { ...options, honchoMcpUrl: 'http://h:3000/mcp' }));
+  assert.deepEqual(list.map(model => model.id), ['big', 'claude-x', 'unknown-tools']);
+  assert.deepEqual(skipped, ['auto', 'fast', 'mid']);
+  // A model too small for DeepSeek at all is named, not listed, and so are the
+  // aliases, as DSH_MODEL=auto would be refused there.
+  models.data.push({ id: 'tiny' });
+  inventory.models.push({ name: 'tiny', tools: true, served_context_length: 8192 });
+  ({ list, skipped } = modelList(models, inventory, options));
+  assert.deepEqual(list.map(model => model.id), ['big', 'claude-x', 'unknown-tools', 'mid']);
+  assert.deepEqual(skipped, ['auto', 'fast', 'tiny']);
+  // Replies are capped at half a listed model's window.
+  ({ list } = modelList(models, inventory, { ...options, maxTokens: 16384 }));
+  assert.equal(list.find(model => model.id === 'mid').maxTokens, 10240);
+  // The overlay writes exactly modelsYaml's text.
+  const yaml = overlay({ ...options, routerUrl: 'http://r:1', apiKeyEnv: 'OSR_API_KEY', models: list });
+  assert.ok(yaml.includes(`        models:\n${modelsYaml(list)}- id: agent-default-model\n`));
+});
+
+test('--print-models prints the list the overlay would hold', async () => {
+  await withRouter(async router => {
+    const result = await invoke(['--router-url', router, '--model', 'auto', '--context-window', 'auto', '--print-models']);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, modelsYaml([
+      { id: 'auto', contextWindow: 65536, maxTokens: 8192 },
+      { id: 'code-model', contextWindow: 65536, maxTokens: 8192 },
+    ]));
+  });
+  assert.throws(() => parseArgs(['--router-url', 'http://r:1', '--model', 'm', '--print-models', '--print-context']), /not both/);
+});
 
 test('auto: the window the model is served with, from the inventory', () => {
   const inventory = { models: [
