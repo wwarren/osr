@@ -320,6 +320,6 @@ still open.
 | Deletion | A document deleted through the API stays deleted when its source is synchronized; uploading it again restores it |
 | Open WebUI | One transport key, a derived principal and private collection per user; a new install gives every user the tools (`RAG_WEBUI_ACCESS=keep`: admin-only) |
 | User documents | The collection is made on the first call that needs it, including an administrator's upload; its owner may write it. `rag-clients user-revoke`, `user-restore` and `user-remove` manage a user |
-| Agent setup | Each agent provisioner takes `RAG_CT_ID` (the OSR installer sets it) and runs `targets/rag-mcp/connect-agent.sh`: an own key, a shared collection grant and both firewall rules |
+| Agent setup | Each agent provisioner takes `RAG_CT_ID` (the OSR installer sets it) and runs `targets/rag-mcp/connect-agent.sh`: an own key, a shared collection grant and both firewall rules. Run without arguments, that script finds the RAG CT and the agent CTs in the whole cluster and asks which to connect; a first install ends with it |
 | Files from chat | An Open WebUI Action (`targets/rag-mcp/webui-save-action.py`) and two gateway routes; it uses Open WebUI's internal models, written for the pinned 0.14.3 |
 | Not built | Reranking, re-embedding into another model, ODF and legacy `.doc` readers, OCR and per-user quotas |

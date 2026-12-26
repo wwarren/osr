@@ -3254,6 +3254,17 @@ provision_selected_targets() {
     TARGET_ADMIN_TOKEN=""
     TARGET_HF_TOKEN=""
   fi
+  # Agents of this run connected themselves. Offer the new RAG CT to the ones
+  # that were in the cluster before, now that no target waits for the answer.
+  if $RAG_READY; then
+    echo
+    if [[ ${NONINTERACTIVE:-false} == true || ! -t 0 ]]; then
+      echo "To connect other agent CTs to RAG: bash targets/rag-mcp/connect-agent.sh"
+    else
+      bash "${TARGETS_DIR}/rag-mcp/connect-agent.sh" "$(target_setting rag-mcp CT_ID)" ||
+        echo "WARNING: not every agent was connected to RAG (above); rerun bash targets/rag-mcp/connect-agent.sh" >&2
+    fi
+  fi
   echo
   echo "=============================================================================="
   echo "Targets:"

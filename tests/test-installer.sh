@@ -2971,6 +2971,12 @@ TARGETS="rag-mcp"
 FAKE_FAIL=rag-mcp provision_selected_targets > "$_out" 2>&1; _rc=$?
 assert_eq "a failed RAG target fails the run" 1 "$_rc"
 assert_contains "and names its reconfigure" "bash targets/rag-mcp/provision-lxc.sh --reconfigure" "$(cat "$_out")"
+assert_not_contains "without offering it to agents" "connect other agent CTs" "$(cat "$_out")"
+TARGETS="rag-mcp hermes"
+provision_selected_targets > "$_out" 2>&1 < /dev/null; _rc=$?
+assert_eq "RAG with an agent provisions" 0 "$_rc"
+assert_contains "and names how other agents are connected, after the targets" \
+  "$(printf '%s\n' 'To connect other agent CTs to RAG: bash targets/rag-mcp/connect-agent.sh' '' '====')" "$(cat "$_out")"
 SERVICES_DONE=""
 TARGETS=llamacpp; unset MODEL_ALIAS MODEL_PATH MODEL_DOWNLOAD_URL
 provision_selected_targets > "$_out" 2>&1; _rc=$?

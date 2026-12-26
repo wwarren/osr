@@ -178,6 +178,21 @@ assert_contains "auto adds to it without asking" 'Agents admitted (8091)     192
   "$(again NONINTERACTIVE=true RAG_CLIENT_IPS=auto)"
 mv "$tmp/live.saved" "$live"
 
+# At a terminal the agents already in the cluster are offered at the end.
+rm -f "$live"
+printf 'net0: name=eth0,ip=192.0.2.82/24\ntags: osr-target;hermes\n' > "$nodes/pve1/lxc/210.conf"
+run PVE_NODES_DIR="$nodes" OSR_LOCAL_NODE=pve1 RAG_CLIENT_IPS=192.0.2.82 RAG_ADMIN_CIDRS=192.0.2.0/24 PVE_INTERACTIVE=true PVE_CONFIRM=false --
+assert_eq "an install without an answer still succeeds" 0 "$rc"
+assert_contains "a new CT offers the agents in the cluster" 'Agents for RAG CT 288' "$out"
+assert_contains "and says when they were not connected" 'not every agent was connected' "$out"
+clean=$(grep -n '^exec 280 -- rm -rf -- /root/rag-integration-' "$FAKE/calls" | head -n1 | cut -d: -f1)
+asked=$(grep -n '^exec 288 -- test -x /usr/local/sbin/rag-clients' "$FAKE/calls" | head -n1 | cut -d: -f1)
+assert_ok "with the admin key out of the router CT first" test "$clean" -lt "$asked"
+rm -f "$live"
+run --
+assert_contains "an unattended install names the command" 'Connect agents to it: bash targets/rag-mcp/connect-agent.sh' "$out"
+assert_not_contains "and does not ask" 'Agents for RAG CT' "$out"
+
 describe rag_reconfigure
 printf 'all\n' > "$FAKE/access"
 rag_fw_update "$live" "$(rag_rules 192.0.2.80 192.0.2.0/28 192.0.2.82)" "$tmp/stage" 288 "$tmp/pve" "$swap"

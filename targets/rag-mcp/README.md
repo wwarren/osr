@@ -201,25 +201,40 @@ on a source or upload limits its documents to clients in that group.
 
 ## Connect an agent
 
-The agent provisioners (Hermes, OpenClaw, OpenCode, DeepSeek Harness) take
-`RAG_CT_ID`, and offer the RAG CT on the host when they run interactively:
+On any Proxmox node, as root, from a full checkout:
 
 ```bash
-CT_ID=<agent CT> RAG_CT_ID=<rag CT> bash targets/hermes/provision-lxc.sh --reconfigure
+bash targets/rag-mcp/connect-agent.sh                # finds the CTs, asks which agents
+bash targets/rag-mcp/connect-agent.sh --all          # every running agent not connected yet
+bash targets/rag-mcp/connect-agent.sh --disconnect   # asks which to disconnect
 ```
 
-The OSR installer sets it for agents installed in a run that includes `rag-mcp`.
-A plain `--reconfigure`, and so `tools/upgrade-all.sh`, keeps the connection;
-`RAG_CT_ID=none` revokes the key and removes it.
+It finds the RAG CT (tagged `rag-mcp`) and the agent CTs (tagged `hermes`,
+`openclaw`, `deepseek-harness` or `opencode`) on every node, and shows whether
+each agent is connected, including one whose key this RAG CT does not know, as
+after a reinstall. Enter takes every running agent that is not connected. With
+several RAG CTs it asks which, or takes the ID as an argument. A stopped agent
+is listed but has to be started first. `--dry-run` shows the plan.
 
-[`connect-agent.sh`](connect-agent.sh) does the work, and also runs by itself:
+A new RAG CT installed at a terminal runs this at the end. The OSR installer
+runs it once all targets of its run are installed.
+
+CTs on other nodes are reached over the cluster's root SSH
+(`tools/pct-cluster.sh`; `tools/setup-cluster-ssh.sh` checks it). To name the
+agent yourself, without questions:
 
 ```bash
 bash targets/rag-mcp/connect-agent.sh <rag CT> hermes <agent CT>
 bash targets/rag-mcp/connect-agent.sh --disconnect <rag CT> hermes <agent CT>
 ```
 
-It issues the agent a key of its own, lets a new key read the first collection,
+The agent provisioners (Hermes, OpenClaw, OpenCode, DeepSeek Harness) also take
+`RAG_CT_ID`, and offer a RAG CT on their node when they run interactively. The
+OSR installer sets it for agents installed in a run that includes `rag-mcp`. A
+plain `--reconfigure`, and so `tools/upgrade-all.sh`, keeps the connection;
+`RAG_CT_ID=none` revokes the key and removes it.
+
+Connecting issues the agent a key of its own, lets a new key read the first collection,
 adds the egress rule to the agent CT and the admission to the RAG CT, sets the
 agent's MCP server, checks `/osr/v1/whoami` and restarts the agent. A later run
 keeps the key and whatever it has been granted. The key lives in the agent CT's

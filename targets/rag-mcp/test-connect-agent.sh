@@ -9,12 +9,18 @@ source "$here/../../tests/lib/assert.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export FAKE=$tmp/fake PVE_ETC=$tmp/pve FAKE_LOG=$tmp/log
-mkdir -p "$tmp/bin" "$PVE_ETC/firewall" "$FAKE/rag"
+mkdir -p "$tmp/bin" "$PVE_ETC/firewall" "$PVE_ETC/nodes/pve1/lxc" "$PVE_ETC/nodes/pve2/lxc" "$FAKE/rag"
+# Nothing of a real cluster this may run on is read.
+export OSR_LOCAL_NODE=pve1 OSR_PVE_NODES_DIR=$PVE_ETC/nodes OSR_PVE_MEMBERS=$tmp/members OSR_REMOTE_PCT=$tmp/bin/pct
 
 cat > "$tmp/bin/pct" <<'PCT'
 #!/usr/bin/env bash
 # 280 is the RAG CT, anything else an agent CT.
 verb=$1 ct=$2; shift 2
+if [[ $verb == status ]]; then
+  [[ -e $FAKE/stopped-$ct ]] && echo 'status: stopped' || echo 'status: running'
+  exit 0
+fi
 guest=$FAKE/ct$ct
 mkdir -p "$guest"
 if [[ $verb == push ]]; then
@@ -50,7 +56,15 @@ case "$*" in
   *) echo "fake pct: unexpected: $*" >&2; exit 97 ;;
 esac
 PCT
-chmod +x "$tmp/bin/pct"
+# ssh: runs the command here, and notes the node it was sent to.
+cat > "$tmp/bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+for arg in "$@"; do case $arg in root@*) node=${arg#root@} ;; -fN|-O) exit 0 ;; esac; done
+[[ ! -e $FAKE/offline-$node ]] || exit 255
+echo "ssh $node" >> "$FAKE/ssh"
+exec bash -c "${!#}"
+SSH
+chmod +x "$tmp/bin/pct" "$tmp/bin/ssh"
 export PATH=$tmp/bin:$PATH
 
 agent_fw=$PVE_ETC/firewall/281.fw
@@ -116,6 +130,92 @@ assert_status "an unknown agent too" 2 bash "$here/connect-agent.sh" 280 other 2
 : > "$FAKE_LOG"
 assert_ok "a dry run" connect --dry-run 280 opencode 282
 assert_eq "changes nothing" "" "$(logged)"
+
+# --- no agent named: the cluster is searched -----------------------------------
+ct_conf() { printf 'net0: name=eth0,ip=%s/24\ntags: osr-target;%s\n' "$3" "$4" > "$PVE_ETC/nodes/$1/lxc/$2.conf"; }
+rm -rf "$FAKE"/ct* "$FAKE"/rag/* "$FAKE/agent-ip" "$FAKE/ssh"
+ct_conf pve1 280 192.0.2.88 rag-mcp
+ct_conf pve1 281 192.0.2.81 hermes
+ct_conf pve2 282 192.0.2.82 openclaw
+ct_conf pve1 283 192.0.2.83 opencode
+printf 'net0: name=eth0,ip=192.0.2.70/24\ntags: honcho\n[snap]\ntags: rag-mcp;hermes\n' > "$PVE_ETC/nodes/pve1/lxc/270.conf"
+touch "$FAKE/stopped-283"
+ask() { local answer=$1; shift; out=$(printf '%b' "$answer" | PVE_INTERACTIVE=true bash "$here/connect-agent.sh" "$@" 2>&1); }
+
+describe discovery
+: > "$FAKE_LOG"
+status=0; connect || status=$?
+assert_eq "without a terminal nothing is chosen" 2 "$status"
+assert_eq "or changed" "" "$(logged)"
+assert_contains "but the agents are listed" 'hermes: CT 281 on pve1, 192.0.2.81' "$out"
+assert_ok "none declines" ask 'none\n'
+assert_eq "changing nothing" "" "$(logged)"
+assert_contains "the RAG CT is found by its tag" 'Agents for RAG CT 280' "$out"
+assert_contains "running agents not connected are offered" 'Agent CT IDs to connect (none to skip) [281 282]' "$out"
+assert_contains "a stopped one is named" 'stopped: start it, then run this again' "$out"
+assert_not_contains "a tag in a snapshot does not count" 'CT 270' "$out"
+status=0; ask '283\n' || status=$?
+assert_eq "a stopped agent cannot be chosen" 1 "$status"
+assert_contains "with the choices" 'Choose from: 281 282' "$out"
+assert_ok "a dry run" ask '\n' --dry-run
+assert_eq "changes nothing" "" "$(logged)"
+assert_contains "and shows the plan" '+ keep or issue RAG client openclaw-282 in CT 280' "$out"
+assert_ok "one agent is chosen" ask '282\n'
+assert_contains "and connected as its own kind" 'guest 282 openclaw http://192.0.2.88:8091 openclaw-282' "$(logged)"
+assert_not_contains "the other is left alone" 'hermes-281' "$(logged)"
+assert_file_contains "through the node that holds it" 'ssh pve2' "$FAKE/ssh"
+assert_ok "Enter takes what is offered" ask '\n'
+assert_contains "now only the other agent" '[281]' "$out"
+assert_contains "which is connected" 'guest 281 hermes' "$(logged)"
+assert_ok "with all connected" ask ''
+assert_contains "there is nothing to ask" 'Nothing to connect.' "$out"
+
+describe discovery-repair
+rm "$FAKE/rag/hermes-281"
+: > "$FAKE_LOG"
+assert_ok "--all needs no terminal" connect --all
+assert_contains "a key the RAG CT lost is noticed" 'the RAG CT does not know its key' "$out"
+assert_contains "and replaced" 'issue hermes-281' "$(logged)"
+assert_not_contains "connected agents are not touched" 282 "$(logged)"
+echo 299 > "$FAKE/ct281/osr-rag-client/rag-ct"
+assert_ok "an agent of a RAG CT that is gone" connect --all
+assert_contains "is named" 'its RAG CT 299 is gone' "$out"
+assert_eq "and connected here" 280 "$(cat "$FAKE/ct281/osr-rag-client/rag-ct")"
+touch "$FAKE/guest-fails"; rm "$FAKE/rag/hermes-281" "$FAKE/rag/openclaw-282"
+: > "$FAKE_LOG"; status=0; connect --all || status=$?
+assert_eq "a failure is reported" 1 "$status"
+assert_contains "after every agent was tried" 'Could not connect agent CT 281 282' "$out"
+rm "$FAKE/guest-fails"; connect --all
+touch "$FAKE/offline-pve2"
+assert_ok "an offline node" connect --all
+assert_contains "is said so" 'not reachable' "$out"
+rm "$FAKE/offline-pve2"
+
+describe discovery-several-rag-cts
+ct_conf pve2 290 192.0.2.90 rag-mcp
+status=0; connect --all || status=$?
+assert_eq "two RAG CTs are not guessed between" 1 "$status"
+assert_contains "both are named" '280 290' "$out"
+assert_ok "a person is asked" ask '280\n'
+assert_contains "and the answer used" 'Agents for RAG CT 280' "$out"
+echo 290 > "$FAKE/ct281/osr-rag-client/rag-ct"
+: > "$FAKE_LOG"
+assert_ok "another RAG CT's agent" connect --all 280
+assert_contains "is not taken over by --all" 'connected to RAG CT 290' "$out"
+assert_eq "at all" "" "$(logged)"
+
+describe discovery-disconnect
+echo 280 > "$FAKE/ct281/osr-rag-client/rag-ct"
+assert_ok "Enter disconnects none" ask '\n' --disconnect 280
+assert_eq "of them" "" "$(logged)"
+assert_ok "a named one" ask '281\n' --disconnect 280
+assert_contains "is disconnected" 'revoke hermes-281 --missing-ok' "$(logged)"
+assert_status "--all does not disconnect" 2 bash "$here/connect-agent.sh" --all --disconnect
+assert_status "a kind without a CT is refused" 2 bash "$here/connect-agent.sh" 280 hermes
+rm -rf "$FAKE"/ct* "$PVE_ETC"/nodes/*/lxc/*.conf
+status=0; connect || status=$?
+assert_eq "no RAG CT in the cluster" 1 "$status"
+assert_contains "is said so" 'No CT tagged rag-mcp' "$out"
 
 # --- client-lib.sh, as the provisioners use it --------------------------------
 # run_lib MODE DRY_RUN [VAR=VALUE...]: rag_ask and rag_apply for agent CT 281.

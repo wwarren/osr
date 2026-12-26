@@ -11,6 +11,15 @@
 # Not executable on its own; every function is prefixed rag_.
 
 RAG_CONNECTOR=$(dirname -- "${BASH_SOURCE[0]}")/connect-agent.sh
+RAG_CLUSTER_PCT=$(dirname -- "${BASH_SOURCE[0]}")/../../tools/pct-cluster.sh
+
+# rag_pct ARGUMENT...: pct for a CT on any node of the cluster (the RAG CT).
+rag_pct() {
+  local real
+  real=$(command -v pct) || return 127
+  if grep -q 'pct-cluster' "$real"; then pct "$@"
+  else OSR_REAL_PCT=$real bash "$RAG_CLUSTER_PCT" "$@"; fi
+}
 
 rag_valid_ct() { [[ -z $1 ]] || pve_valid_ct_id "$1"; }
 
@@ -48,7 +57,7 @@ rag_ask() {
   [[ -z ${RAG_CT_ID:-} ]] && return 0
   pve_valid_ct_id "$RAG_CT_ID" || die 'RAG_CT_ID must be the ID of the RAG CT (100 or higher), or none.'
   [[ $RAG_CT_ID != "$ct" ]] || die 'RAG_CT_ID is the RAG CT, not this agent CT.'
-  (( dry_run )) || pct exec "$RAG_CT_ID" -- test -x /usr/local/sbin/rag-clients ||
+  (( dry_run )) || rag_pct exec "$RAG_CT_ID" -- test -x /usr/local/sbin/rag-clients ||
     die "CT $RAG_CT_ID is not a running RAG CT (no rag-clients command)."
 }
 

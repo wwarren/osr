@@ -1,27 +1,44 @@
 #!/usr/bin/env bash
-# Connect an installed agent CT to the RAG CT, or disconnect it. Run on the
-# Proxmox host; the agent provisioners call it through client-lib.sh.
+# Connect installed agent CTs to the RAG CT, or disconnect them. Run on any
+# Proxmox node: the CTs may be on other nodes (tools/pct-cluster.sh). Without
+# an agent it finds the RAG CT and the agent CTs by their tags and asks which
+# to connect; the agent provisioners name theirs, through client-lib.sh.
 set -euo pipefail
 
 usage() {
-  echo 'Usage: connect-agent.sh [--dry-run] RAG_CT_ID AGENT_KIND AGENT_CT_ID [http://RAG_IP:8091]' >&2
-  echo '       connect-agent.sh [--dry-run] --disconnect RAG_CT_ID AGENT_KIND AGENT_CT_ID' >&2
-  exit 2
+  cat >&2 <<'USAGE'
+Usage: connect-agent.sh [--dry-run] [--all | --disconnect] [RAG_CT_ID]
+       connect-agent.sh [--dry-run] RAG_CT_ID AGENT_KIND AGENT_CT_ID [http://RAG_IP:8091]
+       connect-agent.sh [--dry-run] --disconnect RAG_CT_ID AGENT_KIND AGENT_CT_ID
+
+The first form finds the CTs in the whole cluster by their tags (rag-mcp;
+hermes, openclaw, deepseek-harness, opencode), shows which agents are connected
+and asks which to connect or disconnect. --all connects every running agent
+that is not connected yet, without asking.
+USAGE
+  exit "${1:-2}"
 }
-dry_run=false disconnect=false
-while [[ ${1:-} == --* ]]; do
+planning=false disconnect=false all=false
+while [[ ${1:-} == -* ]]; do
   case $1 in
-    --dry-run) dry_run=true ;;
+    --dry-run) planning=true ;;
     --disconnect) disconnect=true ;;
+    --all) all=true ;;
+    -h|--help) usage 0 2>&1 ;;
     *) usage ;;
   esac
   shift
 done
-(( $# == 3 || $# == 4 )) || usage
-rag_ct=$1 kind=$2 agent_ct=$3 url=${4:-}
+(( $# <= 1 || $# == 3 || $# == 4 )) || usage
+if $all; then (( $# <= 1 )) && ! $disconnect || usage; fi
+rag_ct=${1:-} kind=${2:-} agent_ct=${3:-} url=${4:-}
 url=${url%/}
-[[ $rag_ct =~ ^[1-9][0-9]{2,8}$ && $agent_ct =~ ^[1-9][0-9]{2,8}$ ]] || { echo 'Invalid CT ID' >&2; exit 2; }
-[[ $kind =~ ^(hermes|openclaw|opencode|deepseek-harness)$ ]] || { echo 'Invalid agent kind' >&2; exit 2; }
+valid_ct() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]]; }
+[[ -z $rag_ct ]] || valid_ct "$rag_ct" || { echo 'Invalid CT ID' >&2; exit 2; }
+if (( $# >= 3 )); then
+  valid_ct "$rag_ct" && valid_ct "$agent_ct" || { echo 'Invalid CT ID' >&2; exit 2; }
+  [[ $kind =~ ^(hermes|openclaw|opencode|deepseek-harness)$ ]] || { echo 'Invalid agent kind' >&2; exit 2; }
+fi
 rag_ip=''
 if [[ -n $url ]]; then
   [[ $url =~ ^http://([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+):8091$ ]] || { echo 'Expected http://RAG_IP:8091' >&2; exit 2; }
@@ -30,7 +47,7 @@ fi
 name=$kind-$agent_ct
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 pve_etc=${PVE_ETC:-/etc/pve}
-if $dry_run; then
+if $planning && (( $# >= 3 )); then
   if $disconnect; then
     printf '+ revoke RAG client %s in CT %s; remove its MCP server, key and firewall rules\n' "$name" "$rag_ct"
   else
@@ -40,7 +57,24 @@ if $dry_run; then
   exit 0
 fi
 stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
+own_pct=false
+cleanup() {
+  ! $own_pct || pct --osr-close </dev/null >/dev/null 2>&1 || true
+  rm -rf -- "$stage"
+}
+trap cleanup EXIT
+# pct for the whole cluster, unless the caller (tools/upgrade-all.sh, or this
+# script for each agent) already put the wrapper on PATH.
+real_pct=$(command -v pct) || { echo 'Missing pct: run this as root on a Proxmox node.' >&2; exit 1; }
+if ! grep -q 'pct-cluster' "$real_pct"; then
+  cluster_pct=$source_dir/../../tools/pct-cluster.sh
+  [[ -r $cluster_pct ]] || { echo "Missing $cluster_pct: run this from a full checkout." >&2; exit 1; }
+  install -d -m 0700 "$stage/bin" "$stage/ssh"
+  printf '#!/bin/sh\nexec bash %q "$@"\n' "$cluster_pct" > "$stage/bin/pct"
+  chmod 0700 "$stage/bin/pct"
+  export OSR_REAL_PCT=$real_pct OSR_SSH_CONTROL_DIR=$stage/ssh PATH=$stage/bin:$PATH
+  own_pct=true
+fi
 
 # first_ip CT: the CT's first IPv4 address (static or DHCP).
 first_ip() {
@@ -89,6 +123,12 @@ PY
     echo "Could not safely update $firewall" >&2; return 1;
   }
 }
+# key_accepted: the RAG CT accepts the key in the agent CT, as this agent's.
+key_accepted() {
+  local have
+  have=$(pct exec "$agent_ct" -- sh -c "[ -s /etc/osr-rag-client/key ] && tr -d '\r\n\t ' < /etc/osr-rag-client/key | sha256sum | cut -d' ' -f1" 2>/dev/null | tr -d '\r' || true)
+  [[ -n $have ]] && pct exec "$rag_ct" -- /usr/local/sbin/rag-clients has "$kind-$agent_ct" "$have"
+}
 agent_python() {
   pct exec "$agent_ct" -- sh -c 'command -v python3 >/dev/null 2>&1 ||
     { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3 >/dev/null; }'
@@ -97,6 +137,119 @@ agent_python() {
   pct exec "$agent_ct" -- rm -f /root/osr-rag-connect.py
 }
 
+# --- No agent named: find the CTs and ask ---------------------------------------
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+# find_rag_cts: the CTs tagged rag-mcp on every node, one ID a line.
+find_rag_cts() {
+  local file
+  for file in "$PVE_NODES_DIR"/*/lxc/*.conf; do
+    [[ -f $file ]] || continue
+    # The first section only: later [snapshot] sections repeat old settings.
+    awk '/^\[/ { exit }
+         /^tags:/ { sub(/^tags:[[:space:]]*/, ""); if ((";" $0 ";") ~ /[;, ]rag-mcp[;, ]/) found = 1 }
+         END { exit !found }' "$file" || continue
+    file=${file##*/}; printf '%s\n' "${file%.conf}"
+  done
+}
+# agent_state: what $agent_ct is to $rag_ct. Sets state (new, connected, other
+# or down), its label, and other_rag for an agent of another RAG CT.
+agent_state() {
+  local status recorded_rag
+  other_rag=''
+  status=$(pct status "$agent_ct" </dev/null 2>/dev/null) || {
+    state=down label='not reachable: its node is offline or refuses SSH (tools/setup-cluster-ssh.sh)'; return
+  }
+  [[ $status == *running* ]] || { state=down label='stopped: start it, then run this again'; return; }
+  recorded_rag=$(recorded rag-ct </dev/null)
+  if [[ -z $recorded_rag ]]; then state=new label='not connected'
+  elif [[ $recorded_rag == "$rag_ct" ]]; then
+    if key_accepted </dev/null; then state=connected label=connected
+    else state=new label='not connected: the RAG CT does not know its key'; fi
+  elif [[ " $rag_cts " == *" $recorded_rag "* ]]; then
+    state=other other_rag=$recorded_rag label="connected to RAG CT $recorded_rag"
+  else state=new label="not connected: its RAG CT $recorded_rag is gone"; fi
+}
+choose_agents() {
+  local verb=connect line id chosen='' offer='' choices='' failed='' self=$source_dir/connect-agent.sh
+  local state label other_rag
+  local -A kinds=() others=()
+  local -a flags=()
+  ! $disconnect || verb=disconnect
+  ! $planning || flags=(--dry-run)
+  # shellcheck source=pve-select.sh
+  source "$source_dir/pve-select.sh"
+  export PVE_NODES_DIR=${PVE_NODES_DIR:-$pve_etc/nodes}
+  export OSR_PVE_NODES_DIR=${OSR_PVE_NODES_DIR:-$PVE_NODES_DIR}
+
+  rag_cts=$(find_rag_cts | paste -sd' ' -)
+  if [[ -z $rag_ct ]]; then
+    [[ -n $rag_cts ]] || die 'No CT tagged rag-mcp was found in the cluster. Run this as root on a Proxmox node, or name the RAG CT.'
+    if [[ $rag_cts != *' '* ]]; then rag_ct=$rag_cts
+    else
+      pve_interactive || die "The cluster has several RAG CTs ($rag_cts): name one."
+      # shellcheck disable=SC2329  # called by pve_suggest
+      valid_rag() { [[ -n $1 && $1 != *' '* && " $rag_cts " == *" $1 "* ]]; }
+      pve_section 'RAG container'
+      pve_note "Found: $rag_cts"
+      pve_suggest rag_ct 'RAG CT ID' '' valid_rag 'Enter one of the IDs above.'
+    fi
+  fi
+  pct exec "$rag_ct" -- test -x /usr/local/sbin/rag-clients </dev/null 2>/dev/null ||
+    die "CT $rag_ct is not a running RAG CT (no rag-clients command)."
+
+  pve_scan_agents
+  printf '\n== Agents for RAG CT %s ==\n' "$rag_ct" >&2
+  (( ${#PVE_AGENTS[@]} )) || { echo '  No agent CT was found in the cluster.' >&2; return 0; }
+  for line in "${PVE_AGENTS[@]}"; do
+    [[ $line =~ ^([a-z-]+):\ CT\ ([0-9]+) ]] || continue
+    kind=${BASH_REMATCH[1]} agent_ct=${BASH_REMATCH[2]}
+    agent_state
+    printf '  %s\n      %s\n' "$line" "$label" >&2
+    if $disconnect; then [[ $state == connected ]] || continue
+    else
+      [[ $state == new || $state == other ]] || continue
+      [[ $state == other ]] || offer+="${offer:+ }$agent_ct"
+      others[$agent_ct]=$other_rag
+    fi
+    kinds[$agent_ct]=$kind choices+="${choices:+ }$agent_ct"
+  done
+  [[ -n $choices ]] || { printf '  Nothing to %s.\n' "$verb" >&2; return 0; }
+
+  if $all; then chosen=$offer
+  else
+    pve_interactive || { printf 'Nothing was changed. Name an agent%s, or run this at a terminal.\n' \
+      "$($disconnect || echo ', add --all to connect the new ones')" >&2; exit 2; }
+    # shellcheck disable=SC2329  # called by _pve_read
+    valid_choice() { local id; for id in $1; do [[ " $choices " == *" $id "* ]] || return 1; done; }
+    if $disconnect; then echo '  This revokes the key of each agent you name and restarts the agent.' >&2
+    else echo '  Each agent gets a key of its own, may read the first collection, and is restarted.' >&2; fi
+    _pve_read chosen "Agent CT IDs to $verb$([[ -z $offer ]] && echo ' (Enter for none)' || echo ' (none to skip)')" \
+      "$offer" valid_choice "Choose from: $choices (space-separated), or none."
+  fi
+  chosen=$(pve_unique_words "$chosen")
+  [[ -n $chosen ]] || { echo 'Nothing was changed.' >&2; return 0; }
+
+  # Each in a process of its own: one that fails does not stop the others.
+  for id in $chosen; do
+    printf '\n%s CT %s:\n' "${kinds[$id]}" "$id"
+    if $disconnect; then
+      bash "$self" "${flags[@]}" --disconnect "$rag_ct" "${kinds[$id]}" "$id" </dev/null || failed+=" $id"
+      continue
+    fi
+    if [[ -n ${others[$id]} ]] &&
+       ! bash "$self" "${flags[@]}" --disconnect "${others[$id]}" "${kinds[$id]}" "$id" </dev/null; then
+      failed+=" $id"; continue
+    fi
+    bash "$self" "${flags[@]}" "$rag_ct" "${kinds[$id]}" "$id" </dev/null || failed+=" $id"
+  done
+  [[ -z $failed ]] || die "Could not $verb agent CT$failed (reason above). Fix it, then run this again: bash targets/rag-mcp/connect-agent.sh"
+}
+if (( $# <= 1 )); then
+  choose_agents
+  exit 0
+fi
+
+# --- One agent --------------------------------------------------------------------
 if $disconnect; then
   admitted=$(recorded address)
   if ! pct exec "$rag_ct" -- /usr/local/sbin/rag-clients revoke "$name" --missing-ok; then
@@ -123,8 +276,7 @@ agent_ip=$(source_ip "$agent_ct" "$rag_ip")
 [[ -n $agent_ip ]] || { echo "Could not find the address of CT $agent_ct" >&2; exit 1; }
 
 # A key the RAG CT still accepts is kept, with whatever it may reach there.
-have=$(pct exec "$agent_ct" -- sh -c "[ -s /etc/osr-rag-client/key ] && tr -d '\r\n\t ' < /etc/osr-rag-client/key | sha256sum | cut -d' ' -f1" 2>/dev/null | tr -d '\r' || true)
-if [[ -z $have ]] || ! pct exec "$rag_ct" -- /usr/local/sbin/rag-clients has "$name" "$have"; then
+if ! key_accepted; then
   collection=$(pct exec "$rag_ct" -- sed -n 's/^RAG_COLLECTION=//p' /etc/osr-rag/settings | tr -d '\r' | head -n 1)
   pct exec "$rag_ct" -- /usr/local/sbin/rag-clients issue "$name" > "$stage/key"
   [[ -s $stage/key ]] || { echo "RAG CT $rag_ct returned no key" >&2; exit 1; }

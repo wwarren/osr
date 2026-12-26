@@ -79,6 +79,9 @@ returns to the default):
   CORES, MEMORY_MB, SWAP_MB, ROOTFS_GB, BRIDGE, VLAN_TAG, NAMESERVER, ONBOOT,
   CT_HOSTNAME, OPENWEBUI_PORT
 
+After a new CT is installed at a terminal, connect-agent.sh lists the agent CTs
+in the cluster and asks which to connect; run it again at any time.
+
 --reconfigure upgrades an existing RAG CT to this checkout, or changes its
 settings. The database is dumped first and restored if the run fails.
 --rotate-keys also replaces the administrator, Open WebUI and internal keys;
@@ -289,14 +292,18 @@ if [[ -z ${OPENWEBUI_ADMIN_TOKEN:-} ]]; then
 fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/rag-target.XXXXXX")
 router_stage=/root/rag-integration-$$ router_staged=false
-cleanup() {
-  local rc=$?
-  trap - EXIT
+unstage() {
   rm -rf -- "$stage"
   if $router_staged; then
+    router_staged=false
     pct exec "$ROUTER_CT_ID" -- rm -rf -- "$router_stage" >/dev/null 2>&1 ||
       printf 'Could not remove router CT %s:%s, which holds an Open WebUI admin key. Delete it when the CT is reachable.\n' "$ROUTER_CT_ID" "$router_stage" >&2
   fi
+}
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  unstage
   exit "$rc"
 }
 trap cleanup EXIT
@@ -400,7 +407,16 @@ printf '\nREST API: http://%s:8090; MCP: http://%s:8091/mcp\n' "$rag_ip" "$rag_i
 printf 'Administrator key: pct exec %s -- cat /etc/osr-rag/admin-api-key\n' "$CT_ID"
 [[ $RAG_WEBUI_ACCESS == all ]] ||
   printf 'The OSR Knowledge tools are admin-only in Open WebUI until you grant them (Admin Settings > External Tools), or rerun with RAG_WEBUI_ACCESS=all.\n'
-printf 'Uploading documents, adding Git sources and connecting agents: targets/rag-mcp/README.md\n'
+printf 'Uploading documents and adding Git sources: targets/rag-mcp/README.md\n'
+# A new RAG CT: offer it to the agents already in the cluster. The OSR
+# installer does this itself, once every target of its run is installed.
+if [[ $mode == create ]] && pve_asks; then
+  unstage   # the admin key does not wait in the router CT for an answer
+  bash "$here/connect-agent.sh" "$CT_ID" ||
+    printf 'Warning: not every agent was connected (above). The RAG CT itself is installed.\n' >&2
+else
+  printf 'Connect agents to it: bash targets/rag-mcp/connect-agent.sh\n'
+fi
 # Last, so that it is seen. Not a failure: upgrade-all would roll the CT back.
 [[ $button_missing == false ]] ||
   printf '\nWARNING: the "Save to my documents" button is NOT set up in Open WebUI (reason above). The RAG service and tools are. Fix it, then rerun with --reconfigure.\n' >&2
