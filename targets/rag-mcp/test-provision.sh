@@ -108,6 +108,7 @@ case $1 in
       *'cat /etc/osr-rag/openwebui-key') echo gateway-key ;;
       *'/etc/osr-rag/webui-access'*) [[ $4 != sed ]] || cat "$FAKE/access" 2>/dev/null ;;
       *install-target.sh) [[ ! -e $FAKE/fail-guest ]] ;;
+      *webui-model-tools.py*) [[ ! -e $FAKE/no-models ]] ;;
       *integrate-webui.py*--check*) [[ ! -e $FAKE/fail-token ]] ;;
       *integrate-webui.py*) [[ ! -e $FAKE/no-button ]] || exit 3; [[ ! -e $FAKE/fail-webui ]] ;;
     esac ;;
@@ -146,6 +147,7 @@ assert_contains "the CT's network reaches the REST API" '-source 192.0.2.0/24 -p
 record=$(grep -n 'webui-access' "$FAKE/calls" | head -n1 | cut -d: -f1); registered=$(grep -n -- '--access=' "$FAKE/calls" | head -n1 | cut -d: -f1)
 assert_ok "the choice is recorded before Open WebUI is touched" test "$record" -lt "$registered"
 assert_ok "the router gets the button's code" cmp -s "$here/webui-save-action.py" "$FAKE/push-280-webui-save-action.py"
+assert_contains "the tools are switched on for the models" 'webui-model-tools.py http://127.0.0.1:8080' "$(grep '^exec 280 .*osr-rag$' "$FAKE/calls")"
 first=$(sha256sum < "$FAKE/push-288-app.tar"); rm -f "$live"; touch "$FAKE/fail-token"
 run --
 assert_ne "a refused admin key stops the run" 0 "$rc"
@@ -218,7 +220,11 @@ assert_eq "a button that is not set up does not fail the run" 0 "$rc"
 assert_contains "but is the last thing said" 'button is NOT set up' "$(tail -n 1 <<< "$out")"
 assert_not_contains "without calling Open WebUI's key dead" 'no longer works' "$out"
 assert_contains "and the run is still recorded" '/etc/osr-rag/provision' "$(calls)"
-rm "$FAKE/no-button"; touch "$FAKE/fail-guest"
+rm "$FAKE/no-button"; touch "$FAKE/no-models"
+run -- --reconfigure
+assert_eq "nor do models the tools are not switched on for" 0 "$rc"
+assert_contains "which is said with the retry" 'Retry: bash tools/webui-model-tools.sh' "$out"
+rm "$FAKE/no-models"; touch "$FAKE/fail-guest"
 run -- --reconfigure
 assert_ne "a failed guest fails the run" 0 "$rc"
 assert_not_contains "without touching Open WebUI" '--access=' "$(calls)"

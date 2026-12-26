@@ -107,6 +107,7 @@ add_suite deepseek-harness-integration  python "${ROOT}/targets/deepseek-harness
 add_suite deepseek-harness-openai-proxy python "${ROOT}/targets/deepseek-harness/test-openai-proxy.py" python3
 add_suite comfyui-integration       python "${ROOT}/targets/comfyui/test-integration.py"       python3
 add_suite webui-images              python "${HERE}/test-webui-images.py"                      python3
+add_suite webui-model-tools         python "${HERE}/test-webui-model-tools.py"                 python3
 add_suite honcho-integration        python "${ROOT}/targets/honcho/test-integrate.py"          python3
 add_suite honcho-gateway            python "${ROOT}/targets/honcho/test-gateway.py"            python3
 add_suite honcho-budgets            python "${ROOT}/targets/honcho/test-budgets.py"            python3
@@ -114,6 +115,7 @@ add_suite honcho-proxy              python "${ROOT}/targets/honcho/test-proxy.py
 add_suite honcho-model-choices      python "${ROOT}/targets/honcho/test-model-choices.py"      python3
 add_suite rag-mcp-integration       python "${ROOT}/targets/rag-mcp/test-integration.py"       python3
 add_suite rag-mcp-agent-connection  python "${ROOT}/targets/rag-mcp/test-connect-agent.py"      python3
+add_suite honcho-connector          shell "${ROOT}/targets/honcho/test-connect-agent.sh"
 add_suite rag-mcp-connector         shell "${ROOT}/targets/rag-mcp/test-connect-agent.sh"
 add_suite rag-mcp-save-button       python "${ROOT}/targets/rag-mcp/test-webui-action.py"    python3
 # The RAG service against a real PostgreSQL with pgvector. It needs system

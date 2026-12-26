@@ -46,6 +46,10 @@ assert_contains "keep registers a new connection admin-only" "Honcho Memory tool
 assert_contains "and leaves an existing one alone" "Honcho Memory tools: left as it is set in Open WebUI" "$(env "${common[@]}" HONCHO_WEBUI_ACCESS=keep bash "$provision" --dry-run --reconfigure)"
 assert_fail "all or keep only" env "${common[@]}" HONCHO_WEBUI_ACCESS=admin bash "$provision" --dry-run
 assert_ok "the registration gets the choice" grep -q 'integrate-webui.py" "--access=\$HONCHO_WEBUI_ACCESS"' "$provision"
+model_line=$(grep -n '"$router_stage/webui-model-tools.py" "http' "$provision" | head -n1 | cut -d: -f1)
+register_line=$(grep -n 'integrate-webui.py" "--access=' "$provision" | head -n1 | cut -d: -f1)
+assert_ok "the tools are switched on for the models after the registration" test "${model_line:-0}" -gt "${register_line:-0}"
+assert_ok "and a failure of that is a warning" grep -q 'Warning: the Honcho Memory tools are available' "$provision"
 assert_ok "which is read back from the CT on a reconfigure" grep -q "sed -n '1p' /etc/honcho-target/webui-access" "$provision"
 record_line=$(grep -n '> /etc/honcho-target/webui-access' "$provision" | head -n1 | cut -d: -f1)
 register_line=$(grep -n '"--access=\$HONCHO_WEBUI_ACCESS"' "$provision" | head -n1 | cut -d: -f1)

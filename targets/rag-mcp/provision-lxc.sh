@@ -233,7 +233,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
 units=(osr-rag-api osr-rag-mcp osr-rag-gateway osr-rag-worker osr-rag-embedding)
 for file in "$here/install-target.sh" "$here/integrate-webui.py" "$here/webui-save-action.py" "${units[@]/#/$here/}" "$here/../pve-firewall-swap.pl" \
-            "$root/env/rag.env" "$root/services/rag/requirements.lock" "$root/services/rag/osr_rag/api.py"; do
+            "$root/tools/webui-model-tools.py" "$root/env/rag.env" "$root/services/rag/requirements.lock" "$root/services/rag/osr_rag/api.py"; do
   [[ -r $file || -r $file.service ]] || die "Missing $file: run this from a full checkout."
 done
 
@@ -399,6 +399,11 @@ pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/integrate-webui.py" "--access
   (( $? == 3 )) || webui_failed 'Open WebUI did not take the connection.'
   button_missing=true
 }
+# Registered tools are only available: a chat starts with those its model lists.
+pct push "$ROUTER_CT_ID" "$root/tools/webui-model-tools.py" "$router_stage/webui-model-tools.py" --perms 0600 &&
+  pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/webui-model-tools.py" "http://127.0.0.1:$OPENWEBUI_PORT" \
+    "$router_stage/admin-token" osr-rag ||
+  printf 'Warning: the OSR Knowledge tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
 
 # Read by tools/upgrade-all.sh: the router this CT belongs to.
 pct exec "$CT_ID" -- sh -c 'umask 022; printf "ROUTER_URL=http://%s\n" "$1" > /etc/osr-rag/provision' sh "$ROUTER_IP" || true

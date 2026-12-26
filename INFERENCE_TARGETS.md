@@ -178,3 +178,27 @@ and AirLLM keep their own container prompts in the same order; MQTT prompts
 for missing values without the confirmation flow; hcom asks for its target and
 CT IDs (offered by tag; a reconfigure defaults to the CT's recorded settings). Review `--dry-run` output first.
 
+## Open WebUI tools per model
+
+Registering a tool server makes its tools available; a chat starts only with
+those its model lists. So the Honcho and RAG provisioners (and with them
+`tools/upgrade-all.sh`, when it reconfigures them) run
+`tools/webui-model-tools.py` in the router CT, which adds the tools to:
+
+- models the router's inventory reports as tool-capable, and configured cloud models;
+- `auto` and the tiers, while the router has a tool-capable model;
+- Open WebUI presets based on any of these.
+
+Left alone: agents (they have connections of their own), models whose server
+does not say whether they take tools (named in the output), and models served
+with a context under 32768 tokens (Honcho, over 40 tools) or 16384 (RAG). `auto`
+gets both even when a smaller model may answer.
+
+Each tool is offered to a model once, so one you switch off in **Settings >
+Models** stays off. Who may see a model does not change. After adding models, run
+on any Proxmox node:
+
+```bash
+bash tools/webui-model-tools.sh --dry-run   # what would change
+bash tools/webui-model-tools.sh
+```

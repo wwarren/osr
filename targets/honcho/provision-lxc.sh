@@ -517,7 +517,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [[ -r $source_dir/../pve-firewall-swap.pl ]] || die "Missing $source_dir/../pve-firewall-swap.pl"
 for file in install-target.sh budgets.py honcho-proxy.py direct_dispatch.py honcho-proxy.service honcho-api.service \
             honcho-deriver.service honcho-mcp.service honcho-embedding.service honcho-gateway.py honcho-clients \
-            honcho-gateway.service integrate-webui.py; do
+            honcho-gateway.service integrate-webui.py ../../tools/webui-model-tools.py; do
   [[ -r $source_dir/$file ]] || die "Missing $source_dir/$file"
 done
 honcho_ip=${IP_CIDR%/*}
@@ -847,6 +847,11 @@ if [[ $rotate_keys == true ]]; then
   fi
   rotation_staged=false
 fi
+# Registered tools are only available: a chat starts with those its model lists.
+pct push "$ROUTER_CT_ID" "$source_dir/../../tools/webui-model-tools.py" "$router_stage/webui-model-tools.py" --perms 0600 &&
+  pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/webui-model-tools.py" "http://127.0.0.1:$OPENWEBUI_PORT" \
+    "$router_stage/admin-token" honcho ||
+  printf 'Warning: the Honcho Memory tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
 printf 'Honcho API: http://%s:8000; MCP: http://%s:3000/mcp\n' "$honcho_ip" "$honcho_ip"
 if [[ $HONCHO_WEBUI_ACCESS == keep ]]; then
   printf 'Access to the Honcho Memory tools was left alone (HONCHO_WEBUI_ACCESS=keep): a new connection is admin-only.\n'
@@ -857,6 +862,7 @@ else
   printf '(pct exec %s -- /usr/local/sbin/honcho-clients workspaces lists them). To limit them, change the access in\n' "$CT_ID"
   printf 'Admin Settings > External Tools, then keep that choice: HONCHO_WEBUI_ACCESS=keep CT_ID=%s bash %s --reconfigure.\n' "$CT_ID" "$0"
 fi
+printf 'Connect agents to it, on any node: bash targets/honcho/connect-agent.sh\n'
 if [[ $rotate_keys == true ]]; then
   printf 'The JWT secret, the admin key and Open WebUI'"'"'s key changed; the agents keep their own keys.\n'
 fi

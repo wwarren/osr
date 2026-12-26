@@ -1357,7 +1357,7 @@ user's collection only; the "Save to my documents" button in Open WebUI does.
 The OSR installer offers it as `rag-mcp` and admits the agents selected in the
 same run; each agent provisioner takes `RAG_CT_ID` and connects its agent with
 a key of its own (`targets/rag-mcp/connect-agent.sh`). The provisioner registers the MCP tools in the router's Open WebUI,
-for all users on a new install (`RAG_WEBUI_ACCESS`), and adds the button, which follows the same access. The router itself gains no RAG endpoint or key.
+for all users on a new install (`RAG_WEBUI_ACCESS`), adds the button, which follows the same access, and switches the tools on for the models that support tool calling (`tools/webui-model-tools.py`, as Honcho's does). The router itself gains no RAG endpoint or key.
 `--reconfigure` (used by `tools/upgrade-all.sh`) builds the new release beside
 the running one, dumps the database, and rolls back everything unless an
 ingest, search, citation, MCP and isolation check passes. The monitoring target

@@ -239,8 +239,10 @@ A request that names no user is refused; only `GET /osr/v1/whoami` answers it.
 The connection is enabled for all Open WebUI users by default: every install
 and reconfigure (and so `tools/upgrade-all.sh`) turns it on and adds Open
 WebUI's all-users grant beside any grants it has, and everyone gets a private
-memory. Users still switch the Honcho Memory tools on in a chat, or an admin
-adds them to a model's default tools. `HONCHO_WEBUI_ACCESS=keep` registers a
+memory. The Honcho Memory tools are also switched on, for new chats, with the
+models that support tool calling (see
+[Open WebUI tools per model](../../INFERENCE_TARGETS.md#open-webui-tools-per-model)).
+`HONCHO_WEBUI_ACCESS=keep` registers a
 new connection admin-only and leaves an existing one as it is set in Open
 WebUI (Admin Settings, External Tools). The choice is recorded in
 `/etc/honcho-target/webui-access` and reused when the variable is not set, so
@@ -456,8 +458,27 @@ and is upgraded on the first reconfigure after it moves. Agent firewall
 allowances are kept unless `HONCHO_CLIENT_IPS` is set, which replaces the list
 (include every agent). `HONCHO_CLIENT_IPS=auto` instead adds every agent CT
 found in the cluster (tagged `hermes`, `openclaw`, `deepseek-harness` or
-`opencode`), and a `--reconfigure` at a terminal offers the new ones. Then run the agents' provisioners with `HONCHO_URL` and
-`HONCHO_CT_ID`; each has the Honcho CT issue its own key and workspace
+`opencode`), and a `--reconfigure` at a terminal offers the new ones.
+
+**Connect an agent.** On any Proxmox node, as root, from a full checkout:
+
+```bash
+bash targets/honcho/connect-agent.sh                # finds the CTs, asks which agents
+bash targets/honcho/connect-agent.sh --all          # every running agent not connected yet
+bash targets/honcho/connect-agent.sh --disconnect   # asks which to disconnect
+```
+
+It finds the Honcho CT and the agent CTs by their tags on every node and shows
+whether Honcho accepts each agent's key. For each agent chosen it opens this CT's
+firewall and runs the agent's own `provision-lxc.sh --reconfigure`, unattended,
+with its recorded settings; the agent keeps its version and is restarted. The Open
+WebUI admin key is asked for once, if a chosen agent is offered there.
+Disconnecting revokes the key and keeps the memories. `--dry-run` shows the plan,
+and `connect-agent.sh <honcho CT> hermes <agent CT>` names the agent. The agents'
+provisioners also take `HONCHO_URL` and `HONCHO_CT_ID` themselves, for a Honcho CT
+on the same node.
+
+Each agent's provisioner has the Honcho CT issue its own key and workspace
 (`honcho-clients issue <agent>-<CT>`), never on a command line (`HONCHO_API_KEY_FILE`
 for an external Honcho). Their later reconfigures keep URL, key and rule (the
 key while Honcho accepts it, else a new one); `HONCHO_URL=` turns Honcho off

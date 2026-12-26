@@ -63,6 +63,10 @@ provisioner says so when it is off.
   in Admin Settings > External Tools, and leaves an existing one as it is. The
   choice is recorded for later upgrades. To open an existing admin-only install,
   run `--reconfigure` once with `RAG_WEBUI_ACCESS=all`.
+- The tools are also switched on, for new chats, with the models that support
+  tool calling (see
+  [Open WebUI tools per model](../../INFERENCE_TARGETS.md#open-webui-tools-per-model)).
+  In any chat, **+** > **Tools** switches them on or off.
 - The first collection, `shared`, is readable by the `openwebui-users` group.
   Grant other shared collections to this group through the collection API.
   Upgrading a former shared `openwebui` client moves the first collection's
