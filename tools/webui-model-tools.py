@@ -21,6 +21,7 @@ one that an administrator switches off afterwards stays off.
 import json
 import os
 import sys
+from collections import Counter
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -56,12 +57,13 @@ def setting(path, name):
 
 
 def router_models():
-    """{model: (tool support, served context)}. Support is True, False, or None
-    when the server does not say; the context is None when it does not."""
+    """{model: (tool support, served context)} and {server: error} for the
+    servers the router cannot read. Support is True, False, or None when the
+    server does not say; the context is None when it does not."""
     base = f"http://127.0.0.1:{setting(ROUTER_DIR / '.env', 'ROUTER_PORT') or 8000}"
     key = setting(ROUTER_DIR / "secrets.env", "ROUTER_API_KEY")
-    reported = {}
-    for entry in request(base + "/routing/inventory", key).get("models") or []:
+    reported, inventory = {}, request(base + "/routing/inventory", key)
+    for entry in inventory.get("models") or []:
         if not entry.get("is_embedding"):
             reported.setdefault(entry["name"], []).append(entry.get("tools"))
     # On several servers: the router sends a tool request to one that takes it.
@@ -74,7 +76,16 @@ def router_models():
         found[item["id"]] = (tools, item.get("context_length"))
     if not support and not any(tools for tools, _ in found.values()):
         raise ValueError("the router lists no models now, so which ones take tools is not known")
-    return found
+    return found, inventory.get("errors") or {}
+
+
+def names(models, most=10):
+    """MODELS for a line of output; many from one provider only as a number."""
+    def group(model):
+        return model.partition("/")[0] + "/*" if "/" in model else model
+    count = Counter(map(group, models))
+    return ", ".join(dict.fromkeys(f"{group(m)} ({count[group(m)]} models)" if count[group(m)] > most else m
+                                   for m in models))
 
 
 def registered(webui, admin):
@@ -131,36 +142,49 @@ def main():
         if not args[2:]:
             print("Neither Honcho Memory nor OSR Knowledge is registered and enabled in Open WebUI.")
         return 0
-    known = router_models()
-    done, small, unknown, failed = {name: [] for name in servers}, {name: [] for name in servers}, [], []
+    known, errors = router_models()
+    done, small = {name: [] for name in servers}, {name: [] for name in servers}
+    unknown, without, before, failed, listed = [], [], [], [], set()
     for model in request(webui + "/api/models", admin).get("data") or []:
         base = (model.get("info") or {}).get("base_model_id") or model["id"]
         if base not in known:
             continue                            # an agent, or another connection's model
+        listed.add(model["id"])
         tools, context = known[base]
         if not tools:
-            if tools is None:
-                unknown.append(model["id"])
+            (unknown if tools is None else without).append(model["id"])
             continue
         fits = [name for name in servers if not context or context >= SERVERS[name][1]]
         for name in servers:
             if name not in fits:
                 small[name].append(model["id"])
         try:
-            for tool in switch_on(webui, admin, model, ["server:mcp:" + name for name in fits], dry_run):
+            added = switch_on(webui, admin, model, ["server:mcp:" + name for name in fits], dry_run)
+            for tool in added:
                 done[tool.rpartition(":")[2]].append(model["id"])
+            if fits and not added:
+                before.append(model["id"])
         except (HTTPError, URLError, OSError, ValueError, KeyError, HTTPException) as exc:
             failed.append(f"{model['id']} ({exc})")
     for name in servers:
         label, least = SERVERS[name]
         if done[name]:
-            print(f"{label} {'would be' if dry_run else 'is now'} on in new chats with: {', '.join(done[name])}")
+            print(f"{label} {'would be' if dry_run else 'is now'} on in new chats with: {names(done[name])}")
         else:
             print(f"{label}: no model to switch it on for that was not offered it before.")
         if small[name]:
-            print(f"  Left off, served with a context under {least}: {', '.join(small[name])}")
-    if unknown:
-        print(f"Left alone, their servers do not say whether they take tools: {', '.join(unknown)}")
+            print(f"  Left off, served with a context under {least}: {names(small[name])}")
+    # Every other model of the router, so that none is missing without a reason.
+    hidden = [model for model in known if model not in listed]
+    for models, reason in (
+            (before, "Unchanged, on already or switched off by an administrator"),
+            (without, "Left off, the router reports that they do not take tools"),
+            (unknown, "Left alone, their servers do not say whether they take tools"),
+            (hidden, "Not in Open WebUI's model list, so perhaps disabled there")):
+        if models:
+            print(f"{reason}: {names(models)}")
+    for server, error in errors.items():
+        print(f"The router cannot read {server}, so its models are missing here: {error}")
     if failed:
         print(f"Not changed, Open WebUI refused: {', '.join(failed)}", file=sys.stderr)
     return 1 if failed else 0

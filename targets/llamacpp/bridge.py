@@ -37,6 +37,33 @@ SAMPLING_OPTIONS = {
 _WARNED_OPTIONS = set()
 
 
+def configured_capabilities(value):
+    """MODEL_CAPABILITIES as a tuple; () for auto (or blank), which reports
+    what detected_capabilities finds."""
+    names = tuple(x.strip() for x in value.split(",") if x.strip())
+    return () if "auto" in names else names
+
+
+# install-target.sh looks for this name in an installed bridge.py to tell
+# whether it understands MODEL_CAPABILITIES=auto.
+def detected_capabilities(props):
+    """Ollama's capability names for the loaded model, from llama-server's
+    /props. Tools need both template flags: supports_tool_calls, without which
+    llama-server parses no calls, and supports_tools, without which the prompt
+    never describes the tools offered. A llama.cpp build that reports neither
+    (or no answer at all) claims completion only."""
+    found = ["completion"]
+    props = props if isinstance(props, dict) else {}
+    template = props.get("chat_template_caps")
+    if isinstance(template, dict) and all(
+            template.get(flag) is True for flag in ("supports_tools", "supports_tool_calls")):
+        found.append("tools")
+    modalities = props.get("modalities")
+    if isinstance(modalities, dict) and modalities.get("vision") is True:
+        found.append("vision")
+    return found
+
+
 @dataclass(frozen=True)
 class Config:
     base_url: str
@@ -45,7 +72,7 @@ class Config:
     parameter_size: str = ""
     family: str = ""
     quantization: str = ""
-    capabilities: tuple = ("completion",)
+    capabilities: tuple = ()  # empty: detected from llama-server (MODEL_CAPABILITIES=auto)
     timeout: float = 600
     context_size: int = 0
     parallel_slots: int = 1
@@ -59,7 +86,7 @@ class Config:
             os.getenv("LLAMA_BASE_URL", "http://127.0.0.1:8081").rstrip("/"), alias,
             os.getenv("MODEL_PATH", ""), os.getenv("MODEL_PARAMETER_SIZE", ""),
             os.getenv("MODEL_FAMILY", ""), os.getenv("MODEL_QUANTIZATION", ""),
-            tuple(x.strip() for x in os.getenv("MODEL_CAPABILITIES", "completion").split(",") if x.strip()),
+            configured_capabilities(os.getenv("MODEL_CAPABILITIES", "auto")),
             float(os.getenv("REQUEST_TIMEOUT_SECONDS", "600")),
             int(os.getenv("CONTEXT_SIZE", "0")),
             int(os.getenv("PARALLEL_SLOTS", "1")),
@@ -381,6 +408,7 @@ def create_app(config=None, transport=None):
         # actually allocated. /props reports the active per-slot context.
         served_context = (max(1, cfg().context_size // max(1, cfg().parallel_slots))
                           if cfg().context_size > 0 else None)
+        props = None
         try:
             props_response = await app.state.client.get(cfg().base_url + "/props", timeout=5)
             props_response.raise_for_status()
@@ -390,7 +418,10 @@ def create_app(config=None, transport=None):
                 served_context = active
         except (httpx.HTTPError, ValueError, AttributeError, TypeError):
             pass  # An installed target still has CONTEXT_SIZE as a fallback.
-        result = {"details": data["details"], "capabilities": list(cfg().capabilities),
+        if props is None and not cfg().capabilities:
+            log.warning("llama-server's /props could not be read; reporting completion only")
+        result = {"details": data["details"],
+                  "capabilities": list(cfg().capabilities) or detected_capabilities(props),
                   "model_info": info}
         if served_context:
             result["parameters"] = f"num_ctx {served_context}"

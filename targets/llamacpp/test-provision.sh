@@ -139,6 +139,13 @@ for bad in 'TEMPLATE=local:vztmpl/debian-12-standard_test_amd64.tar.zst|Debian 1
 done
 vcheck 'Vulkan refuses a Debian 12 template, a missing or non-render device, and unknown backends'
 
+model=(MODEL_ALIAS=llama3.1:8b MODEL_PATH=/var/lib/llama-target/models/model.gguf)
+out=$(env -i "PATH=$PATH" "${common[@]}" "${model[@]}" "$bash_bin" "$provision" --dry-run --install-target 2>&1)
+[[ $out == *'MODEL_CAPABILITIES=auto '* ]] || { printf 'FAIL capabilities are not detected by default\n%s\n' "$out" >&2; exit 1; }
+vcheck 'the guest detects the model capabilities by default'
+check success 'listed capabilities are accepted' install "${model[@]}" MODEL_CAPABILITIES=completion,tools
+check failure 'MODEL_CAPABILITIES must be auto, or a list' install "${model[@]}" MODEL_CAPABILITIES=auto,tools
+
 out=$(env -i "PATH=$PATH" CT_ID=250 CONTEXT_SIZE=32768 MODEL_CAPABILITIES=completion,tools \
     "$bash_bin" "$provision" --reconfigure --dry-run 2>&1) || { printf 'FAIL reconfigure plan\n%s\n' "$out" >&2; exit 1; }
 [[ $out == *'+ pct push 250 '* && $out == *'bash /root/llama-target-deploy/install-target.sh --reconfigure'* &&

@@ -5,8 +5,10 @@ Run from the repository root: python -m unittest discover -s targets/llamacpp -v
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import httpx
@@ -450,6 +452,62 @@ class BridgeTests(unittest.TestCase):
             active.clear()
             show = client.post("/api/show", json={"model": ALIAS}).json()
             self.assertEqual(show["parameters"], "num_ctx 4096")
+
+    def show_capabilities(self, props, capabilities=()):
+        """/api/show capabilities when llama-server's /props answers `props`
+        (a dict, or a ready httpx.Response)."""
+        self.config = Config("http://llama.invalid:8081", ALIAS, capabilities=capabilities)
+
+        def answer(request):
+            if request.url.path == "/props":
+                return props if isinstance(props, httpx.Response) else httpx.Response(200, json=props)
+            return httpx.Response(200, json={"data": []})
+
+        self.response = answer
+        with self.client() as client:
+            response = client.post("/api/show", json={"model": ALIAS})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["capabilities"]
+
+    def test_capabilities_are_detected_from_the_loaded_model(self):
+        def caps(tools, calls):
+            return {"chat_template_caps": {"supports_tools": tools, "supports_tool_calls": calls,
+                                           "reasoning_effort_levels": ["low", "high"]}}
+        vision = {"modalities": {"vision": True, "audio": False}}
+        for props, expected in [
+                (caps(True, True), ["completion", "tools"]),
+                ({**caps(True, True), **vision}, ["completion", "tools", "vision"]),
+                ({**caps(False, False), **vision}, ["completion", "vision"]),
+                (caps(False, False), ["completion"]),
+                (caps(True, False), ["completion"]),    # calls would not be parsed
+                (caps(False, True), ["completion"]),    # the model never sees the tools
+                ({"chat_template_caps": {}, "modalities": {"vision": False}}, ["completion"]),
+                ({"chat_template_caps": None, "modalities": None}, ["completion"]),
+                ({"chat_template": "{{ tools }}"}, ["completion"])]:
+            with self.subTest(props=props):
+                self.assertEqual(self.show_capabilities(props), expected)
+
+    def test_unreadable_props_claim_completion_only(self):
+        for answer in (httpx.Response(500, text="nope"), httpx.Response(200, text="not json"),
+                       httpx.Response(200, json=["not", "an object"])):
+            with self.subTest(status=answer.status_code):
+                self.assertEqual(self.show_capabilities(answer), ["completion"])
+
+    def test_listed_capabilities_are_reported_as_they_are(self):
+        able = {"chat_template_caps": {"supports_tools": True, "supports_tool_calls": True}}
+        self.assertEqual(self.show_capabilities(able, ("completion",)), ["completion"])
+        self.assertEqual(self.show_capabilities(able, ("embedding",)), ["embedding"])
+        self.assertEqual(self.show_capabilities({}, ("completion", "tools")), ["completion", "tools"])
+
+    def test_capabilities_setting(self):
+        for value, expected in [(None, ()), ("", ()), ("auto", ()), ("completion", ("completion",)),
+                                ("completion, tools", ("completion", "tools"))]:
+            with self.subTest(value=value):
+                env = {"MODEL_ALIAS": ALIAS}
+                if value is not None:
+                    env["MODEL_CAPABILITIES"] = value
+                with unittest.mock.patch.dict(os.environ, env, clear=True):
+                    self.assertEqual(Config.from_env().capabilities, expected)
 
     def test_parameter_size_lookup_failure_is_harmless(self):
         self.config = Config("http://llama.invalid:8081", ALIAS, parameter_size="")

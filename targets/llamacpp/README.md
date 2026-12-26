@@ -179,13 +179,14 @@ Unattended (`NONINTERACTIVE=true` needs `MODEL_ALIAS` plus `MODEL_PATH`,
 NONINTERACTIVE=true MODEL_ALIAS='model:tag' \
 MODEL_DOWNLOAD_URL='https://huggingface.co/ORG/REPO/resolve/REVISION/MODEL.gguf?download=true' \
 MODEL_PARAMETER_SIZE=8B MODEL_FAMILY=llama MODEL_QUANTIZATION=Q4_K_M \
-MODEL_CAPABILITIES=completion,tools BACKEND=cuda CUDA_ARCHITECTURES=auto \
+BACKEND=cuda CUDA_ARCHITECTURES=auto \
 CONTEXT_SIZE=65536 PARALLEL_SLOTS=1 THREADS=8 BUILD_JOBS=4 GPU_LAYERS=auto \
 bash install-target.sh
 ```
 
 Use the model's **real** metadata: the parameter size drives the router's
-choice (blank or `unknown` is filled from llama-server's `n_params`).
+choice (blank or `unknown` is filled from llama-server's `n_params`). Tool and
+vision support need no setting: see [capabilities](#model-capabilities).
 `MODEL_ALIAS` is `name` or `name:tag` (a bare name gets `:latest`).
 `CONTEXT_SIZE` (65536) is shared by `PARALLEL_SLOTS`, so each request gets
 `CONTEXT_SIZE / PARALLEL_SLOTS`; agents need 65536 per request, and the router
@@ -327,7 +328,7 @@ dashboard disabled.
 | Interface | Behaviour |
 |---|---|
 | OpenAI `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings` | Passthrough (including SSE); alias validated |
-| `/v1/models`, `/api/tags`, `/api/show` | Ready model with configured metadata and `MODEL_CAPABILITIES`; `/api/show` gives training and active per-slot context from `/props` (else `CONTEXT_SIZE / PARALLEL_SLOTS`) |
+| `/v1/models`, `/api/tags`, `/api/show` | Ready model with configured metadata; `/api/show` adds its [capabilities](#model-capabilities), and training and active per-slot context from `/props` (else `CONTEXT_SIZE / PARALLEL_SLOTS`) |
 | `/api/ps` | The model while ready; empty while loading |
 | `/api/chat` | Text, images, tools, structured output, reasoning fields; SSE → NDJSON |
 | `/api/generate` | Chat template; `raw:true` uses text completions |
@@ -343,12 +344,37 @@ forwarded; load-time ones such as `num_ctx`, `num_gpu`, `num_thread` (sent by
 Open WebUI and LiteLLM) are ignored, logged once and listed in
 `X-Bridge-Ignored-Options`; set them in `llama-server.env`. Native tool results
 need `tool_name` when several calls are pending. Images must be base64
-PNG/JPEG/WebP with a multimodal projector configured. **Add `tools` to
-`MODEL_CAPABILITIES`** when the chat template supports tool calls: the router
-sends tool requests only to models that report it. An embedding target needs
-`--embedding`/pooling via a systemd override and accurate capabilities so it
-is never picked for chat. Durations are measured totals; a failed upstream
+PNG/JPEG/WebP with a multimodal projector configured. An embedding target needs
+`--embedding`/pooling via a systemd override and `MODEL_CAPABILITIES=embedding`
+so it is never picked for chat. Durations are measured totals; a failed upstream
 stream ends with an NDJSON error; client disconnects close the upstream.
+
+### Model capabilities
+
+The router sends tool requests only to models that report `tools`, and images
+only to those that report `vision`. With `MODEL_CAPABILITIES=auto`, the default,
+the bridge reads both from llama-server's `/props` for the GGUF it has loaded:
+
+| Reported | When |
+|---|---|
+| `completion` | Always |
+| `tools` | The chat template takes tool definitions and tool calls (`chat_template_caps`: `supports_tools` and `supports_tool_calls`) |
+| `vision` | An image projector is loaded (`--mmproj` in `LLAMA_EXTRA_ARGS`) |
+
+A template with only one of the two tool flags does not count: llama-server then
+either parses no calls or never describes the tools to the model. If such a
+model does call tools in practice, or a llama.cpp build is too old to report
+`chat_template_caps`, list the capabilities yourself
+(`MODEL_CAPABILITIES=completion,tools`, any of `completion`, `tools`, `vision`,
+`embedding`); a list is reported as it is. To see what the target reports:
+
+```bash
+curl -s http://<this CT>:11434/api/show -d '{"model":"<alias>"}'
+```
+
+The first `--upgrade` of a target from before `auto` changes the old default,
+`completion`, to `auto` and says so. It leaves every other value alone, and
+later upgrades leave `completion` alone too.
 
 ## Upgrading
 
@@ -356,7 +382,7 @@ To change the served model or runtime settings of an existing target, run on
 the Proxmox host (or run the copied `install-target.sh --reconfigure` in the CT):
 
 ```bash
-CT_ID=<existing-llamacpp-CT> CONTEXT_SIZE=32768 MODEL_CAPABILITIES=completion,tools \
+CT_ID=<existing-llamacpp-CT> CONTEXT_SIZE=32768 \
   bash targets/llamacpp/provision-lxc.sh --reconfigure
 ```
 
@@ -375,8 +401,8 @@ start limit first, which systemd otherwise enforces even on a manual restart).
 If the target does not become healthy within `UPGRADE_HEALTH_TIMEOUT` seconds
 (default 300), it restores both files, restarts on them and reports whether the
 target is running again. Stopped services stay stopped.
-Changing the alias or GGUF path resets model size, family, quantization and
-capabilities to `unknown` or `completion` unless you supply their new values;
+Changing the alias or GGUF path resets model size, family and quantization to
+`unknown` and capabilities to `auto` unless you supply their new values;
 the same GGUF reached through a symlink is not a change. After an alias change,
 point the router tiers at the new name (the script prints the command):
 `manage-model-servers set-model <tier> <new-alias> --apply`.
@@ -388,7 +414,8 @@ LLAMA_CPP_REF=<tag-or-commit> bash install-target.sh --upgrade   # in the CT, fr
 ```
 
 `--upgrade` keeps the model, `/etc/llama-target/*.env` and the account, only
-adding new settings. If commit, ref, backend, CPU build, bridge, requirements,
+adding new settings (and moving the old capabilities default to
+[`auto`](#model-capabilities) once). If commit, ref, backend, CPU build, bridge, requirements,
 units and settings are unchanged and the target is healthy (or stopped), it
 prints "nothing to do". Otherwise it:
 

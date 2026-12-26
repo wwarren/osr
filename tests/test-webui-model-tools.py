@@ -38,7 +38,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != ("Bearer router-key" if router else "Bearer admin-key"):
             return self.reply(401, {})
         if url.path == "/routing/inventory":
-            return self.reply(200, {"models": s.inventory})
+            return self.reply(200, {"models": s.inventory, "errors": s.errors})
         if url.path == "/v1/models":
             return self.reply(200, {"data": s.listed})
         if url.path == "/api/v1/configs/tool_servers":
@@ -82,7 +82,7 @@ class ModelTools(unittest.TestCase):
                     {"id": "mystery", "owned_by": "llamacpp"}, {"id": "two", "owned_by": "ollama"}]
         s.connections = [{"info": {"id": name}, "config": {"enable": True}} for name in ("honcho", "osr-rag")]
         s.base = [item["id"] for item in s.listed] + ["hermes-agent"]
-        s.rows, s.writes, s.refuse = {}, [], set()
+        s.rows, s.writes, s.refuse, s.errors = {}, [], set(), {}
 
     def run_script(self, *names, rc=0):
         done = subprocess.run([sys.executable, str(SCRIPT), *[n for n in names if n.startswith("--")],
@@ -124,6 +124,24 @@ class ModelTools(unittest.TestCase):
         self.server.writes.clear()
         self.assertIn("no model to switch it on for", self.run_script())
         self.assertEqual((self.server.writes, self.tools()["qwen"]), ([], []))
+
+    def test_every_router_model_is_accounted_for(self):
+        self.server.base.remove("two")
+        self.server.errors = {"http://192.0.2.9:11434": "ConnectError"}
+        out = self.run_script("osr-rag")
+        self.assertIn("reports that they do not take tools: gemma", out)
+        self.assertIn("Not in Open WebUI's model list, so perhaps disabled there: two", out)
+        self.assertIn("cannot read http://192.0.2.9:11434, so its models are missing here: ConnectError", out)
+        self.assertNotIn("Unchanged", out)
+        self.assertIn("on already or switched off by an administrator: auto, openai/gpt-x, qwen, small", self.run_script("osr-rag"))
+        for name in ("free/x", "mystery"):
+            self.assertIn(name, out)
+
+    def test_many_models_of_one_provider_are_counted(self):
+        self.server.listed += [{"id": f"free/{n}", "owned_by": "freellmapi"} for n in range(20)]
+        self.server.base += [f"free/{n}" for n in range(20)]
+        out = self.run_script("osr-rag")
+        self.assertIn("whether they take tools: free/* (21 models), mystery", out)
 
     def test_dry_run_changes_nothing(self):
         self.assertIn("would be on in new chats with: auto", self.run_script("--dry-run"))

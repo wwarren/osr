@@ -261,7 +261,9 @@ esac; exit 0'
 # FAKE_HEALTH: ok, down, or old-only (only the previous build answers).
 # FAKE_HEALTH=ctx:N: healthy unless llama-server.env sets CONTEXT_SIZE=N.
 # FAKE_DASH=down: the monitor dashboard (TCP 8082) does not answer.
+# /api/show answers with FAKE_SHOW, when set.
 stub curl '[[ $* == *:8082/* && ${FAKE_DASH:-ok} != ok ]] && exit 7
+if [[ $* == */api/show* ]]; then printf "%s" "${FAKE_SHOW:-}"; exit 0; fi
 case ${FAKE_HEALTH:-ok} in ok) exit 0;; old-only) "$TARGET_ROOT/bin/llama-server" | grep -q "version old";;
     ctx:*) ! grep -qx "CONTEXT_SIZE=${FAKE_HEALTH#ctx:}" "$TARGET_ETC/llama-server.env";; *) exit 1;; esac'
 stub git 'case "$*" in *"init -q "*) mkdir -p "${@: -1}";; *rev-parse*) echo "$FAKE_COMMIT";; esac; exit 0'
@@ -286,7 +288,7 @@ make_install() {
 upgrade() {
     env -i "PATH=$bin:/usr/bin:/bin" TARGET_ROOT="$tmp_root/opt" TARGET_ETC="$tmp_root/etc" \
         TARGET_UNITS="$tmp_root/units" SYSTEMD_RUN_DIR="$tmp_root/run" OS_RELEASE_FILE="$tmp_root/os-release" \
-        LLAMA_CPP_REF=v0.5.0 FAKE_COMMIT="${FAKE_COMMIT:-newcommit}" FAKE_HEALTH="${FAKE_HEALTH:-ok}" \
+        FAKE_SHOW="${FAKE_SHOW:-}" LLAMA_CPP_REF=v0.5.0 FAKE_COMMIT="${FAKE_COMMIT:-newcommit}" FAKE_HEALTH="${FAKE_HEALTH:-ok}" \
         FAKE_BUILD="${FAKE_BUILD:-ok}" FAKE_PIP="${FAKE_PIP:-ok}" FAKE_ACTIVE_RC="${FAKE_ACTIVE_RC:-0}" \
         BACKEND="${BACKEND:-}" FAKE_ACTIVE_STATE="${FAKE_ACTIVE_STATE:-}" \
         FORCE_REBUILD="${FORCE_REBUILD:-false}" UPGRADE_HEALTH_TIMEOUT=10 \
@@ -316,7 +318,7 @@ ln -s "$model_fixture" "$model_fixture/via"
 reconfigure() {
     env -i "PATH=$bin:/usr/bin:/bin" TARGET_ROOT="$tmp_root/opt" TARGET_ETC="$tmp_root/etc" \
         TARGET_UNITS="$tmp_root/units" SYSTEMD_RUN_DIR="$tmp_root/run" OS_RELEASE_FILE="$tmp_root/os-release" \
-        FAKE_ACTIVE_RC="${FAKE_ACTIVE_RC:-0}" FAKE_HEALTH="${FAKE_HEALTH:-ok}" \
+        FAKE_ACTIVE_RC="${FAKE_ACTIVE_RC:-0}" FAKE_HEALTH="${FAKE_HEALTH:-ok}" FAKE_SHOW="${FAKE_SHOW:-}" \
         UPGRADE_HEALTH_TIMEOUT=10 "$@" bash "$script_dir/install-target.sh" --reconfigure
 }
 reconfigure_install() {
@@ -359,6 +361,28 @@ grep -q "^MODEL_PATH=$model_fixture/second.gguf$" "$tmp_root/etc/llama-server.en
 grep -q '^MODEL_PARAMETER_SIZE=unknown$' "$tmp_root/etc/bridge.env" || die 'new model kept stale size'
 grep -q '^MODEL_CAPABILITIES=completion$' "$tmp_root/etc/bridge.env" || die 'new model kept stale tool support'
 pass 'URL-only reconfigure selects the new GGUF and resets old model metadata'
+
+# An installed bridge from before MODEL_CAPABILITIES=auto would report "auto".
+reconfigure_install
+out=$(reconfigure MODEL_CAPABILITIES=auto 2>&1) && die 'auto was written for a bridge that does not know it'
+[[ $out == *'from before MODEL_CAPABILITIES=auto'*'--upgrade first'* ]] && settings_unchanged || die "auto on an old bridge: $out"
+cp "$script_dir/bridge.py" "$tmp_root/opt/bridge.py"
+out=$(FAKE_SHOW='{"details":{},"capabilities":["completion","tools"],"model_info":{}}' reconfigure MODEL_CAPABILITIES=auto 2>&1) ||
+    die "reconfigure to auto failed: $out"
+grep -q '^MODEL_CAPABILITIES=auto$' "$tmp_root/etc/bridge.env" || die 'auto not written'
+[[ $out == *'reported to the router: completion,tools (MODEL_CAPABILITIES=auto)'* ]] || die "reported capabilities not shown: $out"
+out=$(reconfigure MODEL_CAPABILITIES=auto,tools 2>&1) && die 'auto was accepted inside a list'
+[[ $out == *'Invalid MODEL_CAPABILITIES: use auto, or a list'* ]] || die "auto in a list: $out"
+pass 'reconfigure accepts auto once the bridge knows it, and shows what the bridge reports'
+
+reconfigure_install
+cp "$script_dir/bridge.py" "$tmp_root/opt/bridge.py"
+sed -i 's/^MODEL_CAPABILITIES=.*/MODEL_CAPABILITIES=completion,tools/' "$tmp_root/etc/bridge.env"
+out=$(reconfigure CONTEXT_SIZE=16384 2>&1) || die "reconfigure failed: $out"
+grep -q '^MODEL_CAPABILITIES=completion,tools$' "$tmp_root/etc/bridge.env" || die 'listed capabilities lost with the same model'
+out=$(reconfigure MODEL_DOWNLOAD_URL=https://huggingface.co/org/repo/resolve/main/second.gguf 2>&1) || die "new model failed: $out"
+grep -q '^MODEL_CAPABILITIES=auto$' "$tmp_root/etc/bridge.env" || die 'a new model did not go back to auto'
+pass 'a new model resets listed capabilities to auto; the same model keeps them'
 
 reconfigure_install
 out=$(reconfigure MODEL_ALIAS=other MODEL_CAPABILITIES=completion,tools MODEL_PARAMETER_SIZE=7B 2>&1) || die "alias reconfigure failed: $out"
@@ -416,6 +440,31 @@ cmp -s "$script_dir/bridge.py" "$tmp_root/opt/bridge.py" || die 'bridge.py not r
 cmp -s "$script_dir/llama-server.service" "$tmp_root/units/llama-server.service" || die 'unit not refreshed'
 grep -q 'systemctl restart llama-server.service llama-ollama-bridge.service' "$log" || die 'services not restarted'
 pass 'healthy upgrade: rebuilds, refreshes bridge and units, keeps settings, restarts'
+
+# Capabilities: auto where unset, the old default moved once, choices kept.
+grep -q '^MODEL_CAPABILITIES=auto$' "$tmp_root/etc/bridge.env" || die 'capabilities default not added'
+fixed_install() {
+    make_install
+    printf 'MODEL_CAPABILITIES=%s\n' "$1" >> "$tmp_root/etc/bridge.env"
+}
+fixed_install completion
+out=$(FAKE_SHOW='{"capabilities":["completion","tools"]}' upgrade 2>&1) || die "upgrade with the old default failed: $out"
+grep -q '^MODEL_CAPABILITIES=auto$' "$tmp_root/etc/bridge.env" || die 'the old default was not moved to auto'
+[[ $out == *'completion (the old default) -> auto'*'reported to the router: completion,tools (MODEL_CAPABILITIES=auto)'* ]] ||
+    die "the move to auto was not reported: $out"
+sed -i 's/^MODEL_CAPABILITIES=.*/MODEL_CAPABILITIES=completion/' "$tmp_root/etc/bridge.env"
+out=$(FORCE_REBUILD=true upgrade 2>&1) || die "second upgrade failed: $out"
+grep -q '^MODEL_CAPABILITIES=completion$' "$tmp_root/etc/bridge.env" || die 'completion set on purpose was changed by a later upgrade'
+fixed_install completion,vision
+out=$(upgrade 2>&1) || die "upgrade with listed capabilities failed: $out"
+grep -q '^MODEL_CAPABILITIES=completion,vision$' "$tmp_root/etc/bridge.env" && [[ $out != *'old default'* ]] ||
+    die "listed capabilities were changed: $out"
+fixed_install completion
+out=$(FAKE_HEALTH=old-only upgrade 2>&1) && die 'an unhealthy upgrade reported success'
+grep -q '^MODEL_CAPABILITIES=completion$' "$tmp_root/etc/bridge.env" || die 'the rollback did not restore the capabilities'
+pass 'upgrade moves the old capabilities default to auto once, keeps every other value, and rolls it back'
+make_install
+out=$(upgrade 2>&1) || die "healthy upgrade failed: $out"
 
 # make_install is a target from before the dashboard: the upgrade added it.
 for file in dashboard.py monitor.html; do

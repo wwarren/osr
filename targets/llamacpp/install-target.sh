@@ -67,7 +67,9 @@ Optional: LLAMA_CPP_REF=<release-tag-or-full-commit> ($LLAMA_CPP_DEFAULT_REF),
           BACKEND=cuda|vulkan|cpu (cuda), BUILD_JOBS=4, CONTEXT_SIZE=65536,
           PARALLEL_SLOTS=1, THREADS=4, GPU_LAYERS=auto (0 for cpu),
           MODEL_PARAMETER_SIZE=unknown, MODEL_FAMILY=unknown,
-          MODEL_QUANTIZATION=unknown, MODEL_CAPABILITIES=completion,
+          MODEL_QUANTIZATION=unknown, MODEL_CAPABILITIES=auto (tools and
+          vision as llama-server finds them in the GGUF; or a list of completion,
+          tools, vision, embedding),
           CUDA_ARCHITECTURES=auto (or native, or 86;89;120), CUDA_COMPILER=<nvcc-path>
           (auto-detected when unset), LLAMA_EXTRA_ARGS="<extra llama-server flags>",
           CPU_TARGET=auto|native|portable (auto),
@@ -108,11 +110,13 @@ Rebuilds llama.cpp only when the ref resolves to a different commit
 monitor dashboard and the units, restarts services that were running and waits
 for them to be healthy. A target without the dashboard gets it (enabled, and
 started when the target was running); a dashboard you disabled stays disabled.
+A target from before MODEL_CAPABILITIES=auto that still has the old default,
+completion, is switched to auto once; any other value stays.
 Everything replaced is kept as *.prev and restored if the upgrade fails; a
 dashboard this run added is removed again.
 
 Reconfigure an installed target's model and runtime settings:
-       CONTEXT_SIZE=32768 MODEL_CAPABILITIES=completion,tools bash install-target.sh --reconfigure
+       CONTEXT_SIZE=32768 bash install-target.sh --reconfigure
 Omitted settings keep their installed values. MODEL_ALIAS, MODEL_PATH,
 MODEL_DOWNLOAD_URL, CONTEXT_SIZE, PARALLEL_SLOTS, THREADS, GPU_LAYERS,
 MODEL_PARAMETER_SIZE, MODEL_FAMILY, MODEL_QUANTIZATION, MODEL_CAPABILITIES,
@@ -120,11 +124,11 @@ REQUEST_TIMEOUT_SECONDS, LLAMA_EXTRA_ARGS, LLAMA_MTP, LLAMA_DRAFTER,
 LLAMA_DRAFT_MODEL and LLAMA_DRAFT_MODEL_URL may be changed (LLAMA_DRAFT_MODEL=
 none removes the draft model). The GGUF must be
 readable by llama-target, or MODEL_DOWNLOAD_URL may fetch it. A new alias or
-GGUF resets the size, family, quantization and capabilities unless they are
-given too. Running (or failed) services are restarted and checked; if the
-target does not become ready, the previous settings are restored and checked
-in turn. Stopped services stay stopped. Use --upgrade to change the llama.cpp
-build or backend.
+GGUF resets the size, family and quantization to unknown and the capabilities
+to auto unless they are given too. Running (or failed) services are restarted
+and checked; if the target does not become ready, the previous settings are
+restored and checked in turn. Stopped services stay stopped. Use --upgrade to
+change the llama.cpp build or backend.
 
 CUDA requires host-matched userspace driver libraries inside the CT, with GPU
 devices passed through. If nvcc is missing, the CUDA toolkit is installed from
@@ -801,6 +805,22 @@ drafting_launcher_installed() {
         grep -q '^ExecStart=.*/llama-server-launch\.sh' "$TARGET_UNITS/llama-server.service" 2>/dev/null
 }
 
+# Does the installed bridge understand MODEL_CAPABILITIES=auto? An older one
+# would report "auto" itself as the model's only capability.
+bridge_detects_capabilities() {
+    grep -q 'def detected_capabilities' "$TARGET_ROOT/bridge.py" 2>/dev/null
+}
+# Print what the running bridge reports for the model; nothing when it does not say.
+print_reported_capabilities() {
+    local alias setting reported
+    alias=$(env_key_value "$TARGET_ETC/bridge.env" MODEL_ALIAS)
+    setting=$(env_key_value "$TARGET_ETC/bridge.env" MODEL_CAPABILITIES)
+    reported=$(curl -fsS --max-time 15 -H 'Content-Type: application/json' -d "{\"model\":\"$alias\"}" \
+        "${TARGET_HEALTH_URL%/healthz}/api/show" 2>/dev/null |
+        sed -n 's/.*"capabilities": *\[\([^]]*\)\].*/\1/p' | tr -d '" ') || reported=''
+    [[ -z $reported ]] || printf 'Model capabilities reported to the router: %s (MODEL_CAPABILITIES=%s)\n' "$reported" "$setting"
+}
+
 # upgrade_unchanged COMMIT SOURCE_DIR: would --upgrade change nothing? The
 # same llama.cpp commit, requested ref, backend and CPU build, the same bridge,
 # requirements, dashboard and unit files, a venv, and every setting the upgrade
@@ -966,6 +986,13 @@ if [[ $MODE == reconfigure ]]; then
         if [[ ! -v $name ]]; then printf -v "$name" '%s' "$(env_key_value "$bridge_env" "$name")"; fi
     done
     REQUEST_TIMEOUT_SECONDS=${REQUEST_TIMEOUT_SECONDS:-600}
+    # A reconfigure does not replace bridge.py, so it may only write auto for
+    # a bridge that knows it.
+    default_capabilities=completion
+    if bridge_detects_capabilities; then default_capabilities=auto; fi
+    [[ $MODEL_CAPABILITIES != auto || $default_capabilities == auto ]] ||
+        die "This target's bridge.py is from before MODEL_CAPABILITIES=auto. Run install-target.sh --upgrade first (it also switches the old default to auto), or list the capabilities."
+    MODEL_CAPABILITIES=${MODEL_CAPABILITIES:-$default_capabilities}
     if [[ -n ${MODEL_DOWNLOAD_URL:-} && -z $model_path_explicit ]]; then
         download_filename=$(huggingface_gguf_filename "$MODEL_DOWNLOAD_URL") || die 'Invalid MODEL_DOWNLOAD_URL.'
         MODEL_PATH=${MODEL_PATH%/*}/$download_filename
@@ -991,7 +1018,7 @@ if [[ $MODE == reconfigure ]]; then
         [[ -n $parameter_size_explicit ]] || MODEL_PARAMETER_SIZE=unknown
         [[ -n $family_explicit ]] || MODEL_FAMILY=unknown
         [[ -n $quantization_explicit ]] || MODEL_QUANTIZATION=unknown
-        [[ -n $capabilities_explicit ]] || MODEL_CAPABILITIES=completion
+        [[ -n $capabilities_explicit ]] || MODEL_CAPABILITIES=$default_capabilities
     fi
     for name in CONTEXT_SIZE PARALLEL_SLOTS THREADS; do
         [[ ${!name} =~ ^[1-9][0-9]{0,8}$ ]] || die "$name must be a positive integer."
@@ -1002,7 +1029,7 @@ if [[ $MODE == reconfigure ]]; then
     for name in MODEL_PARAMETER_SIZE MODEL_FAMILY MODEL_QUANTIZATION; do
         [[ ${!name} =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid $name."
     done
-    [[ $MODEL_CAPABILITIES =~ ^(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*$ ]] || die 'Invalid MODEL_CAPABILITIES.'
+    [[ $MODEL_CAPABILITIES =~ ^(auto|(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*)$ ]] || die 'Invalid MODEL_CAPABILITIES: use auto, or a list of completion,tools,vision,embedding.'
     [[ $REQUEST_TIMEOUT_SECONDS =~ ^[1-9][0-9]{0,8}$ ]] || die 'REQUEST_TIMEOUT_SECONDS must be a positive integer.'
     MODEL_DOWNLOAD_URL=${MODEL_DOWNLOAD_URL:-}
     if [[ -n $MODEL_DOWNLOAD_URL ]]; then
@@ -1069,6 +1096,7 @@ if [[ $MODE == reconfigure ]]; then
         target_healthy "${UPGRADE_HEALTH_TIMEOUT:-300}" || false
         trap - ERR
         printf 'Reconfigured llama.cpp settings; the target is healthy. Previous files are kept as *.prev.\n'
+        print_reported_capabilities
     else
         trap - ERR
         printf 'Reconfigured llama.cpp settings; the services were stopped and stay stopped. Previous files are kept as *.prev.\n'
@@ -1205,6 +1233,8 @@ if [[ $MODE == upgrade ]]; then
         printf 'llama.cpp is already at %s; not rebuilding (FORCE_REBUILD=true to force).\n' "$new_commit"
         rm -rf -- "$new_repo"
     fi
+    capabilities_were_fixed=true
+    if bridge_detects_capabilities; then capabilities_were_fixed=false; fi
     stash "$TARGET_ROOT/bridge.py"
     stash "$TARGET_ROOT/requirements.txt"
     stash "$TARGET_ROOT/venv"
@@ -1234,6 +1264,16 @@ if [[ $MODE == upgrade ]]; then
     ensure_env_key "$TARGET_ETC/llama-server.env" LLAMA_SPEC_ARGS ''
     ensure_env_key "$TARGET_ETC/bridge.env" CONTEXT_SIZE "$(env_key_value "$TARGET_ETC/llama-server.env" CONTEXT_SIZE)"
     ensure_env_key "$TARGET_ETC/bridge.env" PARALLEL_SLOTS "$(env_key_value "$TARGET_ETC/llama-server.env" PARALLEL_SLOTS)"
+    ensure_env_key "$TARGET_ETC/bridge.env" MODEL_CAPABILITIES auto
+    # completion was the default before the bridge could ask llama-server, so
+    # tool-capable models were reported without tools. It moves to auto with
+    # the first bridge that detects them, and never again: completion set
+    # after that is a choice.
+    if $capabilities_were_fixed && [[ $(env_key_value "$TARGET_ETC/bridge.env" MODEL_CAPABILITIES) == completion ]]; then
+        set_env_key "$TARGET_ETC/bridge.env" MODEL_CAPABILITIES auto
+        printf 'MODEL_CAPABILITIES: completion (the old default) -> auto; tools and vision are now reported when the model supports them.\n'
+        printf 'To report chat only: MODEL_CAPABILITIES=completion bash install-target.sh --reconfigure\n'
+    fi
     if [[ -n $gpu_layers_new ]]; then
         printf 'Backend %s -> %s: setting GPU_LAYERS=%s (was %s).\n' "$previous_backend" "$BACKEND" "$gpu_layers_new" \
             "$(env_key_value "$TARGET_ETC/llama-server.env" GPU_LAYERS)"
@@ -1250,6 +1290,7 @@ if [[ $MODE == upgrade ]]; then
         printf 'Waiting for the target to report ready...\n'
         target_healthy "${UPGRADE_HEALTH_TIMEOUT:-300}" || false
         printf 'Target is healthy on the upgraded build.\n'
+        print_reported_capabilities
     else
         printf 'Services were stopped before the upgrade and are left stopped.\n'
     fi
@@ -1416,7 +1457,7 @@ if [[ $BACKEND != cpu ]]; then GPU_LAYERS=${GPU_LAYERS:-auto}; else GPU_LAYERS=$
 MODEL_PARAMETER_SIZE=${MODEL_PARAMETER_SIZE:-unknown}
 MODEL_FAMILY=${MODEL_FAMILY:-unknown}
 MODEL_QUANTIZATION=${MODEL_QUANTIZATION:-unknown}
-MODEL_CAPABILITIES=${MODEL_CAPABILITIES:-completion}
+MODEL_CAPABILITIES=${MODEL_CAPABILITIES:-auto}
 CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES:-auto}
 CUDA_COMPILER=${CUDA_COMPILER:-}
 LLAMA_EXTRA_ARGS=${LLAMA_EXTRA_ARGS:-}
@@ -1437,7 +1478,7 @@ require_backend_debian "$BACKEND"
 for name in MODEL_PARAMETER_SIZE MODEL_FAMILY MODEL_QUANTIZATION; do
     [[ ${!name} =~ ^[A-Za-z0-9._-]+$ ]] || die "$name contains unsupported characters."
 done
-[[ $MODEL_CAPABILITIES =~ ^(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*$ ]] || die 'MODEL_CAPABILITIES may contain completion,tools,vision,embedding.'
+[[ $MODEL_CAPABILITIES =~ ^(auto|(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*)$ ]] || die 'MODEL_CAPABILITIES must be auto, or a list of completion,tools,vision,embedding.'
 valid_cuda_architectures "$CUDA_ARCHITECTURES" || die 'CUDA_ARCHITECTURES must be auto, native or a semicolon-separated CMake architecture list, e.g. 89 or 86;89;120.'
 [[ -z $CUDA_COMPILER || $CUDA_COMPILER =~ ^/[A-Za-z0-9_./-]+$ ]] || die 'CUDA_COMPILER must be an absolute executable path without spaces.'
 valid_extra_args "$LLAMA_EXTRA_ARGS" || die 'LLAMA_EXTRA_ARGS may contain only letters, digits, spaces and . _ , : = / + -'

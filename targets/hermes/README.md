@@ -64,7 +64,7 @@ Hermes its own workspace there as MCP server `open_terminal` (see
 - **Tool-capable models with at least 64000 tokens of context.** Every model
   the dispatcher may pick needs it. Model targets default to 65536 (the OSR
   installer flags smaller windows); llama.cpp needs 65536 × `PARALLEL_SLOTS` in
-  `CONTEXT_SIZE` and `tools` in `MODEL_CAPABILITIES`. On older hosts raise
+  `CONTEXT_SIZE` (tool support is detected). On older hosts raise
   `OLLAMA_CONTEXT_LENGTH` in `/etc/ollama-target/ollama.env` or llama.cpp's
   `CONTEXT_SIZE`, otherwise Ollama silently drops the start of the prompt (the
   tool definitions) and llama.cpp rejects it.
@@ -303,7 +303,7 @@ tool-capable model with enough context.
 |---|---|
 | "rejected the API key … --reconfigure" | The router key was rotated: `provision-lxc.sh --reconfigure` |
 | `model server … is unreachable; skipping it` in `journalctl -u hermes-direct` | Not yet admitted (`--reconfigure` after adding a server or changing its DNS), down, or blocked by the model host's firewall |
-| 503 "No available chat model with tool support and at least … tokens of context" | Check `tools` and `context_length` per model in `/routing/inventory`; raise the host's context or add `tools` to llama.cpp's `MODEL_CAPABILITIES` |
+| 503 "No available chat model with tool support and at least … tokens of context" | Check `tools` and `context_length` per model in `/routing/inventory`; raise the host's context, or upgrade a llama.cpp target from before `MODEL_CAPABILITIES=auto` |
 | "Direct model-server chat probe failed" | Check `/routing/inventory`, backend keys and direct access from this CT to the model host |
 | Agent forgets instructions or tools mid-task | The host serves less than Hermes assumes: with a pinned `HERMES_CONTEXT_LENGTH`, raise it on the host or use `auto`; with `auto`, check `served_context_length` in `/routing/inventory` |
 | Hermes still uses 65536 after LM Studio was raised | The CT has a pinned number recorded: `provision-lxc.sh --reconfigure` with `HERMES_CONTEXT_LENGTH=auto`. With `auto`, the model must be loaded in LM Studio (a cold one reports no served window) |

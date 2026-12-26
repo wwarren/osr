@@ -47,7 +47,9 @@ Optional: CT_HOSTNAME=llama-target, BRIDGE=vmbr0, GATEWAY, NAMESERVER, VLAN_TAG,
           INSTALL_TARGET=0, BACKEND=cuda|vulkan|cpu, BUILD_JOBS=4, GPU_LAYERS=auto,
           CONTEXT_SIZE=65536, PARALLEL_SLOTS=1, THREADS=4, LLAMA_EXTRA_ARGS=,
            MODEL_PARAMETER_SIZE=unknown, MODEL_FAMILY=unknown,
-           MODEL_QUANTIZATION=unknown, MODEL_CAPABILITIES=completion,
+           MODEL_QUANTIZATION=unknown, MODEL_CAPABILITIES=auto (tools and
+           vision as llama-server finds them in the GGUF; or a list of
+           completion, tools, vision, embedding),
            CUDA_ARCHITECTURES=auto, CUDA_COMPILER=<optional-path-inside-CT>,
            CPU_TARGET=auto|native|portable (see install-target.sh --help),
            MODEL_DOWNLOAD_URL=<direct-public-Hugging-Face-GGUF-URL>,
@@ -609,7 +611,7 @@ if [[ $BACKEND != cpu ]]; then GPU_LAYERS=${GPU_LAYERS:-auto}; else GPU_LAYERS=$
 MODEL_PARAMETER_SIZE=${MODEL_PARAMETER_SIZE:-unknown}
 MODEL_FAMILY=${MODEL_FAMILY:-unknown}
 MODEL_QUANTIZATION=${MODEL_QUANTIZATION:-unknown}
-MODEL_CAPABILITIES=${MODEL_CAPABILITIES:-completion}
+MODEL_CAPABILITIES=${MODEL_CAPABILITIES:-auto}
 CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES:-auto}
 CUDA_COMPILER=${CUDA_COMPILER:-}
 LLAMA_EXTRA_ARGS=${LLAMA_EXTRA_ARGS:-}
@@ -657,7 +659,7 @@ if (( INSTALL_TARGET )); then
         MODEL_DOWNLOAD_URL=$(normalize_huggingface_gguf_url "$MODEL_DOWNLOAD_URL") || die 'MODEL_DOWNLOAD_URL must be an HTTPS huggingface.co GGUF file URL containing /resolve/ or /blob/.'
     fi
     for name in MODEL_PARAMETER_SIZE MODEL_FAMILY MODEL_QUANTIZATION; do [[ ${!name} =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid $name."; done
-    [[ $MODEL_CAPABILITIES =~ ^(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*$ ]] || die 'MODEL_CAPABILITIES may contain completion,tools,vision,embedding.'
+    [[ $MODEL_CAPABILITIES =~ ^(auto|(completion|tools|vision|embedding)(,(completion|tools|vision|embedding))*)$ ]] || die 'MODEL_CAPABILITIES must be auto, or a list of completion,tools,vision,embedding.'
     [[ $CUDA_ARCHITECTURES == auto || $CUDA_ARCHITECTURES == native || $CUDA_ARCHITECTURES =~ ^[0-9]+(-real|-virtual)?(\;[0-9]+(-real|-virtual)?)*$ ]] || die 'Invalid CUDA_ARCHITECTURES (use auto, native or e.g. 86;89;120).'
     [[ -z $CUDA_COMPILER || $CUDA_COMPILER =~ ^/[A-Za-z0-9_./-]+$ ]] || die 'CUDA_COMPILER must be an absolute path without spaces.'
 fi
