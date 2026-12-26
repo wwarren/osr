@@ -330,6 +330,8 @@ case $1 in
     esac ;;
   plugins)
     marker=$HOME/.openclaw/plugin-$3
+    # The real one takes OPENCLAW_VERSION for its own version.
+    [[ ${OPENCLAW_VERSION:-1} =~ ^[0-9] ]] || { echo "Plugin not found: $3 (this host is $OPENCLAW_VERSION)." >&2; exit 1; }
     case $2 in
       inspect) [[ -e $marker ]] || { echo "Plugin not found: $3." >&2; exit 1; } ;;
       install) [[ $3 == @honcho-ai/openclaw-honcho@[0-9]* ]] || exit 2
@@ -796,7 +798,8 @@ honcho_cfg=$home/.honcho/config.json
 grep -q '"apiKey": "honcho-key-A"' "$honcho_cfg" || fail "Honcho key file: $(cat "$honcho_cfg")"
 [[ $(stat -c %a "$honcho_cfg") == 600 ]] || fail 'the Honcho key file is not private'
 : > "$log"
-out=$(guest HONCHO_URL=http://192.0.2.85:8000 OPENCLAW_DASHBOARD=false) || fail "Honcho rerun: $out"
+# As the provisioner passes it.
+out=$(guest HONCHO_URL=http://192.0.2.85:8000 OPENCLAW_DASHBOARD=false OPENCLAW_VERSION=latest) || fail "Honcho rerun: $out"
 grep -q '^openclaw plugins install' "$log" && fail 'an installed plugin was installed again'
 rm "$home/.openclaw/plugin-openclaw-honcho"
 out=$(guest HONCHO_URL=http://192.0.2.85:8000) || fail "Honcho plugin files gone: $out"

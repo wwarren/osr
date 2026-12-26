@@ -645,8 +645,11 @@ fi
 run_as_oc() {
   # runuser preserves cwd. The caller may be in /root, which this account
   # cannot enter when OpenClaw spawns a Node worker with its current cwd.
+  # Settings of this script that OpenClaw or its Honcho plugin read as their own
+  # are taken out: OpenClaw believes OPENCLAW_VERSION is its version, and with
+  # "latest" there it finds no plugin compatible ("Plugin not found").
   ( cd -- "$OC_USER_HOME" &&
-    runuser -u "$OC_USER" -- env HOME="$OC_USER_HOME" USER="$OC_USER" NVM_DIR="$NVM_DIR" \
+    runuser -u "$OC_USER" -- env -u OPENCLAW_VERSION -u HONCHO_WORKSPACE HOME="$OC_USER_HOME" USER="$OC_USER" NVM_DIR="$NVM_DIR" \
       PATH="$OC_USER_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" )
 }
 run_oc() { run_as_oc "$OC_BIN" "$@"; }
