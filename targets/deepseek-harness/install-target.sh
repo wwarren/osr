@@ -19,6 +19,8 @@ Environment: DSH_ROUTER_URL, DSH_BIND_IP, DSH_MODEL=auto (the default model;
   on this run: rerun after OSR's models change),
   DSH_CONTEXT_WINDOW=auto (what DSH_MODEL's servers serve, from the router's
   inventory, read on every run; or a number of tokens), DSH_MAX_TOKENS=8192,
+  DSH_SUBAGENT_MODEL=subagent (the model of sub-tasks: OSR sends each to the
+  least busy capable server; inherit: the parent's model; or a model ID),
   DSH_PORT=3080,
   DSH_VERSION=0.3.0-rc.4 (an exact npm release, or latest),
   DSH_HONCHO_MCP_URL (Honcho memory through its MCP server; empty = off),
@@ -52,6 +54,7 @@ BIND_IP=${DSH_BIND_IP:-}
 MODEL=${DSH_MODEL:-auto}
 CONTEXT_WINDOW=${DSH_CONTEXT_WINDOW:-auto}
 MAX_TOKENS=${DSH_MAX_TOKENS:-8192}
+SUBAGENT_MODEL=${DSH_SUBAGENT_MODEL:-subagent}
 PORT=${DSH_PORT:-3080}
 VERSION=${DSH_VERSION:-$DEFAULT_VERSION}
 HONCHO_MCP_URL=${DSH_HONCHO_MCP_URL:-}
@@ -125,6 +128,7 @@ record_get() {
 settings_record() {
   printf 'DSH_VERSION=%s\nDSH_MODEL=%s\nDSH_CONTEXT_WINDOW=%s\nDSH_MAX_TOKENS=%s\nDSH_PORT=%s\n' \
     "$1" "$MODEL" "$CONTEXT_WINDOW" "$MAX_TOKENS" "$PORT"
+  printf 'DSH_SUBAGENT_MODEL=%s\n' "$SUBAGENT_MODEL"
   printf 'DSH_ROUTER_URL=%s\nDSH_BIND_IP=%s\nDSH_HONCHO_MCP_URL=%s\n' "$ROUTER_URL" "$BIND_IP" "$HONCHO_MCP_URL"
   printf 'ROUTER_KEY_SHA256=%s\nHONCHO_KEY_SHA256=%s\nFILES_SHA256=%s\n' "$2" "$3" "$4"
   printf 'DSH_OPEN_TERMINAL_URL=%s\nOPEN_TERMINAL_KEY_SHA256=%s\n' "$OPEN_TERMINAL_URL" "${ot_key_sha:-none}"
@@ -539,7 +543,7 @@ if [[ $CONTEXT_WINDOW == auto ]]; then
 fi
 overlay_tmp=$(mktemp "$ETC_DIR/osr.patch.yml.XXXXXX")
 configure_args=(--router-url "$ROUTER_URL" --model "$MODEL" --context-window "$window"
-  --max-tokens "$MAX_TOKENS" --output "$overlay_tmp" --force --instructions "$DSH_HOME_DIR/AGENTS.md")
+  --subagent-model "$SUBAGENT_MODEL" --max-tokens "$MAX_TOKENS" --output "$overlay_tmp" --force --instructions "$DSH_HOME_DIR/AGENTS.md")
 [[ -z $HONCHO_MCP_URL ]] || configure_args+=(--honcho-mcp-url "$HONCHO_MCP_URL")
 [[ -z $OPEN_TERMINAL_URL ]] || configure_args+=(--open-terminal-url "$OPEN_TERMINAL_URL")
 if ! OSR_API_KEY="$service_router_key" HONCHO_API_KEY="$honcho_key" OSR_OPEN_TERMINAL_KEY="$ot_key" \
@@ -563,6 +567,14 @@ if [[ $API == true ]]; then
   printf '%s\n' '# Generated for DeepSeek Harness by OSR: ACP sessions (the OpenAI-compatible' \
     '# endpoint) use the OSR provider and model. No API key is stored here.' \
     '- id: acp' '  config:' '    provider: osr' "    model: \"$MODEL\"" > "$acp_tmp"
+  # Sub-tasks: the acp profile takes their model from the delegation tool. A
+  # patch replaces the entry's whole config, so provider and toolName are the
+  # profile's own, repeated.
+  subagent_route=$(awk '/^- id: / { entry = $3 } entry == "subagent-model-selection-settings" && $1 == "model:" { print $2 }' \
+    "$ETC_DIR/osr.patch.yml")
+  [[ -z $subagent_route ]] ||
+    printf '%s\n' '- id: tool-subagent' '  config:' '    provider: spawn' '    toolName: subagent' \
+      '    agentOptions:' '      provider: osr' "      model: $subagent_route" >> "$acp_tmp"
   install -m 0640 -g "$SERVICE_USER" "$acp_tmp" "$ACP_PATCH"
   rm -f -- "$acp_tmp"
 else

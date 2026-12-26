@@ -3107,6 +3107,19 @@ register_target_key() {
   printf '%s\n%s\n' "$key" "$key" | run_ct /usr/local/bin/manage-model-servers "set-${kind}-token"
 }
 
+# register_target_slots NAME: tell the router how many requests a target runs at
+# once, when that is more than one. (The llama.cpp bridge reports it itself.)
+register_target_slots() {
+  local name="$1" count entry
+  count="$(target_parallel_count "$name")"
+  [[ "$name" != llamacpp ]] && (( count > 1 )) || return 1
+  entry="$(target_server_entry "$name")" || return 1
+  run_ct /usr/local/bin/manage-model-servers set-slots "$entry" "$count" </dev/null && return 0
+  echo "WARNING: could not tell the router that ${name} runs ${count} requests at once; on OSR run:" >&2
+  echo "         manage-model-servers set-slots ${entry} ${count} --apply" >&2
+  return 1
+}
+
 # wait_for_openwebui: Open WebUI's first start downloads an embedding model.
 wait_for_openwebui() {
   local deadline=$(( SECONDS + ${OPENWEBUI_WAIT_SECONDS:-900} ))
@@ -3167,7 +3180,7 @@ integrate_webui_images() {
 # targets, give the router their keys, then add the companions. A failed target
 # leaves the router as it is; the summary says how to retry.
 provision_selected_targets() {
-  local name id companions=false webui_companions=false webui_ready=true status=0
+  local name id companions=false webui_companions=false webui_ready=true slots_set=false status=0
   local -a key_targets=()
   declare -A result=()
   HONCHO_READY=false OPEN_TERMINAL_READY=false RAG_READY=false TARGET_WEBUI_READY=true
@@ -3195,6 +3208,7 @@ provision_selected_targets() {
     if [[ "$name" == llamacpp ]] && ! llamacpp_model_given; then
       result[$name]="ok (CT only: run install-target.sh in it with a model)"
     fi
+    if register_target_slots "$name"; then slots_set=true; fi
     if [[ -n "$(target_field "$name" key)" ]]; then
       if register_target_key "$name"; then
         key_targets+=("$name")
@@ -3203,8 +3217,8 @@ provision_selected_targets() {
       fi
     fi
   done
-  if (( ${#key_targets[@]} > 0 )); then
-    echo "Applying the target keys on OSR."
+  if (( ${#key_targets[@]} > 0 )) || $slots_set; then
+    echo "Applying the target settings on OSR."
     if ! run_ct /usr/local/bin/manage-model-servers apply; then
       echo "ERROR: manage-model-servers apply failed in OSR CT ${CT_ID}." >&2
       for name in "${key_targets[@]}"; do
@@ -4606,6 +4620,9 @@ METRICS = {
     "osr_request_duration_seconds": ("histogram", "Chat requests answered below 400: seconds from "
                                      "arrival until the last byte of the body was sent."),
     "osr_in_flight_requests": ("gauge", "Requests this router has in flight on a model server."),
+    "osr_agent_requests": ("gauge", "Requests the agents' dispatchers have in flight on a model server, "
+                           "as they report them."),
+    "osr_server_slots": ("gauge", "Requests the server runs at once (1 when unknown)."),
     "osr_server_up": ("gauge", "1 when the last discovery poll (or dispatch) found the server up, else 0."),
     "osr_server_models": ("gauge", "Models the server listed at the last discovery poll."),
     "osr_inventory_age_seconds": ("gauge", "Seconds since the inventory was last refreshed."),
@@ -4839,6 +4856,10 @@ _DEFAULTS = {
     # Basalt, Maya, Xolotl, Avalon, Colibri, PolyStrata) lists without a parameter count. Matching is by the whole
     # id, case-insensitive, so variants and aliases stay unknown-size unless
     # given a line of their own. A blank value removes a built-in entry.
+    "subagents": {
+        "enabled": "true", "models": "[]", "exclude": "[]",
+        "min_params": "20", "protect_seconds": "1800",
+    },
     "model_sizes": {
         "strata": "125B",               # Strata's default id: Qwen3.8-Flash-Next
         "qwen3.8-flash-next": "125B",   # Basalt's default alias
@@ -5232,6 +5253,13 @@ W_TIER_MEMBER = max(0.0, _cfg.getfloat("weights", "tier_member"))
 BUSY_PENALTY = max(0.0, _cfg.getfloat("balancing", "busy_penalty"))
 STICKY_SECONDS = max(0.0, _cfg.getfloat("balancing", "sticky_seconds"))
 TIER_MODELS_ENABLED = _cfg.getboolean("balancing", "tier_models")
+# The alias agents give their sub-tasks (see [subagents] in router.ini).
+SUBAGENT_ALIAS = "subagent"
+SUBAGENTS_ENABLED = _cfg.getboolean("subagents", "enabled")
+SUBAGENT_MODELS = [n.strip().lower() for n in _json_list(_cfg, "subagents", "models") if n.strip()]
+SUBAGENT_EXCLUDE = [n.strip().lower() for n in _json_list(_cfg, "subagents", "exclude") if n.strip()]
+SUBAGENT_MIN_PARAMS = _cfg.getfloat("subagents", "min_params")
+PROTECT_SECONDS = max(0.0, _cfg.getfloat("subagents", "protect_seconds"))
 TIER_CONFIG = (_cfg.get("balancing", "tier_config").strip()
                or os.path.join(os.path.dirname(os.path.abspath(ROUTER_INI)), "litellm_config.yaml"))
 
@@ -5394,6 +5422,22 @@ def _discovery_servers() -> list:
 SERVERS = _discovery_servers()
 
 
+def _server_slots(value: str) -> dict:
+    """MODEL_SERVER_SLOTS ("<server>=<n>,...", manage-model-servers set-slots):
+    how many requests a server runs at once, where it does not say so itself."""
+    slots = {}
+    for item in filter(None, (part.strip() for part in value.split(","))):
+        server, _, number = item.rpartition("=")
+        if server and number.strip().isdigit() and int(number) > 0:
+            slots[server.strip().rstrip("/")] = int(number)
+        else:
+            log.warning("MODEL_SERVER_SLOTS: ignoring %r (expected <server>=<number>)", item)
+    return slots
+
+
+SERVER_SLOTS = _server_slots(os.getenv("MODEL_SERVER_SLOTS", ""))
+
+
 def litellm_read_timeout(tier: str | None = None) -> float:
     """Read gap for this LiteLLM request; passthrough keeps the normal limit."""
     return KINDI_READ_TIMEOUT if tier and tier_has_kindi(tier) else READ_TIMEOUT
@@ -5517,10 +5561,11 @@ def is_tier_member(entry: dict, need: dict) -> bool:
 load_tier_models()
 
 # --- load and conversation affinity -------------------------------------------
-# server -> requests this router has sent there and not yet seen finish. Only
-# its own traffic: what the agents' dispatchers or other clients send a server
-# directly is not seen.
+# server -> requests this router has sent there and not yet seen finish. What
+# the agents' dispatchers send directly is in _LEASES, as they report it; what
+# other clients send a server is not seen.
 _IN_FLIGHT = {}
+_IN_FLIGHT_MODELS = {}   # the same by (server, model), for chat requests
 
 
 class InFlight:
@@ -5529,16 +5574,22 @@ class InFlight:
     release() may be called more than once, and a forgotten one is released
     when it is collected, so a lost count cannot weigh on a server for good."""
 
-    __slots__ = ("server", "open", "streaming")
+    __slots__ = ("server", "model", "open", "streaming")
 
-    def __init__(self, server: str):
-        self.server, self.open, self.streaming = server, True, False
+    def __init__(self, server: str, model: str = ""):
+        self.server, self.model, self.open, self.streaming = server, model, True, False
         _IN_FLIGHT[server] = _IN_FLIGHT.get(server, 0) + 1
+        if model:
+            _IN_FLIGHT_MODELS[(server, model)] = _IN_FLIGHT_MODELS.get((server, model), 0) + 1
 
     def release(self) -> None:
         if not self.open:
             return
         self.open = False
+        if self.model:
+            using = _IN_FLIGHT_MODELS.pop((self.server, self.model), 1) - 1
+            if using > 0:
+                _IN_FLIGHT_MODELS[(self.server, self.model)] = using
         left = _IN_FLIGHT.get(self.server, 0) - 1
         if left > 0:
             _IN_FLIGHT[self.server] = left
@@ -5549,9 +5600,62 @@ class InFlight:
         self.release()
 
 
+# An agent CT's dispatcher calls the model servers itself and reports what it
+# has in flight (POST /routing/leases): the whole list after every change, and
+# every 30 s while there is any. client -> (time, {id: {server, model, alias}}).
+_LEASES = {}
+LEASE_SECONDS = 90.0      # a client silent for longer is forgotten (its CT stopped)
+LEASE_CLIENTS_MAX, LEASES_PER_CLIENT_MAX = 256, 512
+# A server chosen for a dispatcher (POST /routing/place) counts as taken at
+# once, until the client's own report confirms the request or this many
+# seconds pass. id -> (time, client, server, model).
+_PLACED = {}
+PLACED_SECONDS = 15.0
+PLACED_MAX = 4096
+_CLIENT_OK = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+# server -> when a conversation that is not a sub-task last used it: its prompt
+# cache is worth keeping (protect_seconds).
+_CONVERSED = {}
+
+
+def agent_requests() -> list:
+    """(server, model) of every request the agents have in flight or were just
+    given a server for. Forgets what has expired."""
+    now = time.monotonic()
+    for client in [c for c, (at, _) in _LEASES.items() if now - at > LEASE_SECONDS]:
+        del _LEASES[client]
+    for key in [k for k, placed in _PLACED.items() if now - placed[0] > PLACED_SECONDS]:
+        del _PLACED[key]
+    return ([(lease["server"], lease["model"]) for _, leases in _LEASES.values() for lease in leases.values()]
+            + [(server, model) for _, _, server, model in _PLACED.values()])
+
+
+def agent_load() -> dict:
+    """server -> requests the agents have in flight there."""
+    load = {}
+    for server, _ in agent_requests():
+        load[server] = load.get(server, 0) + 1
+    return load
+
+
+def server_load(server: str) -> int:
+    """Requests in flight on a server: the router's and the agents'."""
+    return _IN_FLIGHT.get(server, 0) + sum(taken == server for taken, _ in agent_requests())
+
+
+def server_slots(server: str) -> int:
+    """How many requests a server runs at once: as set, else as reported, else 1."""
+    return (SERVER_SLOTS.get(server)
+            or INVENTORY.get("servers", {}).get(server, {}).get("slots") or 1)
+
+
+def note_conversation(server: str) -> None:
+    _CONVERSED[server] = time.monotonic()
+
+
 def in_flight(server: str) -> int:
     """Requests in flight on a server, as far as load awareness is on."""
-    return _IN_FLIGHT.get(server, 0) if BUSY_PENALTY > 0 else 0
+    return server_load(server) if BUSY_PENALTY > 0 else 0
 
 
 # conversation key -> (server, model, time of its last answer), oldest first.
@@ -5711,6 +5815,9 @@ def build_entry(server: str, raw: dict, capabilities=None) -> dict:
         "served_context_length": positive_int(raw.get("served_context_length")),
         # True/False when the server reports residency; None otherwise.
         "loaded": raw.get("loaded"),
+        # Requests the server runs at once with this model, None when it does
+        # not say (LM Studio and the llama.cpp bridge do; Kindi takes one).
+        "slots": 1 if server_kind(server) == "kindi" else positive_int(raw.get("slots")),
         "kind": server_kind(server),
     }
 
@@ -5854,6 +5961,13 @@ def lmstudio_loaded_context(model: dict):
     return min(loaded) if loaded else None
 
 
+def lmstudio_slots(model: dict):
+    """The fewest requests a loaded instance runs at once (parallel), or None."""
+    return min(filter(None, (positive_int((i.get("config") or {}).get("parallel"))
+                             for i in model.get("loaded_instances") or []
+                             if isinstance(i, dict) and isinstance(i.get("config") or {}, dict))), default=None)
+
+
 def lmstudio_context(model: dict):
     """LM Studio's context for a model: the smallest loaded instance's
     per-request window, else max_context_length; None if neither."""
@@ -5887,6 +6001,7 @@ def _lmstudio_v1_models(payload: dict) -> list:
             "loaded": bool(m.get("loaded_instances")),
             "context_length": lmstudio_context(m),
             "served_context_length": lmstudio_loaded_context(m),
+            "slots": lmstudio_slots(m),
         })
     return out
 
@@ -6105,7 +6220,10 @@ async def fetch_server_models(client: httpx.AsyncClient, server: str,
                   if isinstance(name, str)}
         loaded.update(f"{name}:latest" for name in tuple(loaded) if ":" not in name)
         loaded_digests = {m["digest"] for m in running_models if m.get("digest")}
+        # The llama.cpp bridge adds its server's slots to /api/ps.
+        slots = {m.get("name") or m.get("model"): m.get("parallel_slots") for m in running_models}
         for raw in raws:
+            raw["slots"] = slots.get(raw.get("name") or raw.get("model"))
             raw["loaded"] = ((raw.get("name") or raw.get("model")) in loaded
                              or bool(raw.get("digest") and raw["digest"] in loaded_digests))
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
@@ -6153,6 +6271,9 @@ async def refresh_inventory(force_probe: bool = False) -> dict:
         drawn = [e for e in entries if e.get("is_image")]
         chat = [e for e in entries if not e.get("is_image")]
         servers[server] = {"up": True, "model_count": len(chat)}
+        reported = [e["slots"] for e in chat if e.get("slots")]
+        if reported:
+            servers[server]["slots"] = max(reported)
         if drawn or server in COMFYUI_SERVERS:
             servers[server]["image_models"] = len(drawn)
         models.extend(chat)
@@ -6293,6 +6414,8 @@ def _metrics_route(path: str) -> str:
         return "images"
     if path.startswith("/v1/"):
         return "v1"
+    if path == "/routing/leases":
+        return ""   # the dispatchers' load reports, several for each request
     if path.startswith("/routing/"):
         return "routing"
     return ""
@@ -6637,6 +6760,94 @@ def rank_candidates(need: dict, inventory: dict = None, affinity: list = None) -
     return order_tied(tied, sticky) + rest
 
 
+# --- sub-tasks ----------------------------------------------------------------
+def _qualifies(entry: dict, min_context: int = 0) -> bool:
+    """Can this entry take an agent's request at all?"""
+    context = entry.get("context_length")
+    return (not entry["is_embedding"]
+            and entry.get("tools") is not False
+            and not (context and context < min_context)
+            and INVENTORY.get("servers", {}).get(entry["server"], {}).get("up", True)
+            and not (LMSTUDIO_LOADED_ONLY and entry["kind"] == "lmstudio" and entry.get("loaded") is False))
+
+
+def _subagent_model(entry: dict) -> bool:
+    """Is this one of the models sub-tasks may use? Those listed in
+    [subagents] models, or else every model of at least min_params and every
+    model assigned to the large or xlarge tier."""
+    name = entry["name"].lower()
+    if name in SUBAGENT_EXCLUDE:
+        return False
+    if SUBAGENT_MODELS:
+        return name in SUBAGENT_MODELS
+    return entry["params_b"] >= SUBAGENT_MIN_PARAMS or bool({"large", "xlarge"} & set(tier_classes(entry)))
+
+
+def subagent_pool(min_context: int = 0) -> list:
+    """The entries sub-tasks are spread over. When no model that is up meets
+    the size rule or list, every one that can take tools is used instead."""
+    usable = [e for e in INVENTORY.get("models", []) if _qualifies(e, min_context)]
+    return ([e for e in usable if _subagent_model(e)]
+            or [e for e in usable if e["name"].lower() not in SUBAGENT_EXCLUDE])
+
+
+def place_subagent(need: dict, min_context: int = 0, skip=(), affinity: list = None) -> list:
+    """The pool in the order to try for one sub-task, the least busy server
+    first. This is the opposite of rank_candidates, where the best model wins
+    and load only breaks near-ties: sub-tasks run side by side, so a free
+    server beats a better model with a queue.
+
+    1. The smallest share of its slots in use. A model that must be loaded
+       first counts as one request busier.
+    2. A server no conversation used lately, then the one unused longest: the
+       parent's is the last, because a sub-task there would push the parent's
+       prompt out of the cache.
+    3. The better model for the work. Equals take turns."""
+    pool = [e for e in subagent_pool(min_context) if e["server"] not in skip] or subagent_pool(min_context)
+    if need.get("vision"):
+        pool = [e for e in pool if e["is_vision"]] or pool
+    using, resident = {}, {}
+    for server, model in agent_requests() + list(_IN_FLIGHT_MODELS):
+        using.setdefault(server, set()).add(model)
+    for entry in INVENTORY.get("models", []):
+        if entry.get("loaded"):
+            resident.setdefault(entry["server"], set()).add(entry["name"])
+
+    def swaps(entry):
+        """Would this push out a model that is loaded, or being loaded, there?"""
+        busy = using.get(entry["server"], set()) | resident.get(entry["server"], set())
+        return entry.get("loaded") is False and bool(busy) and entry["name"] not in busy
+
+    pool = [e for e in pool if not swaps(e)] or pool
+    if not pool:
+        return []
+    turn = _rotation.get(SUBAGENT_ALIAS, 0) % len(pool)
+    _rotation[SUBAGENT_ALIAS] = turn + 1
+    pool = pool[turn:] + pool[:turn]
+    now = time.monotonic()
+    share = {e["server"]: server_load(e["server"]) / server_slots(e["server"]) for e in pool}
+
+    def conversed(server):
+        at = _CONVERSED.get(server)
+        return at if at is not None and now - at < PROTECT_SECONDS else 0.0
+
+    pool.sort(key=lambda e: (round(share[e["server"]], 3) + (e.get("loaded") is False),
+                             conversed(e["server"]), -round(score_entry(e, need), 2)))
+    # A sub-task stays where its first answer came from. Its first request is
+    # not looked up: siblings may open with the same words.
+    sticky = sticky_choice(affinity) if affinity and len(affinity) > 1 else None
+    if sticky:
+        pool.sort(key=lambda e: (e["server"], e["name"]) != sticky)
+    return pool
+
+
+def subagent_need(need: dict) -> dict:
+    """A sub-task is agent work whatever its first line looks like."""
+    if CLASS_ORDER.index(need["class"]) < CLASS_ORDER.index("large"):
+        need = dict(need, **{"class": "large"})
+    return need
+
+
 def find_named_model(model_name: str, affinity: list = None) -> list:
     """Servers hosting an explicitly requested model, best first: the least
     busy, then the one the conversation used last, in rotation otherwise."""
@@ -6957,7 +7168,9 @@ async def _dispatch_direct(candidates: list, body: dict, headers: dict,
                           "nothing was sent to it")
             kindi_was_busy = True
             continue
-        slot = InFlight(entry["server"])
+        slot = InFlight(entry["server"], entry["name"])
+        if body.get("model") != SUBAGENT_ALIAS:
+            note_conversation(entry["server"])
         try:
             url = f"{server_base(entry['server'])}/v1/chat/completions"
             try:
@@ -7107,6 +7320,15 @@ async def routing_inventory():
         "server_status": INVENTORY.get("servers", {}),
         # Requests this router has in flight per server (others are not seen).
         "in_flight": dict(_IN_FLIGHT),
+        # The same with what the agents' dispatchers report, and how many
+        # requests each server runs at once.
+        "load": {s: server_load(s) for s in SERVERS if server_load(s)},
+        "slots": {s: server_slots(s) for s in SERVERS},
+        # Dispatchers may report load (/routing/leases) and ask for a server
+        # (/routing/place).
+        "leases": True,
+        "subagents": {"enabled": SUBAGENTS_ENABLED,
+                      "models": sorted({e["name"] for e in subagent_pool()}) if SUBAGENTS_ENABLED else []},
         "errors": INVENTORY.get("errors", {}),
         "models": INVENTORY.get("models", []),
         # Image models (POST /v1/images/generations), never offered for chat.
@@ -7126,8 +7348,11 @@ def render_metrics() -> str:
     """Everything /metrics reports, in Prometheus text format (version 0.0.4)."""
     servers = INVENTORY.get("servers", {})
     known = list(dict.fromkeys([*SERVERS, *servers, *_IN_FLIGHT]))
+    agents = agent_load()
     gauges = {
         "osr_in_flight_requests": [((("server", s),), _IN_FLIGHT.get(s, 0)) for s in known],
+        "osr_agent_requests": [((("server", s),), agents.get(s, 0)) for s in SERVERS],
+        "osr_server_slots": [((("server", s),), server_slots(s)) for s in SERVERS],
         "osr_server_up": [((("kind", "comfyui" if s in COMFYUI_SERVERS else server_kind(s)), ("server", s)),
                            1 if state.get("up") else 0)
                           for s, state in servers.items()],
@@ -7194,7 +7419,10 @@ async def routing_explain(request: Request):
     requested = str(body.get("model") or "").strip()
     if requested in TIER_NAMES:
         need = dict(need, **{"class": TIER_NAMES[requested]})
-    candidates = rank_candidates(need)
+    if requested == SUBAGENT_ALIAS:
+        need = subagent_need(need)
+    candidates = (place_subagent(need) if requested == SUBAGENT_ALIAS and SUBAGENTS_ENABLED
+                  else rank_candidates(need))
     return JSONResponse({
         "request": need,
         "legacy_tier": analyze_complexity(routing_text(messages or [])),
@@ -7204,10 +7432,101 @@ async def routing_explain(request: Request):
             {"model": e["name"], "server": e["server"], "params_b": e["params_b"],
              "tools": e.get("tools"), "tiers": tier_classes(e),
              "score": round(score_entry(e, need), 4),
-             "in_flight": _IN_FLIGHT.get(e["server"], 0)}
+             "in_flight": server_load(e["server"]), "slots": server_slots(e["server"])}
             for e in candidates[:10]
         ],
     })
+
+
+def _placement(body: dict, min_context: int, skip: set, prefer_loaded: bool) -> list:
+    """The entries to try for a dispatcher's request, in order."""
+    requested = str(body.get("model") or "").strip()
+    need = apply_tool_needs(classify_request(body.get("messages") or []), body)
+    if requested == SUBAGENT_ALIAS:
+        need = subagent_need(need)
+        if SUBAGENTS_ENABLED:
+            return place_subagent(need, min_context, skip)
+    elif requested in TIER_NAMES:
+        need = dict(need, **{"class": TIER_NAMES[requested]})
+    elif requested.lower() not in ("", "auto"):
+        named = [e for e in find_named_model(requested) if _qualifies(e, min_context)]
+        if named:
+            # The least busy replica; one that must load the model counts as
+            # one request busier.
+            return sorted(named, key=lambda e: (
+                e["server"] in skip,
+                server_load(e["server"]) / server_slots(e["server"]) + (e.get("loaded") is False),
+                e.get("loaded") is not True))
+    ranked = [e for e in rank_candidates(need) if _qualifies(e, min_context)]
+    ranked.sort(key=lambda e: e["server"] in skip)
+    if prefer_loaded and ranked:
+        # A model in memory first, so an agent need not wait for a load; then
+        # the other servers of the chosen model before other models.
+        ranked.sort(key=lambda e: (e["server"] in skip,
+                                   {True: 0, None: 1, False: 2}.get(e.get("loaded"), 1)))
+        first = ranked[0]["name"]
+        ranked.sort(key=lambda e: (e["server"] in skip, e["name"] != first))
+    return ranked
+
+
+@app.post("/routing/place")
+async def routing_place(request: Request):
+    """Choose a server for a request that an agent's dispatcher will send there
+    itself, and count the server as taken in the same step. Body: client, id
+    (of this reservation), request (the chat request; only its model for a
+    named one), min_context, skip_servers, prefer_loaded."""
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    payload = payload if isinstance(payload, dict) else {}
+    client, key, body = payload.get("client"), payload.get("id"), payload.get("request")
+    if not (isinstance(client, str) and _CLIENT_OK.fullmatch(client) and isinstance(key, str)
+            and _CLIENT_OK.fullmatch(key) and isinstance(body, dict)):
+        return _error(400, "client, id and request are required.", "invalid_body")
+    skip = {s for s in payload.get("skip_servers") or [] if isinstance(s, str)}
+    ranked = _placement(body, positive_int(payload.get("min_context")) or 0, skip,
+                        payload.get("prefer_loaded") is not False)
+    if ranked:
+        agent_requests()   # forgets expired reservations
+        if len(_PLACED) < PLACED_MAX:
+            _PLACED[key] = (time.monotonic(), client, ranked[0]["server"], ranked[0]["name"])
+        if body.get("model") != SUBAGENT_ALIAS:
+            note_conversation(ranked[0]["server"])
+    return JSONResponse({"id": key if ranked else None,
+                         "candidates": [{"model": e["name"], "server": e["server"]} for e in ranked]})
+
+
+@app.post("/routing/leases")
+async def routing_leases(request: Request):
+    """An agent dispatcher's report of everything it has in flight; it
+    replaces the client's last one. confirmed: reservations of /routing/place
+    whose request is in this list, or already over."""
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    payload = payload if isinstance(payload, dict) else {}
+    client, leases = payload.get("client"), payload.get("leases")
+    if not (isinstance(client, str) and _CLIENT_OK.fullmatch(client) and isinstance(leases, dict)):
+        return _error(400, "client and leases are required.", "invalid_body")
+    registered, taken = set(SERVERS), {}
+    for key, lease in list(leases.items())[:LEASES_PER_CLIENT_MAX]:
+        if isinstance(lease, dict) and lease.get("server") in registered:
+            alias = str(lease.get("alias") or "")
+            taken[key] = {"server": lease["server"], "model": str(lease.get("model") or ""), "alias": alias}
+            if alias != SUBAGENT_ALIAS:
+                note_conversation(lease["server"])
+    confirmed = payload.get("confirmed")
+    for key in [*(confirmed if isinstance(confirmed, list) else []), *taken]:
+        if isinstance(key, str) and _PLACED.get(key, (0, None))[1] == client:
+            del _PLACED[key]
+    agent_requests()
+    if taken and (client in _LEASES or len(_LEASES) < LEASE_CLIENTS_MAX):
+        _LEASES[client] = (time.monotonic(), taken)
+    else:
+        _LEASES.pop(client, None)
+    return JSONResponse({"leases": len(taken)})
 
 
 def _error(status: int, message: str, code: str) -> JSONResponse:
@@ -7229,6 +7548,8 @@ async def route_chat_completion(request: Request):
     messages = body.get("messages") or []
     requested = str(body.get("model") or "").strip()
     need = apply_tool_needs(classify_request(messages), body)
+    if requested == SUBAGENT_ALIAS:
+        need = subagent_need(need)
     affinity = conversation_keys(messages)
 
     if requested in CLOUD_MODELS:
@@ -7266,7 +7587,7 @@ async def route_chat_completion(request: Request):
         # "auto" mean "decide for me".
         candidates, explicit = [], False
         if requested and requested.lower() not in ("auto", "") \
-                and requested not in TIER_NAMES:
+                and requested not in TIER_NAMES and requested != SUBAGENT_ALIAS:
             candidates = find_named_model(requested, affinity)
             explicit = bool(candidates)
             embedding = None if candidates else embedding_only_match(requested)
@@ -7285,6 +7606,8 @@ async def route_chat_completion(request: Request):
             # content, and say so rather than silently using another model.
             log.warning("route: %s is on no reachable host; routing by content", requested)
             warnings.append("model-unavailable")
+        if requested == SUBAGENT_ALIAS and SUBAGENTS_ENABLED:
+            candidates = place_subagent(need, affinity=affinity)
         if not candidates:
             if requested in TIER_NAMES:
                 need = dict(need, **{"class": TIER_NAMES[requested]})
@@ -8787,6 +9110,28 @@ tier_models = true
 # router.ini (/app/router/litellm_config.yaml).
 tier_config =
 
+[subagents]
+# The "subagent" alias: what an agent (Hermes, OpenClaw, OpenCode, DeepSeek
+# Harness) asks for when it hands out a sub-task. Each goes to the least busy
+# server with a capable model, so sub-tasks run side by side instead of
+# queueing on the parent's model. Agents are offered it; Open WebUI's model
+# list is not. The parent's own server is used last, to keep its prompt cache.
+# How many requests a server runs at once is read from LM Studio and the
+# llama.cpp bridge; elsewhere set it with manage-model-servers set-slots
+# (1 when unknown).
+# false: the alias is not offered, and a request for it counts as "large".
+enabled = true
+# JSON arrays of model names. models: only these (blank: every tool-capable
+# model that min_params lets through). exclude: never these.
+models = []
+exclude = []
+# The smallest model, in billions of parameters. Models assigned to the large
+# or xlarge tier always qualify. When nothing does, any tool-capable model is used.
+min_params = 20
+# For how long after a conversation's last request its server is kept for last.
+# 0 turns this off.
+protect_seconds = 1800
+
 [model_sizes]
 # Sizes for exact model ids that an OpenAI-compatible server (Strata, Basalt,
 # Maya, Xolotl, Avalon, Colibri, PolyStrata) lists without a parameter count, so the router can size-band them.
@@ -9177,6 +9522,11 @@ Commands:
                              when omitted); --off removes its deployments
   set-cloud-models <openai|anthropic|gemini> <model[,model...]|--off>
                              Expose specific provider model IDs through OSR
+  set-slots <server> <n|--off>
+                             How many requests a model server runs at once.
+                             The router spreads agents' sub-tasks by it. LM
+                             Studio and the llama.cpp bridge report it
+                             themselves; any other server counts as 1 until set
   set-comfyui <url[,url...]|--off>
                              The ComfyUI CTs the router draws pictures with
                              (POST /v1/images/generations, the FLUX.2 Klein
@@ -10521,6 +10871,9 @@ cmd_remove() {
 
   remaining="$(get_servers | grep -vxF -f <(printf '%s\n' "${to_remove[@]}") | lines_to_csv)"
   env_set MODEL_SERVERS "$remaining"
+  if [[ -n "$(env_get MODEL_SERVER_SLOTS)" ]]; then
+    env_set MODEL_SERVER_SLOTS "$(slots_without "${to_remove[@]}" | lines_to_csv)"
+  fi
 
   for tier in fast medium large xlarge; do
     key="$(tier_env_key "$tier")" || exit 1
@@ -11244,6 +11597,10 @@ for rel in ("env/router.env", "env/openwebui.env"):
                 valid = False
             if not valid:
                 err(rel, "FREELLMAPI_BASE_URL needs a root URL such as http://10.0.0.20:3001")
+        for item in filter(None, (i.strip() for i in entries.get("MODEL_SERVER_SLOTS", "").split(","))):
+            server, _, slots = item.rpartition("=")
+            if not server or not slots.isdigit() or int(slots) < 1:
+                err(rel, f"MODEL_SERVER_SLOTS: {item!r} is not <server>=<number> (use set-slots)")
         if entries.get("FREELLMAPI_MODELS", "available") not in ("", "available", "auto"):
             err(rel, "FREELLMAPI_MODELS must be available or auto")
         for base in filter(None, (u.strip().rstrip("/") for u in entries.get("COMFYUI_SERVERS", "").split(","))):
@@ -12236,6 +12593,30 @@ PY
 # POST /v1/images/generations as the FLUX.2 Klein workflow, polls for the
 # picture and answers in the OpenAI images format. They are not model
 # servers: no tier, no LiteLLM deployment, no chat.
+# slots_without ENTRY...: MODEL_SERVER_SLOTS ("<server>=<n>,...") less these.
+slots_without() {
+  local item entry keep
+  while IFS= read -r item || [[ -n "$item" ]]; do
+    keep=true
+    for entry in "$@"; do [[ "${item%=*}" != "$entry" ]] || keep=false; done
+    if [[ -n "$item" ]] && $keep; then printf '%s\n' "$item"; fi
+  done < <(csv_to_lines "$(env_get MODEL_SERVER_SLOTS)")
+}
+
+cmd_set_slots() {
+  local addr="${1:-}" slots="${2:-}" server value
+  [[ -n "$addr" && -n "$slots" ]] || die "set-slots: give a server and the number of requests it runs at once (or --off)"
+  [[ "$slots" == --off || "$slots" =~ ^[1-9][0-9]?$ ]] || die "set-slots: '${slots}' is not a number from 1 to 99, or --off"
+  valid_addr "$addr" || die "not a valid address: '${addr}'"
+  server="$(configured_entry "$addr")"
+  get_servers | contains_line "$server" || die "set-slots: ${server} is not a configured model server (see list)"
+  value="$( { slots_without "$server"; [[ "$slots" == --off ]] || printf '%s=%s\n' "$server" "$slots"; } | lines_to_csv)"
+  env_set MODEL_SERVER_SLOTS "$value"
+  if [[ "$slots" == --off ]]; then echo "${server}: requests at once as the server reports, else 1."
+  else echo "${server}: ${slots} requests at once."; fi
+  CHANGED=true
+}
+
 cmd_set_comfyui() {
   local value="${1:-}" url
   local -a urls=()
@@ -12352,7 +12733,7 @@ cmd_commit() {
 command_writes() {
   case "$1" in
     add|remove|set-tier|set-model|set-server-model|add-model|remove-model|set-keepalive|apply|commit|\
-    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|\
+    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|set-slots|\
     set-webhook|set-webui-version) return 0 ;;
     *) [[ -n "$(token_command_kind "$1")" ]] ;;
   esac
@@ -12588,7 +12969,7 @@ while (( $# > 0 )); do
       ARGS+=("$1" "$2"); shift 2 ;;
     --generate|--off)
       [[ "$COMMAND" == "set-api-key" || "$COMMAND" == "set-cloud-key" ||
-         "$COMMAND" == "set-cloud-models" || "$COMMAND" == "set-freellmapi" || "$COMMAND" == "set-comfyui" ||
+         "$COMMAND" == "set-cloud-models" || "$COMMAND" == "set-freellmapi" || "$COMMAND" == "set-comfyui" || "$COMMAND" == "set-slots" ||
          -n "$(token_command_kind "$COMMAND")" ]] || die "unknown option: $1"
       ARGS+=("$1"); shift ;;
     --all)       APPLY_ALL=true; shift ;;
@@ -12632,6 +13013,7 @@ case "$COMMAND" in
   set-cloud-key) cmd_set_cloud_key "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-cloud-models) cmd_set_cloud_models "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-freellmapi) cmd_set_freellmapi "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
+  set-slots) cmd_set_slots "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-comfyui) cmd_set_comfyui "${ARGS[0]:-}" ;;
   add-comfyui) cmd_add_comfyui "${ARGS[0]:-}" ;;
   key-status) cmd_key_status ;;
@@ -12660,7 +13042,7 @@ case "$COMMAND" in
       note "Config changed but NOT applied. Run: $0 apply"
     fi
     ;;
-  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-*-token)
+  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-slots|set-*-token)
     if $CHANGED && $AUTO_APPLY && ! $DRY_RUN; then cmd_apply; fi
     ;;
 esac

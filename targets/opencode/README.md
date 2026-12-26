@@ -130,6 +130,7 @@ Open WebUI's is unset or points at an agent.
 | Setting | Default | Meaning |
 |---|---|---|
 | `OPENCODE_MODEL` | `auto` | `auto` is recommended, also over a recorded model on `--reconfigure`. Default model `osr/<this>`: `auto`, a tier or a router model; `auto` ranks and pins tasks as for Hermes |
+| `OPENCODE_SUBAGENT_MODEL` | `subagent` | The model of sub-tasks. `subagent`: OSR sends each to the least busy capable server ([how](../../ROUTING.md#sub-tasks-of-agents)). `inherit`: the parent's model. Or a model ID. Sets the model of the built-in subagents `general` and `explore`; one you set in `opencode.json` yourself is kept. OpenCode has no limit on how many run at once |
 | `OPENCODE_CONTEXT_LENGTH` | `auto` | `auto`: each provider model's `limit.context` is what its server serves (65536 where unreported); a model must serve 32768. A number (≥ 32768) pins every model's `limit.context` |
 | `OPENCODE_MAX_TOKENS` | `8192` | `limit.output` per model, at most half the context |
 | `OPENCODE_VERSION` | `2.6.6` | Exact `@opencode/cli` release (2.x or newer), or `latest` |

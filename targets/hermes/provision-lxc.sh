@@ -39,7 +39,9 @@ Required: ROUTER (or the prompt); for a new CT also TEMPLATE (Debian
 Interactive runs list downloaded templates and eligible rootdir storage when
 those values are unset. CT_ID is the Hermes CT,
 separate from the existing router CT ID or IP address.
-Hermes:   HERMES_MODEL=auto, HERMES_CONTEXT_LENGTH=auto (each model's window
+Hermes:   HERMES_SUBAGENT_MODEL=subagent (the model of sub-tasks: OSR sends
+          each to the least busy capable server; inherit: the parent's
+          model; or a model ID), HERMES_MODEL=auto, HERMES_CONTEXT_LENGTH=auto (each model's window
           as its server serves it, from the router's discovery; or a number
           >=64000 that the model's host must serve), HERMES_CHANNEL=stable, HERMES_COMMIT,
           HERMES_INSTALLER_SHA256, HERMES_API_PORT=8642,
@@ -490,6 +492,7 @@ OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
 TASK_MODEL=${TASK_MODEL-fast}
 HERMES_MODEL=${HERMES_MODEL:-}
 HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-}
+HERMES_SUBAGENT_MODEL=${HERMES_SUBAGENT_MODEL:-}
 # Which of these were given, even empty: a reconfigure keeps the CT's recorded
 # value of the others (see below).
 hermes_given=' '
@@ -649,6 +652,8 @@ fi
 OPENWEBUI=${OPENWEBUI:-true}
 HERMES_MODEL=${HERMES_MODEL:-auto}
 HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-auto}
+# The model of sub-tasks: as recorded, else OSR's "subagent".
+HERMES_SUBAGENT_MODEL=${HERMES_SUBAGENT_MODEL:-$(recorded_or HERMES_SUBAGENT_MODEL subagent)}
 HERMES_DASHBOARD=${HERMES_DASHBOARD:-true}
 # A reconfigure keeps the recorded channel, pin, API port and model name unless
 # they are given (HERMES_COMMIT= clears the pin). Otherwise a plain
@@ -691,6 +696,7 @@ if [[ -n $ROUTER_URL ]]; then
   ROUTER_URL=${ROUTER_URL%/}
 fi
 [[ $HERMES_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid HERMES_MODEL.'
+[[ $HERMES_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid HERMES_SUBAGENT_MODEL.'
 valid_context "$HERMES_CONTEXT_LENGTH" ||
   die 'HERMES_CONTEXT_LENGTH must be auto or at least 64000 (Hermes needs 64K context for tools).'
 [[ $HERMES_CHANNEL =~ ^(stable|main)$ ]] || die 'HERMES_CHANNEL must be stable or main.'
@@ -983,6 +989,7 @@ else
 fi
 if [[ $mode != integrate ]]; then
   pve_row 'Model' "$HERMES_MODEL (context $HERMES_CONTEXT_LENGTH)"
+  pve_row 'Sub-tasks' "$HERMES_SUBAGENT_MODEL"
   pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] && printf 'offered as %s' "$HERMES_API_MODEL_NAME" || printf 'not offered')"
   pve_row 'Web UI' "$( [[ $HERMES_DASHBOARD == true ]] && printf 'on (port 9119)' || printf 'off')"
   pve_row 'Egress' "$model_egress"
@@ -1158,7 +1165,7 @@ if [[ $mode != integrate ]]; then
     fi
   fi
   run pct exec "$CT_ID" -- env "ROUTER_URL=$ROUTER_URL" "HERMES_MODEL=$HERMES_MODEL" \
-    "HERMES_CONTEXT_LENGTH=$HERMES_CONTEXT_LENGTH" "HERMES_CHANNEL=$HERMES_CHANNEL" \
+    "HERMES_SUBAGENT_MODEL=$HERMES_SUBAGENT_MODEL" "HERMES_CONTEXT_LENGTH=$HERMES_CONTEXT_LENGTH" "HERMES_CHANNEL=$HERMES_CHANNEL" \
     "HERMES_COMMIT=$HERMES_COMMIT" "HERMES_INSTALLER_SHA256=$HERMES_INSTALLER_SHA256" \
     "HERMES_API_SERVER=$api_server" "HERMES_API_PORT=$HERMES_API_PORT" "HERMES_DASHBOARD=$HERMES_DASHBOARD" \
     "HERMES_API_MODEL_NAME=$HERMES_API_MODEL_NAME" "HONCHO_URL=${HONCHO_URL:-}" \

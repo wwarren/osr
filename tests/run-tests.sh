@@ -88,6 +88,7 @@ add_suite bridge  pytest "${ROOT}/targets/llamacpp/test_bridge.py" "$BRIDGE_PYTH
 add_suite llamacpp-dashboard pytest "${ROOT}/targets/llamacpp/test_dashboard.py" "$BRIDGE_PYTHON"
 add_suite airllm  pytest "${ROOT}/targets/airllm/test_server.py"   "$BRIDGE_PYTHON"
 add_suite router  pytest "${HERE}/test_router.py"                  "$ROUTER_PYTHON"
+add_suite subagent-spread pytest "${HERE}/test_subagent_spread.py"  "$ROUTER_PYTHON"
 add_suite monitor pytest "${HERE}/test_monitor.py"                 "$ROUTER_PYTHON"
 add_suite temperature-exporter python "${HERE}/test_temperature_exporter.py" python3
 # Standard-library unittest scripts: no venv needed.

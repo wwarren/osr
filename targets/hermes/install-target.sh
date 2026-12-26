@@ -76,6 +76,11 @@ Environment:
                                (default: router-api-key next to this script;
                                absent: keep the key already configured)
   HERMES_MODEL=auto            a model ID from the router's /v1/models
+  HERMES_SUBAGENT_MODEL=subagent
+                               the model of sub-tasks: subagent (OSR sends each
+                               to the least busy capable server), inherit (the
+                               parent's model), or a model ID. A sub-task model
+                               you set in Hermes yourself is kept
   HERMES_CONTEXT_LENGTH=auto   auto: Hermes takes each model's window from the
                                dispatcher's /v1/models, which reports what its
                                server serves (from the router's discovery; a
@@ -115,11 +120,23 @@ context_label() {
   else echo "$HERMES_CONTEXT_LENGTH"; fi
 }
 
+# subagent_limit MAX < MODELS JSON: how many sub-tasks to run at once, the slots
+# of the servers behind "subagent" (2 to MAX). Fails when it is not offered.
+subagent_limit() {
+  python3 -c 'import json, sys
+for m in json.load(sys.stdin).get("data") or []:
+    if isinstance(m, dict) and m.get("id") == "subagent":
+        slots = m.get("slots")
+        print(min(int(sys.argv[1]), max(2, slots if isinstance(slots, int) else 1)))
+        sys.exit(0)
+sys.exit(1)' "$1"
+}
 # settings_record: the settings this installation runs with. The router key
 # is recorded only as a hash, so rotating it is a change.
 settings_record() {
   printf 'ROUTER_URL=%s\n' "$ROUTER_URL"
   printf 'HERMES_MODEL=%s\n' "$HERMES_MODEL"
+  printf 'HERMES_SUBAGENT_MODEL=%s\nSUBAGENT_OFFERED=true\n' "$HERMES_SUBAGENT_MODEL"
   printf 'HERMES_CONTEXT_LENGTH=%s\n' "$HERMES_CONTEXT_LENGTH"
   printf 'HERMES_CHANNEL=%s\n' "$HERMES_CHANNEL"
   printf 'HERMES_COMMIT=%s\n' "$HERMES_COMMIT"
@@ -254,6 +271,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROUTER_URL=${ROUTER_URL:-}
 ROUTER_API_KEY_FILE=${ROUTER_API_KEY_FILE:-$source_dir/router-api-key}
 HERMES_MODEL=${HERMES_MODEL:-auto}
+HERMES_SUBAGENT_MODEL=${HERMES_SUBAGENT_MODEL:-subagent}
 HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-auto}
 HERMES_CHANNEL=${HERMES_CHANNEL:-stable}
 HERMES_COMMIT=${HERMES_COMMIT:-}
@@ -312,6 +330,7 @@ fi
 OPEN_TERMINAL_URL=${OPEN_TERMINAL_URL%/}
 ROUTER_URL=${ROUTER_URL%/}
 [[ $HERMES_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid HERMES_MODEL.'
+[[ $HERMES_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid HERMES_SUBAGENT_MODEL.'
 [[ $HERMES_CONTEXT_LENGTH == auto ]] ||
   { [[ $HERMES_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]] && (( HERMES_CONTEXT_LENGTH >= MIN_CONTEXT )); } ||
   die "HERMES_CONTEXT_LENGTH must be auto or at least $MIN_CONTEXT: Hermes needs 64K context for agent work with tools. The model's host must serve that much too."
@@ -351,6 +370,7 @@ if (( dry_run )); then
     "$HERMES_USER" "$INSTALL_URL" "$HERMES_CHANNEL" "${HERMES_COMMIT:+ --commit $HERMES_COMMIT}"
   printf '+ configure provider=custom:osr (api %s/v1), model=%s, context_length=%s, api_key=<local placeholder>\n' \
     "$DIRECT_URL" "$HERMES_MODEL" "$(context_label)"
+  printf '+ configure sub-tasks (delegation.model): %s\n' "$HERMES_SUBAGENT_MODEL"
   printf '+ configure direct providers custom:<target> (api %s/t/<target>/v1) for: %s\n' \
     "$DIRECT_URL" "$(target_names "$targets_source" | paste -sd' ' - | sed 's/^$/none/')"
   printf '+ install %s, start %s, discover models via router and dispatch inference directly\n' \
@@ -707,7 +727,7 @@ backup=$stage/backup
 install -d -m 0700 "$backup"
 owned_files=("$HERMES_HOME/config.yaml" "$HERMES_HOME/.env" "$UNIT_DIR/$UNIT" \
             "$UNIT_DIR/$DIRECT_UNIT" "$UNIT_DIR/$DASHBOARD_UNIT" "$DIRECT_LIB" "$HERMES_ETC/backend-keys" "$HERMES_ETC/settings" "$HERMES_ETC/targets" \
-            "$HERMES_HOME/honcho.json")
+            "$HERMES_ETC/subagents" "$HERMES_HOME/honcho.json")
 [[ $honcho_key_owned == false ]] || owned_files+=("$HONCHO_API_KEY_FILE")
 [[ $ot_key_owned == false ]] || owned_files+=("$OPEN_TERMINAL_KEY_FILE")
 for file in "${owned_files[@]}"; do
@@ -959,6 +979,52 @@ if [[ $HERMES_SKIP_CHAT_PROBE != true ]]; then
     exit 1
   fi
 fi
+
+# Sub-tasks (delegate_task). Only values this target wrote are changed: what it
+# last wrote is in $HERMES_ETC/subagents.
+hermes_value() {
+  run_hermes config get "$1" --json 2>/dev/null | tail -n 1 | sed 's/^"\(.*\)"$/\1/; s/^null$//' || true
+}
+configure_subagents() {
+  local wanted=$HERMES_SUBAGENT_MODEL limit='' current prev_model prev_limit
+  prev_model=$(env_file_get "$HERMES_ETC/subagents" MODEL 2>/dev/null || true)
+  prev_limit=$(env_file_get "$HERMES_ETC/subagents" LIMIT 2>/dev/null || true)
+  api "$DIRECT_URL/v1/models" /dev/null > /dev/null
+  if [[ $wanted == subagent ]] && ! limit=$(subagent_limit 8 < "$stage/response"); then
+    note "The router does not offer 'subagent' yet (update it, or give it a tool-capable model): sub-tasks keep the parent's model. A rerun tries again."
+    sed -i 's/^SUBAGENT_OFFERED=.*/SUBAGENT_OFFERED=false/' "$HERMES_ETC/settings"
+    wanted=inherit
+  elif [[ $wanted != inherit && $wanted != subagent ]] && ! models_has "$wanted" < "$stage/response"; then
+    note "HERMES_SUBAGENT_MODEL '$wanted' is not a model the local dispatcher offers."
+    return 1
+  fi
+  current=$(hermes_value delegation.model)
+  if [[ -n $current && $current != "$prev_model" ]]; then
+    note "Kept Hermes's own delegation.model ($current). To use OSR's: hermes config unset delegation.model, then rerun."
+    rm -f -- "$HERMES_ETC/subagents"
+    return 0
+  fi
+  if [[ $wanted == inherit ]]; then
+    [[ -n $prev_model ]] || return 0
+    run_hermes config unset delegation.model
+    run_hermes config unset delegation.provider || true
+  else
+    run_hermes config set delegation.provider custom:osr
+    run_hermes config set delegation.model "$wanted"
+  fi
+  # Hermes refuses a batch larger than its limit, and the model then splits it.
+  # Its default (10; 3 before) counts as unset.
+  current=$(hermes_value delegation.max_concurrent_children)
+  case $current in
+    ''|3|10|"$prev_limit")
+      if [[ -n $limit ]]; then run_hermes config set delegation.max_concurrent_children "$limit"
+      elif [[ -n $prev_limit ]]; then run_hermes config unset delegation.max_concurrent_children || true; fi ;;
+    *) limit='' ;;
+  esac
+  if [[ $wanted == inherit ]]; then rm -f -- "$HERMES_ETC/subagents"
+  else printf 'MODEL=%s\nLIMIT=%s\n' "$wanted" "$limit" > "$HERMES_ETC/subagents"; fi
+}
+configure_subagents
 
 # The older dashboard goes first when it is not wanted: the Webapp takes its port.
 if [[ $dashboard_server != dashboard && -f $UNIT_DIR/$DASHBOARD_UNIT ]]; then

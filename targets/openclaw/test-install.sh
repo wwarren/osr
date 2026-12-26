@@ -165,7 +165,7 @@ pass 'providers: osr first lists auto, each target its own server, a server that
 
 # settings_record reads these globals.
 # shellcheck disable=SC2034
-ROUTER_URL=http://r:8000 OPENCLAW_MODEL=auto OPENCLAW_CONTEXT_LENGTH=65536 OPENCLAW_MAX_TOKENS=8192 OPENCLAW_VERSION=latest
+ROUTER_URL=http://r:8000 OPENCLAW_MODEL=auto OPENCLAW_CONTEXT_LENGTH=65536 OPENCLAW_MAX_TOKENS=8192 OPENCLAW_VERSION=latest OPENCLAW_SUBAGENT_MODEL=subagent subagent_offered=true
 # shellcheck disable=SC2034
 OPENCLAW_NODE_VERSION=24 NVM_VERSION=v0.42.0 OPENCLAW_API=true OPENCLAW_PORT=18789 OPENCLAW_DASHBOARD=true origins='[]'
 # shellcheck disable=SC2034
@@ -309,6 +309,10 @@ case $1 in
       echo 'Gateway owning the state could not complete config.get: Gateway not reachable (ECONNREFUSED)' >&2; exit 1
     fi
     case $2 in
+      get)
+        value=$(sed -n "s|^$3=||p" "$cfg")
+        [[ -n $value ]] || { echo '{ "ok": false, "error": { "message": "Config path is valid but unset" } }'; exit 1; }
+        if [[ $value =~ ^[0-9]+$ ]]; then echo "$value"; else printf '"%s"\n' "$value"; fi ;;
       validate) exit "${FAKE_VALIDATE_RC:-0}" ;;
       unset)
         grep -q -e "^$3=" -e "^$3\." "$cfg" || exit 1
@@ -425,8 +429,8 @@ if url.startswith("http://127.0.0.1:8765"):
     path = url[len("http://127.0.0.1:8765"):]
     if path == "/healthz": reply(200, {"status": "ok"})
     if path == "/v1/models":
-        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b").split(",")
-        reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
+        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b,subagent").split(",")
+        reply(200, {"object": "list", "data": [dict({"id": m}, **({"slots": 3} if m == "subagent" else {})) for m in ids]})
     if path.startswith("/t/") and path.endswith("/v1/models"):
         name = path.split("/")[2]
         if name in os.environ.get("FAKE_TARGET_DOWN", "").split(","):
@@ -524,7 +528,7 @@ python3 - "$(kv models.providers.osr "$config")" <<'PY' || fail "osr provider: $
 import json, sys
 p = json.loads(sys.argv[1])
 assert p["baseUrl"] == "http://127.0.0.1:8765/v1" and p["apiKey"] == "no-key" and p["api"] == "openai-completions"
-assert [m["id"] for m in p["models"]] == ["auto", "fast", "qwen3:32b"]
+assert [m["id"] for m in p["models"]] == ["auto", "fast", "qwen3:32b", "subagent"]
 assert all(m["contextWindow"] == 65536 and m["maxTokens"] == 8192 for m in p["models"])
 PY
 grep -q '^openclaw config set models.providers.osr .* --strict-json --replace$' "$log" || fail 'providers are not replaced as a whole'
@@ -560,7 +564,7 @@ pass 'an unchanged, healthy installation is left alone'
 
 # 4. A new model in the pool: the provider follows, nothing is reinstalled.
 : > "$log"
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b) || fail "new model: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
 [[ $out != *'nothing to do'* ]] || fail 'a new pool model was not picked up'
 [[ $(kv models.providers.osr "$config") == *'"gemma4:27b"'* ]] || fail 'the new model is not in provider osr'
 grep -qE '^(nvm|npm)' "$log" && fail 'a model change reinstalled Node or OpenClaw'
@@ -570,7 +574,7 @@ pass 'a model added to the pool is added to provider osr on rerun, without reins
 old_api_key=$(< "$etc/api-key")
 router_key=sk-router-rotated-999999
 push_key
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b) || fail "rotation: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
 [[ $(kv ROUTER_API_KEY "$etc/router.env") == "$router_key" ]] || fail 'the rotated key was not applied'
 [[ $(< "$etc/api-key") == "$old_api_key" ]] || fail 'the Gateway token changed on a router key rotation'
 grep -qE '^(nvm-install|npm)' "$log" && fail 'a key rotation reinstalled OpenClaw'
@@ -849,5 +853,28 @@ grep -q '^OSR_OPEN_TERMINAL_KEY=' "$env_file" && fail 'OPEN_TERMINAL_URL= left t
 out=$(guest) || fail "rerun without Open Terminal: $out"
 grep -q 'mcp.servers.open-terminal' "$log" && fail 'a run that never had Open Terminal touched the MCP config'
 pass 'Open Terminal: MCP server with the key only in .env, checked from the CT; OPEN_TERMINAL_URL= removes it'
+
+# Sub-tasks: OSR's "subagent", unless the operator chose a model in OpenClaw.
+sub=agents.defaults.subagents
+[[ $(kv $sub.model "$config") == osr/subagent && $(kv $sub.maxConcurrent "$config") == 3 ]] ||
+  fail "sub-tasks by default: $(grep subagents "$config")"
+out=$(guest OPENCLAW_SUBAGENT_MODEL=qwen3:32b) || fail "a named sub-task model: $out"
+[[ $(kv $sub.model "$config") == osr/qwen3:32b ]] || fail 'the named sub-task model is not set'
+grep -q "^$sub.maxConcurrent=" "$config" && fail 'the limit of "subagent" outlived it'
+out=$(guest OPENCLAW_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-task model was accepted'
+[[ $(kv $sub.model "$config") == osr/qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
+out=$(guest OPENCLAW_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
+grep -q "^$sub" "$config" && fail 'inherit left a sub-task setting'
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b) || fail "a router without the alias: $out"
+[[ $out == *"does not offer 'subagent' yet"* ]] || fail "no word about the missing alias: $out"
+grep -q "^$sub" "$config" && fail 'a missing alias was configured'
+out=$(guest) || fail "after the router update: $out"
+[[ $(kv $sub.model "$config") == osr/subagent ]] || fail 'the alias was not picked up once offered'
+out=$(guest) || fail "sub-tasks unchanged: $out"
+[[ $out == *'nothing to do'* ]] || fail 'an unchanged sub-task setting did work'
+sed -i "s|^$sub.model=.*|$sub.model=cloud/my-own|" "$config"
+out=$(guest OPENCLAW_SUBAGENT_MODEL=inherit) || fail "own sub-task model: $out"
+[[ $out == *"Kept OpenClaw's own"* && $(kv $sub.model "$config") == cloud/my-own ]] || fail "the operator's sub-task model was changed"
+pass 'sub-tasks: "subagent" with a limit from the slots; a name, inherit, an older router and an own setting'
 
 printf '%s install cases passed. No system files, packages or services were touched.\n' "$passed"

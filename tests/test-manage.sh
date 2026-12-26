@@ -2425,6 +2425,29 @@ kv_set "$ENV_FILE" FREELLMAPI_MODELS 'everything'
 assert_contains "validate_config refuses an unknown list mode" 'FREELLMAPI_MODELS must be' "$(validate_config)"
 reset_repo
 
+describe cmd_set_slots
+reset_repo
+first="$(get_servers | sed -n 1p)"; second="$(get_servers | sed -n 2p)"
+cmd_set_slots "$first" 4 >/dev/null 2>&1
+cmd_set_slots "$second" 2 >/dev/null 2>&1
+cmd_set_slots "$first" 3 >/dev/null 2>&1
+assert_eq "each server is kept once, with its last number" "${second}=2,${first}=3" "$(env_get MODEL_SERVER_SLOTS)"
+assert_file_contains "in the committed env file" 'MODEL_SERVER_SLOTS=' "$ENV_FILE"
+assert_eq "the configuration still validates" "" "$(validate_config)"
+assert_fail "zero is refused" cmd_set_slots "$first" 0
+assert_fail "a word is refused" cmd_set_slots "$first" many
+assert_fail "a number is required" cmd_set_slots "$first"
+assert_fail "an unknown server is refused" cmd_set_slots http://10.99.99.99:11434 2
+cmd_set_slots "$first" --off >/dev/null 2>&1
+assert_eq "--off forgets one server" "${second}=2" "$(env_get MODEL_SERVER_SLOTS)"
+
+describe slots_without
+assert_eq "the others are kept" "${second}=2" "$(slots_without "$first")"
+assert_eq "a removed server's number goes" "" "$(slots_without "$second")"
+kv_set "$ENV_FILE" MODEL_SERVER_SLOTS 'http://10.0.0.1:11434=lots'
+assert_contains "validate_config refuses a bad number" 'MODEL_SERVER_SLOTS' "$(validate_config)"
+reset_repo
+
 describe cmd_set_comfyui
 reset_repo
 yaml_before="$(cat "$LITELLM_YAML")"
@@ -2605,7 +2628,7 @@ assert_ok "returns immediately when the config is local" ensure_config_or_forwar
 
 describe command_writes
 for c in add remove set-tier set-model set-server-model add-model remove-model set-keepalive apply commit \
-         set-token set-api-key set-cloud-key set-cloud-models set-freellmapi set-comfyui add-comfyui \
+         set-token set-api-key set-cloud-key set-cloud-models set-freellmapi set-comfyui add-comfyui set-slots \
          set-lmstudio-token set-strata-token set-webhook set-webui-version; do
   assert_ok "${c} takes the lock" command_writes "$c"
 done

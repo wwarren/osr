@@ -112,6 +112,7 @@ the same agent).
 | Setting | Default | Meaning |
 |---|---|---|
 | `OPENCLAW_MODEL` | `auto` | `auto` is recommended, also over a recorded model on `--reconfigure`. Default model `osr/<this>`: `auto`, a tier or a router model; `auto` ranks and pins tasks as for Hermes |
+| `OPENCLAW_SUBAGENT_MODEL` | `subagent` | The model of sub-tasks. `subagent`: OSR sends each to the least busy capable server ([how](../../ROUTING.md#sub-tasks-of-agents)). `inherit`: the parent's model. Or a model ID. Sets `agents.defaults.subagents.model`, and `maxConcurrent` to the servers' slots (2 to 5); values you set in OpenClaw yourself are kept |
 | `OPENCLAW_CONTEXT_LENGTH` | `auto` | `auto`: each provider model's `contextWindow` is what its server serves (65536 where unreported); a model must serve 32768. A number (≥ 32768) pins every model's `contextWindow` |
 | `OPENCLAW_MAX_TOKENS` | `8192` | `maxTokens` per model, at most half the context |
 | `OPENCLAW_VERSION` | `latest` | npm dist-tag or exact release (enforced on every run; the installed one is reported) |

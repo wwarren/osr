@@ -386,7 +386,8 @@ def create_app(config=None, transport=None):
         data = await metadata()
         size = data.get("size") or (await model_meta()).get("size") or 0
         return {"models": [dict(data, digest="", size=size, size_vram=size,
-                                expires_at="2999-12-31T23:59:59Z")]}
+                                expires_at="2999-12-31T23:59:59Z",
+                                parallel_slots=max(1, cfg().parallel_slots))]}
 
     @app.post("/api/show")
     async def show(request: Request):

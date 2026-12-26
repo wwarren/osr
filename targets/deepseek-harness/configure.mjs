@@ -34,6 +34,9 @@ Options:
                         tool-capable model it may route to)
   --print-context       Print the context window (resolving auto) and exit
   --print-models        Print the overlay's model list (YAML) and exit
+  --subagent-model ID   Model of sub-tasks: subagent (OSR sends each to the least
+                        busy capable server; the default), inherit (the
+                        parent's model) or a model ID
   --max-tokens N        Maximum output tokens (default: 8192)
   --api-key-env NAME    Environment variable holding the router key (default: OSR_API_KEY)
   --honcho-mcp-url URL  Honcho MCP endpoint (http(s)://host:port/mcp); adds Honcho memory
@@ -68,6 +71,7 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function parseArgs(argv) {
   const options = {
+    subagentModel: 'subagent',
     contextWindow: 32768, maxTokens: 8192, apiKeyEnv: 'OSR_API_KEY', force: false,
     honchoKeyEnv: 'HONCHO_API_KEY', honchoWorkspace: 'osr', honchoPeer: 'deepseek-harness',
     userPeer: 'user', skipHonchoCheck: false,
@@ -76,6 +80,7 @@ export function parseArgs(argv) {
   const names = new Map([
     ['--router-url', 'routerUrl'], ['--model', 'model'], ['--output', 'output'],
     ['--context-window', 'contextWindow'], ['--max-tokens', 'maxTokens'],
+    ['--subagent-model', 'subagentModel'],
     ['--api-key-env', 'apiKeyEnv'], ['--honcho-mcp-url', 'honchoMcpUrl'],
     ['--honcho-key-env', 'honchoKeyEnv'], ['--honcho-workspace', 'honchoWorkspace'],
     ['--honcho-peer', 'honchoPeer'], ['--user-peer', 'userPeer'], ['--instructions', 'instructions'],
@@ -119,6 +124,7 @@ export function parseArgs(argv) {
     if (!ID.test(options[key])) throw new Error(`${key} must be 1-100 letters, digits, _ or -`);
   }
   if (!options.model.trim() || options.model !== options.model.trim()) throw new Error('Invalid model ID');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/+-]*$/.test(options.subagentModel)) throw new Error('Invalid subagent model ID');
   let url;
   try { url = new URL(options.routerUrl); } catch { throw new Error('router-url must be an HTTP(S) URL'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
@@ -202,6 +208,12 @@ export function modelList(models, inventory, options) {
   const seen = new Set([options.model]);
   const known = Array.isArray(inventory?.models) ? inventory.models.filter(Boolean) : [];
   const min = options.honchoMcpUrl ? HONCHO_MIN_CONTEXT : MIN_LISTED_CONTEXT;
+  const pool = subagentPool(inventory);
+  if (pool && !seen.has('subagent')) {
+    seen.add('subagent');
+    if (pool.window < min) skipped.push('subagent');
+    else list.push({ id: 'subagent', contextWindow: pool.window, maxTokens: Math.min(options.maxTokens, Math.floor(pool.window / 2)) });
+  }
   for (const item of Array.isArray(models?.data) ? models.data : []) {
     const id = item?.id;
     if (typeof id !== 'string' || !id.trim() || id !== id.trim() || seen.has(id)) continue;
@@ -216,6 +228,19 @@ export function modelList(models, inventory, options) {
     list.push({ id, contextWindow: window, maxTokens: Math.min(options.maxTokens, Math.floor(window / 2)) });
   }
   return { list, skipped };
+}
+
+// subagentPool: what is behind OSR's "subagent" alias, which the router names
+// in its inventory and not in /v1/models: the window a sub-task can count on
+// and how many run at once (2 to 8). null when the router does not offer it.
+export function subagentPool(inventory) {
+  const names = new Set(inventory?.subagents?.enabled ? inventory.subagents.models : []);
+  const entries = (Array.isArray(inventory?.models) ? inventory.models : [])
+    .filter(entry => entry && !entry.is_embedding && entry.tools !== false && names.has(entry.name));
+  if (!entries.length) return null;
+  const slots = [...new Set(entries.map(entry => entry.server))]
+    .reduce((sum, server) => sum + (inventory.slots?.[server] ?? 1), 0);
+  return { window: servedContext({ models: entries }, 'subagent', false), limit: Math.min(8, Math.max(2, slots)) };
 }
 
 // modelsYaml: the provider's models: entries, exactly as the overlay writes
@@ -385,6 +410,21 @@ ${modelsYaml(options.models ?? [{ id: options.model, contextWindow: options.cont
     provider: osr
     model: ${q(options.model)}
 `;
+  if (options.subagentRoute) {
+    // The web profile's default for sub-tasks. (The acp profile has no such
+    // entry and says so; install-target.sh sets its delegation tool instead.)
+    // subagent_fork keeps the parent's model, and with it the prompt cache.
+    text += `- id: subagent-model-selection-settings
+  config:
+    defaultModel:
+      provider: osr
+      model: ${q(options.subagentRoute)}
+`;
+    if (options.subagentLimit) text += `- id: subagent
+  config:
+    maxActiveSubagents: ${options.subagentLimit}
+`;
+  }
   if (options.honchoMcpUrl) {
     // The loader evaluates the !!js header when it activates the entry, from
     // the service environment. (0.2.1 sent ${credential:...} literally.)
@@ -486,6 +526,14 @@ async function main() {
   const exact = validateModel(models, inventory, options.model, options.contextWindow);
   const { list, skipped } = modelList(models, inventory, options);
   options.models = list;
+  if (options.subagentModel !== 'inherit') {
+    if (list.some(model => model.id === options.subagentModel)) {
+      options.subagentRoute = options.subagentModel;
+      if (options.subagentModel === 'subagent') options.subagentLimit = subagentPool(inventory)?.limit;
+    } else if (options.subagentModel === 'subagent') {
+      process.stdout.write("OSR does not offer 'subagent' yet (update the router, or give it a tool-capable model): sub-tasks keep the parent's model.\n");
+    } else throw new Error(`Subagent model ${JSON.stringify(options.subagentModel)} is not offered by OSR with tool support`);
+  }
   if (options.honchoMcpUrl) {
     const key = process.env[options.honchoKeyEnv];
     if (!key) throw new Error(`Set ${options.honchoKeyEnv} with --honcho-mcp-url`);

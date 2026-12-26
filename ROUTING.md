@@ -52,6 +52,55 @@ non-loopback address the router logs a warning. For an older install run
 `manage-model-servers set-api-key --apply` and paste the key into Open WebUI
 **Admin Settings > Connections > OpenAI**.
 
+## Sub-tasks of agents
+
+When an agent hands out sub-tasks, they used to run on the parent's model, one
+behind the other. Hermes, OpenClaw, OpenCode and DeepSeek Harness now ask for
+the model `subagent` instead, and the router sends each sub-task to the least
+busy server with a capable model:
+
+1. The smallest share of its slots in use. A model that must be loaded first
+   counts as one request busier, and one that would push out a loaded model is
+   used only when nothing else is left.
+2. A server no conversation used in the last `protect_seconds`, then the one
+   unused longest. The parent's own server therefore comes last, so its prompt
+   cache survives.
+3. The better model for the work.
+
+This is the opposite of `auto`, where the best model wins and load only breaks
+near-ties. A sub-task keeps its server until it ends. `[subagents]` in
+`router.ini` sets which models take part: by default every tool-capable one of
+20B or more, and all models of the `large` and `xlarge` tiers.
+
+**Slots** are the requests a server runs at once. LM Studio and the llama.cpp
+bridge report theirs; for other servers the installer registers a target's
+`*_PARALLEL`, and `manage-model-servers set-slots <server> <n> --apply` sets it
+by hand. Unknown counts as 1.
+
+**Load.** The agents' dispatchers call the model servers themselves, so they
+report what they have in flight to the router (`POST /routing/leases`) and ask
+it for a server (`POST /routing/place`), which counts it as taken in the same
+step. `/routing/inventory` shows `load` and `slots` per server. A dispatcher
+that stops reporting is forgotten after 90 s. If the router does not answer,
+dispatchers use its last inventory and their own count. What other clients
+send a server directly is still not seen.
+
+Set an agent's `*_SUBAGENT_MODEL` to `inherit` for the parent's model, or to a
+model name, and reconfigure it (`provision-lxc.sh --reconfigure`). `subagent`
+is offered to agents only; Open WebUI's model list leaves it out.
+
+```bash
+curl -s -H "Authorization: Bearer $ROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"subagent","prompt":"read the logs"}' http://<ct-ip>:8000/routing/explain   # who is next
+```
+
+To see what it gains on your servers, time the same batch both ways while they
+are otherwise idle (the key is in a file, or in `ROUTER_API_KEY`):
+
+```bash
+python3 tools/compare-subagents.py --url http://<ct-ip>:8000 --key-file key.txt
+```
+
 ## Request IDs and metrics
 
 **Request IDs.** Every answer carries `X-Router-Request-ID`. It is the
@@ -68,7 +117,7 @@ journalctl -u osr-router | grep -F '[4c1f0e6a9b2d7730]'   # the decision and eve
 **Metrics.** `GET /metrics` serves Prometheus text format. Like every path but
 `/healthz` it needs the router key, because the labels name your servers and
 models. The values start at zero with each router start and count only what
-goes through the router (not what agents send a server directly).
+goes through the router (`osr_agent_requests` alone covers what agents send a server directly).
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -77,6 +126,7 @@ goes through the router (not what agents send a server directly).
 | `osr_response_start_seconds` | `mode`, `model`, `server` | Histogram: chat requests answered below 400, from arrival until the response headers went out |
 | `osr_request_duration_seconds` | `mode`, `model`, `server` | Histogram: the same requests, until the last byte of the body |
 | `osr_in_flight_requests`, `osr_server_up`, `osr_server_models` | `server` (`osr_server_up` also `kind`) | Per model server: the router's requests in flight, up (1) or down (0), models listed |
+| `osr_agent_requests`, `osr_server_slots` | `server` | Per model server: requests the agents' dispatchers report in flight, and requests it runs at once |
 | `osr_inventory_age_seconds`, `osr_remembered_conversations`, `osr_start_time_seconds` | — | Seconds since the last discovery poll, conversations with a remembered server, start time |
 
 ```yaml

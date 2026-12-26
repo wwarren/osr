@@ -40,7 +40,9 @@ Required: ROUTER (or the prompt); for a new CT also TEMPLATE (Debian
 Interactive runs list downloaded templates and eligible rootdir storage when
 those values are unset. CT_ID is the OpenClaw CT, separate from the existing
 router CT ID or IP address.
-OpenClaw: OPENCLAW_MODEL=auto, OPENCLAW_CONTEXT_LENGTH=auto (each model's window
+OpenClaw: OPENCLAW_SUBAGENT_MODEL=subagent (the model of sub-tasks: OSR sends
+          each to the least busy capable server; inherit: the parent's
+          model; or a model ID), OPENCLAW_MODEL=auto, OPENCLAW_CONTEXT_LENGTH=auto (each model's window
           as its server serves it, from the router's discovery, applied on each
           run; or a number >=32768 the model's host must serve), OPENCLAW_MAX_TOKENS=8192,
           OPENCLAW_VERSION=latest (npm version or dist-tag),
@@ -426,6 +428,7 @@ OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
 TASK_MODEL=${TASK_MODEL-fast}
 OPENCLAW_MODEL=${OPENCLAW_MODEL:-}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-}
+OPENCLAW_SUBAGENT_MODEL=${OPENCLAW_SUBAGENT_MODEL:-}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-}
 OPENCLAW_VERSION=${OPENCLAW_VERSION:-latest}
 OPENCLAW_NODE_VERSION=${OPENCLAW_NODE_VERSION:-24}
@@ -585,6 +588,8 @@ fi
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCLAW_MODEL=${OPENCLAW_MODEL:-auto}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-auto}
+# The model of sub-tasks: as recorded, else OSR's "subagent".
+OPENCLAW_SUBAGENT_MODEL=${OPENCLAW_SUBAGENT_MODEL:-$(recorded_or OPENCLAW_SUBAGENT_MODEL subagent)}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-8192}
 OPENCLAW_DASHBOARD=${OPENCLAW_DASHBOARD:-true}
 for name in CORES MEMORY_MB ROOTFS_GB OPENCLAW_PORT; do positive "$name" "${!name}"; done
@@ -617,6 +622,7 @@ if [[ -n $ROUTER_URL ]]; then
   ROUTER_URL=${ROUTER_URL%/}
 fi
 [[ $OPENCLAW_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCLAW_MODEL.'
+[[ $OPENCLAW_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCLAW_SUBAGENT_MODEL.'
 valid_context "$OPENCLAW_CONTEXT_LENGTH" ||
   die 'OPENCLAW_CONTEXT_LENGTH must be auto or at least 32768 (OpenClaw needs room for its prompt, tools and history).'
 [[ $OPENCLAW_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCLAW_MAX_TOKENS >= 256 && OPENCLAW_MAX_TOKENS * 2 <= $(context_floor) )) ||
@@ -913,6 +919,7 @@ else
 fi
 if [[ $mode != integrate ]]; then
   pve_row 'Model' "$OPENCLAW_MODEL (context $OPENCLAW_CONTEXT_LENGTH, replies up to $OPENCLAW_MAX_TOKENS tokens)"
+  pve_row 'Sub-tasks' "$OPENCLAW_SUBAGENT_MODEL"
   pve_row 'OpenClaw release' "$OPENCLAW_VERSION (Node.js $OPENCLAW_NODE_VERSION)"
   pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] && printf 'offered as openclaw' || printf 'not offered')"
   pve_row 'Control UI' "$( [[ $OPENCLAW_DASHBOARD == true ]] && printf 'on (port %s)' "$OPENCLAW_PORT" || printf 'off')"
@@ -1022,7 +1029,7 @@ fi
 
 if [[ $mode != integrate ]]; then
   guest_env=("ROUTER_URL=$ROUTER_URL" "OPENCLAW_MODEL=$OPENCLAW_MODEL"
-    "OPENCLAW_CONTEXT_LENGTH=$OPENCLAW_CONTEXT_LENGTH" "OPENCLAW_MAX_TOKENS=$OPENCLAW_MAX_TOKENS"
+    "OPENCLAW_SUBAGENT_MODEL=$OPENCLAW_SUBAGENT_MODEL" "OPENCLAW_CONTEXT_LENGTH=$OPENCLAW_CONTEXT_LENGTH" "OPENCLAW_MAX_TOKENS=$OPENCLAW_MAX_TOKENS"
     "OPENCLAW_VERSION=$OPENCLAW_VERSION" "OPENCLAW_NODE_VERSION=$OPENCLAW_NODE_VERSION"
     "NVM_VERSION=$NVM_VERSION" "OPENCLAW_API=$OPENWEBUI" "OPENCLAW_PORT=$OPENCLAW_PORT"
     "OPENCLAW_DASHBOARD=$OPENCLAW_DASHBOARD")

@@ -254,7 +254,7 @@ pass 'the Honcho plugin config: this CT'"'"'s key, URL and workspace; a host key
 
 # settings_record reads these globals.
 # shellcheck disable=SC2034
-ROUTER_URL=http://r:8000 OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=65536 OPENCODE_MAX_TOKENS=8192 OPENCODE_VERSION=2.6.6
+ROUTER_URL=http://r:8000 OPENCODE_MODEL=auto OPENCODE_CONTEXT_LENGTH=65536 OPENCODE_MAX_TOKENS=8192 OPENCODE_VERSION=2.6.6 OPENCODE_SUBAGENT_MODEL=subagent subagent_offered=true
 # shellcheck disable=SC2034
 release_name=2.6.6-linux-x64 OPENCODE_PORT=4096 OPENCODE_WEB=true OPENCODE_FREE_MODELS=false HONCHO_PLUGIN_VERSION=0.3.1
 # shellcheck disable=SC2034
@@ -459,7 +459,7 @@ if url.startswith("http://127.0.0.1:8765"):
     path = url[len("http://127.0.0.1:8765"):]
     if path == "/healthz": reply(200, {"status": "ok"})
     if path == "/v1/models":
-        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b").split(",")
+        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b,subagent").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
     if path.startswith("/t/") and path.endswith("/v1/models"):
         name = path.split("/")[2]
@@ -575,7 +575,7 @@ c = json.load(open(sys.argv[1]))
 assert c["model"] == "osr/auto" and c["update"] == "disable" and "plugins" not in c and "mcp" not in c
 osr = c["providers"]["osr"]
 assert osr["settings"] == {"baseURL": "http://127.0.0.1:8765/v1", "apiKey": "no-key"}
-assert list(osr["models"]) == ["auto", "fast", "qwen3:32b"]
+assert list(osr["models"]) == ["auto", "fast", "qwen3:32b", "subagent"]
 assert all(m["limit"] == {"context": 65536, "output": 8192} for m in osr["models"].values())
 PY
 [[ $(kv OPENCODE_PASSWORD "$env_file") == "$(< "$etc/password")" && $(wc -c < "$etc/password") -ge 64 ]] || fail 'server password'
@@ -610,12 +610,12 @@ pass 'an unchanged, healthy installation is left alone, without asking the npm r
 
 # 4. A new pool model, then a rotated router key: applied without a download.
 : > "$log"
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b) || fail "new model: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
 [[ $(jq_ "$config" providers.osr.models) == *'"gemma4:27b"'* ]] || fail 'the new model is not in provider osr'
 old_password=$(< "$etc/password")
 router_key=sk-router-rotated-999999
 push_key
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b) || fail "rotation: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
 [[ $(kv ROUTER_API_KEY "$etc/router.env") == "$router_key" && $(< "$etc/password") == "$old_password" ]] ||
   fail 'the rotated key was not applied, or the password changed'
 grep -q '\.tgz ' "$log" && fail 'a model change or key rotation downloaded OpenCode again'
@@ -881,5 +881,34 @@ out=$(guest OPENCODE_API=false) || fail "chat endpoint off rerun: $out"
 out=$(guest OPENCODE_API=true) || fail "chat endpoint on again: $out"
 [[ $(kv OPENCODE_API_KEY "$api_env") == "$api_key" ]] || fail 'the chat endpoint came back with another key'
 pass 'the chat endpoint: its own key, account and root-only environment, health-checked; rolled back on failure; off removes it but keeps the key'
+
+# Sub-tasks: OSR's "subagent" for both built-in subagents, unless the operator
+# chose a model in OpenCode.
+[[ $(jq_ "$config" agents) == '{"explore":{"model":"osr/subagent"},"general":{"model":"osr/subagent"}}' ]] ||
+  fail "sub-tasks by default: $(jq_ "$config" agents)"
+out=$(guest OPENCODE_SUBAGENT_MODEL=qwen3:32b) || fail "a named sub-task model: $out"
+[[ $(jq_ "$config" agents.general.model) == osr/qwen3:32b ]] || fail 'the named sub-task model is not set'
+out=$(guest OPENCODE_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-task model was accepted'
+[[ $(jq_ "$config" agents.general.model) == osr/qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
+out=$(guest OPENCODE_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
+[[ $(jq_ "$config" agents) == null ]] || fail 'inherit left a sub-task setting'
+out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b) || fail "a router without the alias: $out"
+[[ $out == *"does not offer 'subagent' yet"* && $(jq_ "$config" agents) == null ]] || fail "a missing alias: $out"
+out=$(guest) || fail "after the router update: $out"
+[[ $(jq_ "$config" agents.explore.model) == osr/subagent ]] || fail 'the alias was not picked up once offered'
+out=$(guest) || fail "sub-tasks unchanged: $out"
+[[ $out == *'nothing to do'* ]] || fail 'an unchanged sub-task setting did work'
+python3 - "$config" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+config["agents"]["general"] = {"model": "cloud/my-own"}
+config["agents"]["explore"]["steps"] = 9
+json.dump(config, open(sys.argv[1], "w"))
+PY
+out=$(guest OPENCODE_SUBAGENT_MODEL=inherit) || fail "own sub-task model: $out"
+[[ $out == *"Kept OpenCode's own agents.general.model"* &&
+   $(jq_ "$config" agents) == '{"explore":{"steps":9},"general":{"model":"cloud/my-own"}}' ]] ||
+  fail "the operator's agent settings were changed: $(jq_ "$config" agents)"
+pass 'sub-tasks: "subagent" for general and explore; a name, inherit, an older router and own settings'
 
 printf '%s install cases passed. No system files, packages or services were touched.\n' "$passed"

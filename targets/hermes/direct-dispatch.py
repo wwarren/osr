@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -37,6 +38,17 @@ KEY_NAMES = {
 PREFIXES = {kind: kind + "+" for kind in KEY_NAMES}
 MAX_BODY = 64 * 1024 * 1024
 TIER_ALIASES = frozenset(("fast", "medium", "large", "xlarge"))
+# The router's alias for an agent's sub-tasks: each goes to the least busy
+# capable server. Listed only when the router offers it (inventory "subagents").
+SUBAGENT_ALIAS = "subagent"
+# This CT calls the model servers itself, so the router learns of its load from
+# reports: the requests in flight, sent after every change and repeated this
+# often while there are any (the router forgets a silent CT after 90 s).
+REPORT_SECONDS = 30
+REPORT_TIMEOUT = 2
+# How long a server chosen for a request counts as taken before the request is
+# sent there. It normally follows at once.
+RESERVE_SECONDS = 15
 TOOL_REJECTION = re.compile(rb"(does not support tools|tool calling.{0,30}not supported|tools? not supported)", re.I)
 # A model server that cannot be reached is skipped for SKIP_SECONDS. A short
 # connect timeout finds it quickly: a firewall that drops the connection would
@@ -207,11 +219,31 @@ def uncertain_kindi_timeout(exc):
 
 class Candidates(list):
     """Entries to try, in order. pinned: only the replicas of the model a
-    task is pinned to; when they all fail, the caller asks again unpinned."""
+    task is pinned to; when they all fail, the caller asks again unpinned.
+    reservation: the id under which the first one counts as taken."""
     pinned = False
+    reservation = None
 
 
 LOADED_ORDER = {True: 0, None: 1, False: 2}
+
+
+class Slot:
+    """One client request, counted against the server it is on: move() when it
+    is sent (again on failover), release() when it is over."""
+
+    def __init__(self, dispatcher, alias=""):
+        self.dispatcher, self.alias, self.id = dispatcher, alias, None
+
+    def move(self, entry, reservation=None):
+        if self.id and reservation:
+            self.dispatcher.drop_reservation(reservation)   # already counted under its own id
+        self.id = self.dispatcher.count_request(self.id or reservation or uuid.uuid4().hex, entry, self.alias)
+
+    def release(self):
+        if self.id is not None:
+            self.dispatcher.uncount_request(self.id)
+            self.id = None
 
 
 class _SSEDone:
@@ -268,7 +300,126 @@ class Dispatcher:
         self._sessions = {}
         self._failed = {}
         self._kindi_draining = {}
+        self._rotation = {}
+        # Requests in flight from this CT: id -> {server, model, alias}, and
+        # servers chosen for requests about to be sent: id -> (server, time).
+        self._active = {}
+        self._reserved = {}
+        self._confirmed = []   # router reservations whose request is now in _active or over
+        self._reporter = None
+        self._report = threading.Event()
+        self.client_id = uuid.uuid4().hex
         self._lock = threading.Lock()
+
+    def count_request(self, request_id, entry, alias=""):
+        with self._lock:
+            if self._reserved.pop(request_id, None):
+                self._confirmed.append(request_id)
+            self._active[request_id] = {"server": entry["server"], "model": entry["name"], "alias": alias}
+            if self._reporter is None:
+                self._reporter = threading.Thread(target=self._report_loop, daemon=True)
+                self._reporter.start()
+        self._report.set()
+        return request_id
+
+    def drop_reservation(self, reservation):
+        with self._lock:
+            if self._reserved.pop(reservation, None):
+                self._confirmed.append(reservation)
+
+    def uncount_request(self, request_id):
+        with self._lock:
+            self._active.pop(request_id, None)
+        self._report.set()
+
+    def _router_places(self):
+        """Whether the router takes load reports and places requests (an older
+        one does neither; it is then used as before)."""
+        with self._lock:
+            return isinstance(self._inventory, dict) and self._inventory.get("leases") is True
+
+    def _report_loop(self):
+        """Tell the router what this CT has in flight. Every report is the whole
+        list, so a lost one or a restarted router is put right by the next.
+        In the background: no request ever waits for it."""
+        while True:
+            changed = self._report.wait(REPORT_SECONDS)
+            self._report.clear()
+            with self._lock:
+                active, confirmed = dict(self._active), self._confirmed
+                self._confirmed = []
+            if not (changed or active) or not self._router_places():
+                continue
+            try:
+                request_json(self.router_url + "/routing/leases", self.router_key,
+                             {"client": self.client_id, "leases": active, "confirmed": confirmed},
+                             timeout=REPORT_TIMEOUT)
+            except (http.client.HTTPException, OSError, ValueError) as exc:
+                LOG.debug("load report not taken by the router (%s)", exc)
+                if isinstance(exc, HTTPError):
+                    exc.close()
+                with self._lock:
+                    self._confirmed = (confirmed + self._confirmed)[-1000:]
+                time.sleep(REPORT_TIMEOUT)
+                self._report.set()
+
+    def server_share(self, server):
+        """How much of a server is taken: requests in flight for each one it
+        runs at once. The router's count is up to 5 s old and covers everyone;
+        this CT's own is exact. Call with the lock held."""
+        now = time.monotonic()
+        own = (sum(a["server"] == server for a in self._active.values())
+               + sum(s == server and now - at < RESERVE_SECONDS for s, at in self._reserved.values()))
+        data = self._inventory if isinstance(self._inventory, dict) else {}
+        load, slots = data.get("load"), data.get("slots")
+        seen = positive_int(load.get(server)) if isinstance(load, dict) else None
+        size = positive_int(slots.get(server)) if isinstance(slots, dict) else None
+        return max(own, seen or 0) / (size or 1)
+
+    def _reserve(self, server, reservation=None):
+        """Count a server as taken until its request is sent. Lock held."""
+        now = time.monotonic()
+        for key in [k for k, (_, at) in self._reserved.items() if now - at >= RESERVE_SECONDS]:
+            del self._reserved[key]
+        reservation = reservation or uuid.uuid4().hex
+        self._reserved[reservation] = (server, now)
+        return reservation
+
+    def _place(self, body, prefer_loaded=True):
+        """The router's ranking for a new task, with its first entry reserved
+        there in the same step, so tasks that start together do not all see the
+        same idle server. None when the router does not offer it or fails."""
+        if not self._router_places():
+            return None
+        now = time.monotonic()
+        with self._lock:
+            skip = [s for s, at in self._failed.items() if now - at < SKIP_SECONDS]
+        try:
+            placed = request_json(self.router_url + "/routing/place", self.router_key,
+                                  {"client": self.client_id, "id": uuid.uuid4().hex, "request": body,
+                                   "min_context": self.min_context, "skip_servers": skip,
+                                   "prefer_loaded": prefer_loaded})
+            if isinstance(placed, dict) and isinstance(placed.get("candidates"), list):
+                return placed
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            LOG.warning("the router did not place the request (%s); asking for its ranking only", exc)
+            if isinstance(exc, HTTPError):
+                exc.close()
+        return None
+
+    def _replicas(self, name, matches):
+        """The servers of one named model: the least busy first, counting one
+        that must load the model as one request busier; equals in turn."""
+        placed = self._place({"model": name}) if len(self._live(matches)) > 1 else None
+        with self._lock:
+            turn = self._rotation[name] = self._rotation.get(name, -1) + 1
+            matches = matches[turn % len(matches):] + matches[:turn % len(matches)]
+            rank = {c.get("server"): i for i, c in enumerate((placed or {}).get("candidates") or [])}
+            matches.sort(key=lambda m: (
+                rank.get(m["server"], len(rank)),
+                self.server_share(m["server"]) + (m.get("loaded") is False),
+                LOADED_ORDER[m.get("loaded")]))
+        return matches, placed
 
     def inventory(self, timeout=10):
         with self._lock:
@@ -298,6 +449,13 @@ class Dispatcher:
                 value = json.dumps(message.get("content"), sort_keys=True, ensure_ascii=False)
                 return "first-user:" + hashlib.sha256(value.encode()).hexdigest()
         return None
+
+    def pin_key(self, body):
+        """session_key with the model asked for: a sub-task that starts from
+        its parent's first message but asks for another model is not pinned to
+        the parent's server."""
+        session = self.session_key(body)
+        return session and str(body.get("model") or "auto").lower() + "|" + session
 
     def mark_failed(self, server):
         with self._lock:
@@ -359,6 +517,9 @@ class Dispatcher:
         ranked = self._ranked(body, unpinned)
         result = Candidates(self._live(ranked) or ranked)
         result.pinned = ranked.pinned
+        if result:
+            with self._lock:
+                result.reservation = self._reserve(result[0]["server"], ranked.reservation)
         return result
 
     def usable(self, entry):
@@ -395,12 +556,12 @@ class Dispatcher:
         chat = [m for m in inventory["models"] if m.get("name") and not m.get("is_embedding")]
         models = [m for m in chat if self.usable(m)]
         requested = str(body.get("model") or "auto")
-        routed = requested in TIER_ALIASES or requested == "auto"
+        routed = requested in TIER_ALIASES or requested in ("auto", SUBAGENT_ALIAS)
         # A real model name stays a request for that model even when it is not
         # usable (it then gets no candidates); only other names are router aliases.
         if not routed and not any(m["name"].lower() == requested.lower() for m in chat):
             routed = requested in self.router_models()
-        session = self.session_key(body) if routed else None
+        session = self.pin_key(body)
         pinned = None
         if session and not unpinned:
             with self._lock:
@@ -409,7 +570,16 @@ class Dispatcher:
                     pinned = saved[:2]
         if not routed:
             matches = [m for m in models if m["name"].lower() == requested.lower()]
-            return Candidates(sorted(matches, key=lambda m: LOADED_ORDER[m.get("loaded")]))
+            if len(matches) < 2:
+                return Candidates(matches)
+            if pinned and any(m["server"] == pinned[0] for m in self._live(matches)):
+                # The conversation's prompt cache is on this replica.
+                return Candidates(sorted(matches, key=lambda m: (m["server"] != pinned[0],
+                                                                 LOADED_ORDER[m.get("loaded")])))
+            matches, placed = self._replicas(requested.lower(), matches)
+            result = Candidates(matches)
+            result.reservation = (placed or {}).get("id")
+            return result
         if pinned:
             # Keep the task on its model while a replica of it is not known
             # to have failed. Otherwise the pin is dropped and the router
@@ -420,12 +590,20 @@ class Dispatcher:
                 result = Candidates(matches)
                 result.pinned = True
                 return result
-        decision = request_json(self.router_url + "/routing/explain", self.router_key, body)
+        fallback = bool(unpinned or pinned)
+        placed = self._place(body, prefer_loaded=not fallback)
+        decision = placed or request_json(self.router_url + "/routing/explain", self.router_key, body)
         rank = {(c.get("server"), c.get("model")): i
                 for i, c in enumerate(decision.get("candidates") or [])}
         # The router supplies the first ten ranked pairs. Inventory can be
         # larger; remaining registered servers are still eligible.
-        if unpinned or pinned:
+        if placed:
+            # Already in the order to try, its first entry reserved.
+            models.sort(key=lambda m: rank.get((m["server"], m["name"]), len(rank)))
+            result = Candidates(models)
+            result.reservation = placed.get("id")
+            return result
+        if fallback:
             # This is a failed task's fallback. Respect the router's order even
             # when a lower-ranked model happens to be loaded already.
             models.sort(key=lambda m: (rank.get((m["server"], m["name"]), len(rank)),
@@ -455,13 +633,22 @@ class Dispatcher:
         # any usable model. Other router names (cloud models) are not known.
         anywhere = self.served_context(usable)
         data = []
-        for name in ["auto", *sorted(names)]:
+        offered = self.inventory().get("subagents")
+        children = [m for m in usable if isinstance(offered, dict) and m["name"] in (offered.get("models") or [])]
+        names.discard(SUBAGENT_ALIAS)
+        for name in ["auto", *([SUBAGENT_ALIAS] if children else []), *sorted(names)]:
             item = {"id": name, "object": "model"}
             replicas = [m for m in usable if m["name"] == name]
-            context = (self.served_context(replicas) if replicas
+            context = (self.served_context(children) if name == SUBAGENT_ALIAS
+                       else self.served_context(replicas) if replicas
                        else anywhere if name == "auto" or name in TIER_ALIASES else None)
             if context:
                 item["context_length"] = context
+            if name == SUBAGENT_ALIAS:
+                # How many sub-tasks run at once; the installers size the
+                # agent's own limit with it.
+                slots = self.inventory().get("slots") or {}
+                item["slots"] = sum(positive_int(slots.get(s)) or 1 for s in {m["server"] for m in children})
             data.append(item)
         return {"object": "list", "data": data}
 
@@ -597,9 +784,7 @@ class Dispatcher:
                 if isinstance(m, dict) and isinstance(m.get("id"), str)}
 
     def record_success(self, body, entry):
-        if str(body.get("model") or "auto").lower() == entry["name"].lower():
-            return
-        session = self.session_key(body)
+        session = self.pin_key(body)
         if session:
             with self._lock:
                 self._sessions[session] = (entry["server"], entry["name"], time.monotonic())
@@ -766,6 +951,13 @@ class Handler(BaseHTTPRequestHandler):
             self.no_answer(f"Direct target {name} did not answer.")
 
     def do_POST(self):
+        self.slot = Slot(self.dispatcher)
+        try:
+            self.answer_post()
+        finally:
+            self.slot.release()
+
+    def answer_post(self):
         self.uncertain_kindi_timeout = False
         self.kindi_busy_seen = False
         target = self.direct_target()
@@ -782,6 +974,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_chat_body()
         if body is None:
             return
+        self.slot.alias = str(body.get("model") or "auto")
         try:
             candidates = self.dispatcher.candidates(body)
         except (ValueError, TypeError, URLError) as exc:
@@ -799,8 +992,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if candidates.pinned:
             try:
-                rest = [m for m in self.dispatcher.candidates(body, unpinned=True)
-                        if (m["server"], m["name"]) not in tried]
+                fresh = self.dispatcher.candidates(body, unpinned=True)
+                rest = Candidates(m for m in fresh if (m["server"], m["name"]) not in tried)
+                rest.reservation = fresh.reservation
             except (ValueError, TypeError, URLError) as exc:
                 rest = []
                 self.last_error += f"; could not rank a fallback: {exc}"
@@ -821,6 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "request got no reply; nothing was sent to it")
                 self.kindi_busy_seen = True
                 continue
+            self.slot.move(entry, getattr(candidates, "reservation", None))
             try:
                 upstream = self.dispatcher.open_backend(entry, body)
             except HTTPError as exc:
@@ -947,6 +1142,9 @@ class Handler(BaseHTTPRequestHandler):
                         LOG.warning("model server %s ended with incomplete JSON (%s); skipping it for %ss",
                                     entry["server"], exc, SKIP_SECONDS)
                         break
+                # Over for the server before the client hears of it, so its
+                # next request does not count this one.
+                self.slot.release()
                 try:
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()

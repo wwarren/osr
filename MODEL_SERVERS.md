@@ -90,6 +90,19 @@ give each its own host. The router reads the assignments from
 lists each candidate's `tiers`. `tier_models = false` goes back to sizes
 alone.
 
+## Requests a server runs at once
+
+The router spreads agents' [sub-tasks](ROUTING.md#sub-tasks-of-agents) by how
+many requests each server runs at once. LM Studio and the llama.cpp bridge
+report it, Kindi takes one, and the installer registers a new target's
+`*_PARALLEL`. For any other server that runs several, say so:
+
+```bash
+manage-model-servers set-slots 192.0.2.59 2 --apply     # --off forgets it (1)
+```
+
+It only tells the router; it does not change the server.
+
 ## Server kinds
 
 Non-Ollama servers are stored with a kind prefix (`maya+http://host:8080`);

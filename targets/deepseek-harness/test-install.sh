@@ -68,7 +68,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"models": [
                 {"name": "code-model", "tools": True, "context_length": 262144,
                  "served_context_length": served},
-                {"name": "chat-only", "tools": False, "context_length": 65536}]})
+                {"name": "chat-only", "tools": False, "context_length": 65536}],
+                "subagents": {"enabled": not get("older"), "models": ["code-model"]}})
         self.send(404, {})
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -335,7 +336,7 @@ push_deploy
 assert_ok "a model OSR added" install_run
 assert_not_contains "is a change" "nothing to do" "$out"
 assert_file_contains "now listed too" '- id: "cloud-model"' "$DSH_ETC_DIR/osr.patch.yml"
-assert_contains "and the run says what it lists" "Web UI models: code-model, auto, cloud-model (default code-model)" "$out"
+assert_contains "and the run says what it lists" "Web UI models: code-model, subagent, auto, cloud-model (default code-model)" "$out"
 push_deploy
 assert_ok "then unchanged again" install_run
 assert_contains "is nothing to do once more" "nothing to do" "$out"
@@ -588,6 +589,8 @@ assert_file_contains "the port" 'DSH_API_PORT=3081' "$DSH_ETC_DIR/api.env"
 assert_file_contains "and the permission answer" 'DSH_API_PERMISSIONS=allow' "$DSH_ETC_DIR/api.env"
 assert_file_contains "ACP sessions use the OSR provider" 'provider: osr' "$DSH_ETC_DIR/acp.patch.yml"
 assert_file_contains "and the model" 'model: "auto"' "$DSH_ETC_DIR/acp.patch.yml"
+assert_file_contains "sub-tasks use OSR's alias in the Web UI" '- id: subagent-model-selection-settings' "$DSH_ETC_DIR/osr.patch.yml"
+assert_contains "and on the endpoint, with the delegation tool's own settings repeated" $'- id: tool-subagent\n  config:\n    provider: spawn\n    toolName: subagent\n    agentOptions:\n      provider: osr\n      model: "subagent"' "$(< "$DSH_ETC_DIR/acp.patch.yml")"
 assert_ok "the ACP patch never holds a key" bash -c "! grep -q -e router-secret -e '$api_key' '$DSH_ETC_DIR/acp.patch.yml'"
 assert_contains "DeepSeek checked the ACP profile too" "--profile acp --patch $DSH_ETC_DIR/osr.patch.yml --patch $DSH_ETC_DIR/acp.patch.yml --dump-config" "$(calls)"
 assert_ok "the proxy is installed" cmp -s "$here/openai-proxy.py" "$DSH_API_LIB"

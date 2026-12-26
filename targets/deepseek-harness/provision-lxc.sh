@@ -27,6 +27,8 @@ Required: ROUTER_CT_ID; for a new CT also TEMPLATE, STORAGE, IP_CIDR, GATEWAY
 Settings: DSH_MODEL=auto, DSH_CONTEXT_WINDOW=auto (what the model's servers
   serve, from the router's inventory, read on each run; or tokens), DSH_MAX_TOKENS=8192,
   DSH_VERSION=0.3.0-rc.4 (or latest), DSH_PORT=3080,
+  DSH_SUBAGENT_MODEL=subagent (the model of sub-tasks: OSR sends each to the
+  least busy capable server; inherit: the parent's model; or a model ID),
   DSH_ACCESS_CIDR=<CT subnet>, DSH_ROUTER_FIREWALL=true.
 Honcho memory: HONCHO_URL=http://<honcho-ip>:8000 with HONCHO_CT_ID (or
   HONCHO_API_KEY_FILE); HONCHO_MCP_URL overrides the derived
@@ -435,6 +437,8 @@ if [[ $mode != integrate ]]; then
     die 'Invalid port or token capacity (max reply tokens must be below the context window).'
   valid_version "$DSH_VERSION" || die 'Invalid DSH_VERSION.'
   valid_model "$DSH_MODEL" || die 'Invalid DSH_MODEL.'
+  DSH_SUBAGENT_MODEL=${DSH_SUBAGENT_MODEL:-$(recorded_or DSH_SUBAGENT_MODEL subagent)}
+  valid_model "$DSH_SUBAGENT_MODEL" || die 'Invalid DSH_SUBAGENT_MODEL.'
   [[ -z $DSH_ACCESS_CIDR ]] || DSH_ACCESS_CIDR=$(cidr_network "$DSH_ACCESS_CIDR")
   if [[ -n $honcho_mcp ]]; then
     [[ $DSH_CONTEXT_WINDOW == auto ]] || (( DSH_CONTEXT_WINDOW >= 32768 )) ||
@@ -695,6 +699,7 @@ else
   pve_row 'DeepSeek CT' "$CT_ID at ${IP_CIDR:-<existing address>}"
 fi
 pve_row 'Model' "$DSH_MODEL (context $DSH_CONTEXT_WINDOW, replies up to $DSH_MAX_TOKENS tokens)"
+pve_row 'Sub-tasks' "$DSH_SUBAGENT_MODEL"
 pve_row 'DeepSeek release' "$DSH_VERSION"
 pve_row 'Web UI' "port $DSH_PORT, allowed from $DSH_ACCESS_CIDR"
 pve_row 'Honcho memory' "${honcho_mcp:-off}"
@@ -831,7 +836,7 @@ done
 guest_status=0
 run pct exec "$CT_ID" -- env "DSH_ROUTER_URL=$ROUTER_URL" "DSH_BIND_IP=${IP_CIDR%/*}" \
   "DSH_MODEL=$DSH_MODEL" "DSH_CONTEXT_WINDOW=$DSH_CONTEXT_WINDOW" \
-  "DSH_MAX_TOKENS=$DSH_MAX_TOKENS" "DSH_PORT=$DSH_PORT" "DSH_VERSION=$DSH_VERSION" \
+  "DSH_MAX_TOKENS=$DSH_MAX_TOKENS" "DSH_SUBAGENT_MODEL=$DSH_SUBAGENT_MODEL" "DSH_PORT=$DSH_PORT" "DSH_VERSION=$DSH_VERSION" \
   "DSH_API=$OPENWEBUI" "DSH_API_PORT=$DSH_API_PORT" "DSH_API_PERMISSIONS=$DSH_API_PERMISSIONS" \
   "DSH_HONCHO_MCP_URL=$honcho_mcp" "DSH_OPEN_TERMINAL_URL=$OPEN_TERMINAL_URL" \
   bash "$deploy/install-target.sh" || guest_status=$?

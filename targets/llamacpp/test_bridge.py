@@ -411,6 +411,7 @@ class BridgeTests(unittest.TestCase):
             models = client.get("/api/ps").json()["models"]
         self.assertEqual([m["model"] for m in models], [ALIAS])
         self.assertIn("expires_at", models[0])
+        self.assertEqual(models[0]["parallel_slots"], 1)      # the router reads it
         self.health_response = httpx.Response(503, json={"error": "loading"})
         with self.client() as client:
             self.assertEqual(client.get("/api/ps").json(), {"models": []})

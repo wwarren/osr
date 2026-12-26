@@ -87,6 +87,11 @@ Environment:
                                (default: router-api-key next to this script;
                                absent: keep the key already configured)
   OPENCLAW_MODEL=auto          default model: an ID from the router's /v1/models
+  OPENCLAW_SUBAGENT_MODEL=subagent
+                               the model of sub-tasks: subagent (OSR sends each
+                               to the least busy capable server), inherit (the
+                               parent's model), or a model ID. A sub-task model
+                               you set in OpenClaw yourself is kept
   OPENCLAW_CONTEXT_LENGTH=auto   auto: each model's window as its server serves it,
                                  from the dispatcher's /v1/models (65536 for a
                                  server that does not say, or the model's limit
@@ -129,11 +134,23 @@ context_floor() {
   if [[ $OPENCLAW_CONTEXT_LENGTH == auto ]]; then echo "$MIN_CONTEXT"; else echo "$OPENCLAW_CONTEXT_LENGTH"; fi
 }
 
+# subagent_limit MAX < MODELS JSON: how many sub-tasks to run at once, the slots
+# of the servers behind "subagent" (2 to MAX). Fails when it is not offered.
+subagent_limit() {
+  python3 -c 'import json, sys
+for m in json.load(sys.stdin).get("data") or []:
+    if isinstance(m, dict) and m.get("id") == "subagent":
+        slots = m.get("slots")
+        print(min(int(sys.argv[1]), max(2, slots if isinstance(slots, int) else 1)))
+        sys.exit(0)
+sys.exit(1)' "$1"
+}
 # settings_record: the settings this installation runs with. Keys are
 # recorded only as hashes, so rotating one is a change.
 settings_record() {
   printf 'ROUTER_URL=%s\n' "$ROUTER_URL"
   printf 'OPENCLAW_MODEL=%s\n' "$OPENCLAW_MODEL"
+  printf 'OPENCLAW_SUBAGENT_MODEL=%s\nSUBAGENT_OFFERED=%s\n' "$OPENCLAW_SUBAGENT_MODEL" "$subagent_offered"
   printf 'OPENCLAW_CONTEXT_LENGTH=%s\n' "$OPENCLAW_CONTEXT_LENGTH"
   printf 'OPENCLAW_MAX_TOKENS=%s\n' "$OPENCLAW_MAX_TOKENS"
   printf 'KINDI_READ_TIMEOUT_SECONDS=%s\n' "${KINDI_READ_TIMEOUT_SECONDS:-3600}"
@@ -363,6 +380,8 @@ ROUTER_API_KEY_FILE=${ROUTER_API_KEY_FILE:-$source_dir/router-api-key}
 OPENCLAW_MODEL=${OPENCLAW_MODEL:-auto}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-auto}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-8192}
+OPENCLAW_SUBAGENT_MODEL=${OPENCLAW_SUBAGENT_MODEL:-subagent}
+subagent_offered=true
 OPENCLAW_VERSION=${OPENCLAW_VERSION:-latest}
 # The Honcho plugin this target installs. OpenClaw asks for consent to what a
 # third-party plugin declares, which an unattended run gives with
@@ -430,6 +449,7 @@ OPEN_TERMINAL_URL=${OPEN_TERMINAL_URL%/}
 [[ $OPENCLAW_CONTEXT_LENGTH == auto ]] ||
   { [[ $OPENCLAW_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]] && (( OPENCLAW_CONTEXT_LENGTH >= MIN_CONTEXT )); } ||
   die "OPENCLAW_CONTEXT_LENGTH must be auto or at least $MIN_CONTEXT: OpenClaw's prompt, tools and history need it. The model's host must serve that much too."
+[[ $OPENCLAW_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCLAW_SUBAGENT_MODEL.'
 [[ $OPENCLAW_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCLAW_MAX_TOKENS >= 256 && OPENCLAW_MAX_TOKENS * 2 <= $(context_floor) )) ||
   die "OPENCLAW_MAX_TOKENS must be at least 256 and at most half of OPENCLAW_CONTEXT_LENGTH (of $MIN_CONTEXT with auto)."
 # OpenClaw's whole-request deadline for Kindi: see providers_json.
@@ -869,7 +889,7 @@ fi
 backup=$stage/backup
 install -d -m 0700 "$backup"
 owned_files=("$OC_CONFIG" "$OC_ENV" "$UNIT_DIR/$UNIT" "$UNIT_DIR/$DIRECT_UNIT" "$DIRECT_LIB"
-  "$OC_ETC/backend-keys" "$OC_ETC/router.env" "$OC_ETC/settings" "$OC_ETC/targets" "$OC_ETC/providers.json"
+  "$OC_ETC/backend-keys" "$OC_ETC/router.env" "$OC_ETC/settings" "$OC_ETC/targets" "$OC_ETC/providers.json" "$OC_ETC/subagents"
   "$OC_USER_HOME/.honcho/config.json")
 [[ $honcho_key_owned == false ]] || owned_files+=("$HONCHO_API_KEY_FILE")
 [[ $ot_key_owned == false ]] || owned_files+=("$OPEN_TERMINAL_KEY_FILE")
@@ -1076,6 +1096,40 @@ fi
 # An existing string model setting ("provider/model") becomes the object form.
 run_oc config set agents.defaults.model.primary "osr/$OPENCLAW_MODEL" ||
   run_oc config set agents.defaults.model "{\"primary\":\"osr/$OPENCLAW_MODEL\"}" --strict-json
+# Sub-tasks (sessions_spawn). Only values this target wrote are changed: what
+# it last wrote is in $OC_ETC/subagents. config get fails for an unset one.
+oc_value() { run_oc config get "$1" --json 2>/dev/null | tail -n 1 | sed 's/^"\(.*\)"$/\1/'; }
+configure_subagents() {
+  local wanted=$OPENCLAW_SUBAGENT_MODEL limit='' current prev_model prev_limit base=agents.defaults.subagents
+  prev_model=$(env_file_get "$OC_ETC/subagents" MODEL 2>/dev/null || true)
+  prev_limit=$(env_file_get "$OC_ETC/subagents" LIMIT 2>/dev/null || true)
+  api "$DIRECT_URL/v1/models" /dev/null > /dev/null
+  # OpenClaw admits 5 children per session, whatever maxConcurrent says.
+  if [[ $wanted == subagent ]] && ! limit=$(subagent_limit 5 < "$stage/response"); then
+    note "The router does not offer 'subagent' yet (update it, or give it a tool-capable model): sub-tasks keep the parent's model. A rerun tries again."
+    subagent_offered=false
+    wanted=inherit
+  elif [[ $wanted != inherit && $wanted != subagent ]] && ! models_has "$wanted" < "$stage/response"; then
+    fail "OPENCLAW_SUBAGENT_MODEL '$wanted' is not a model the local dispatcher offers."
+  fi
+  if current=$(oc_value "$base.model") && [[ -n $current && $current != "osr/$prev_model" ]]; then
+    note "Kept OpenClaw's own $base.model ($current). To use OSR's: openclaw config unset $base.model, then rerun."
+    rm -f -- "$OC_ETC/subagents"
+    return 0
+  fi
+  if [[ $wanted == inherit ]]; then
+    [[ -n $prev_model ]] || return 0
+    run_oc config unset "$base.model" || true
+  else
+    run_oc config set "$base.model" "osr/$wanted"
+  fi
+  if current=$(oc_value "$base.maxConcurrent") && [[ -n $current && $current != "$prev_limit" ]]; then limit=''
+  elif [[ -n $limit ]]; then run_oc config set "$base.maxConcurrent" "$limit" --strict-json
+  elif [[ -n $prev_limit ]]; then run_oc config unset "$base.maxConcurrent" || true; fi
+  if [[ $wanted == inherit ]]; then rm -f -- "$OC_ETC/subagents"
+  else printf 'MODEL=%s\nLIMIT=%s\n' "$wanted" "$limit" > "$OC_ETC/subagents"; fi
+}
+configure_subagents
 run_oc config validate
 install -m 0644 "$stage/providers.json" "$OC_ETC/providers.json"
 

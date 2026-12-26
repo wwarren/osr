@@ -187,6 +187,11 @@ Commands:
                              when omitted); --off removes its deployments
   set-cloud-models <openai|anthropic|gemini> <model[,model...]|--off>
                              Expose specific provider model IDs through OSR
+  set-slots <server> <n|--off>
+                             How many requests a model server runs at once.
+                             The router spreads agents' sub-tasks by it. LM
+                             Studio and the llama.cpp bridge report it
+                             themselves; any other server counts as 1 until set
   set-comfyui <url[,url...]|--off>
                              The ComfyUI CTs the router draws pictures with
                              (POST /v1/images/generations, the FLUX.2 Klein
@@ -1531,6 +1536,9 @@ cmd_remove() {
 
   remaining="$(get_servers | grep -vxF -f <(printf '%s\n' "${to_remove[@]}") | lines_to_csv)"
   env_set MODEL_SERVERS "$remaining"
+  if [[ -n "$(env_get MODEL_SERVER_SLOTS)" ]]; then
+    env_set MODEL_SERVER_SLOTS "$(slots_without "${to_remove[@]}" | lines_to_csv)"
+  fi
 
   for tier in fast medium large xlarge; do
     key="$(tier_env_key "$tier")" || exit 1
@@ -2254,6 +2262,10 @@ for rel in ("env/router.env", "env/openwebui.env"):
                 valid = False
             if not valid:
                 err(rel, "FREELLMAPI_BASE_URL needs a root URL such as http://10.0.0.20:3001")
+        for item in filter(None, (i.strip() for i in entries.get("MODEL_SERVER_SLOTS", "").split(","))):
+            server, _, slots = item.rpartition("=")
+            if not server or not slots.isdigit() or int(slots) < 1:
+                err(rel, f"MODEL_SERVER_SLOTS: {item!r} is not <server>=<number> (use set-slots)")
         if entries.get("FREELLMAPI_MODELS", "available") not in ("", "available", "auto"):
             err(rel, "FREELLMAPI_MODELS must be available or auto")
         for base in filter(None, (u.strip().rstrip("/") for u in entries.get("COMFYUI_SERVERS", "").split(","))):
@@ -3246,6 +3258,30 @@ PY
 # POST /v1/images/generations as the FLUX.2 Klein workflow, polls for the
 # picture and answers in the OpenAI images format. They are not model
 # servers: no tier, no LiteLLM deployment, no chat.
+# slots_without ENTRY...: MODEL_SERVER_SLOTS ("<server>=<n>,...") less these.
+slots_without() {
+  local item entry keep
+  while IFS= read -r item || [[ -n "$item" ]]; do
+    keep=true
+    for entry in "$@"; do [[ "${item%=*}" != "$entry" ]] || keep=false; done
+    if [[ -n "$item" ]] && $keep; then printf '%s\n' "$item"; fi
+  done < <(csv_to_lines "$(env_get MODEL_SERVER_SLOTS)")
+}
+
+cmd_set_slots() {
+  local addr="${1:-}" slots="${2:-}" server value
+  [[ -n "$addr" && -n "$slots" ]] || die "set-slots: give a server and the number of requests it runs at once (or --off)"
+  [[ "$slots" == --off || "$slots" =~ ^[1-9][0-9]?$ ]] || die "set-slots: '${slots}' is not a number from 1 to 99, or --off"
+  valid_addr "$addr" || die "not a valid address: '${addr}'"
+  server="$(configured_entry "$addr")"
+  get_servers | contains_line "$server" || die "set-slots: ${server} is not a configured model server (see list)"
+  value="$( { slots_without "$server"; [[ "$slots" == --off ]] || printf '%s=%s\n' "$server" "$slots"; } | lines_to_csv)"
+  env_set MODEL_SERVER_SLOTS "$value"
+  if [[ "$slots" == --off ]]; then echo "${server}: requests at once as the server reports, else 1."
+  else echo "${server}: ${slots} requests at once."; fi
+  CHANGED=true
+}
+
 cmd_set_comfyui() {
   local value="${1:-}" url
   local -a urls=()
@@ -3362,7 +3398,7 @@ cmd_commit() {
 command_writes() {
   case "$1" in
     add|remove|set-tier|set-model|set-server-model|add-model|remove-model|set-keepalive|apply|commit|\
-    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|\
+    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|set-slots|\
     set-webhook|set-webui-version) return 0 ;;
     *) [[ -n "$(token_command_kind "$1")" ]] ;;
   esac
@@ -3598,7 +3634,7 @@ while (( $# > 0 )); do
       ARGS+=("$1" "$2"); shift 2 ;;
     --generate|--off)
       [[ "$COMMAND" == "set-api-key" || "$COMMAND" == "set-cloud-key" ||
-         "$COMMAND" == "set-cloud-models" || "$COMMAND" == "set-freellmapi" || "$COMMAND" == "set-comfyui" ||
+         "$COMMAND" == "set-cloud-models" || "$COMMAND" == "set-freellmapi" || "$COMMAND" == "set-comfyui" || "$COMMAND" == "set-slots" ||
          -n "$(token_command_kind "$COMMAND")" ]] || die "unknown option: $1"
       ARGS+=("$1"); shift ;;
     --all)       APPLY_ALL=true; shift ;;
@@ -3642,6 +3678,7 @@ case "$COMMAND" in
   set-cloud-key) cmd_set_cloud_key "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-cloud-models) cmd_set_cloud_models "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-freellmapi) cmd_set_freellmapi "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
+  set-slots) cmd_set_slots "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-comfyui) cmd_set_comfyui "${ARGS[0]:-}" ;;
   add-comfyui) cmd_add_comfyui "${ARGS[0]:-}" ;;
   key-status) cmd_key_status ;;
@@ -3670,7 +3707,7 @@ case "$COMMAND" in
       note "Config changed but NOT applied. Run: $0 apply"
     fi
     ;;
-  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-*-token)
+  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-slots|set-*-token)
     if $CHANGED && $AUTO_APPLY && ! $DRY_RUN; then cmd_apply; fi
     ;;
 esac

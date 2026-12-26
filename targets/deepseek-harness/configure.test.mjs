@@ -90,7 +90,7 @@ test('rejects missing and overclaimed models', async () => {
   });
 });
 
-const { overlay, parseArgs, withBlock, instructionsBlock, servedContext, modelList, modelsYaml } =
+const { subagentPool, overlay, parseArgs, withBlock, instructionsBlock, servedContext, modelList, modelsYaml } =
   await import('./configure.mjs');
 
 test('the Web UI lists every tool-capable OSR model after the default', () => {
@@ -341,4 +341,27 @@ test('Open Terminal initialize must succeed with this CT key before the overlay 
     request.on('data', chunk => { body += chunk; });
     request.on('end', () => { seen = body; response.end(JSON.stringify(payload)); });
   });
+});
+
+test('sub-tasks: the subagent alias comes from the inventory and is the default route', () => {
+  const entry = (name, server, window) => ({ name, server, tools: true, served_context_length: window });
+  const inventory = {
+    models: [entry('big', 'http://a', 131072), entry('mid', 'http://b', 65536), entry('tiny', 'http://c', 4096)],
+    slots: { 'http://a': 2 }, subagents: { enabled: true, models: ['big', 'mid'] },
+  };
+  assert.deepEqual(subagentPool(inventory), { window: 65536, limit: 3 });
+  const options = parseArgs(['--router-url', 'http://r:1', '--model', 'auto', '--context-window', '65536', '--output', 'x']);
+  const models = { data: [{ id: 'auto', owned_by: 'router' }, { id: 'big' }] };
+  const { list } = modelList(models, inventory, options);
+  assert.deepEqual(list.map(model => model.id), ['auto', 'subagent', 'big']);
+  assert.equal(list[1].contextWindow, 65536);
+  for (const older of [{ models: inventory.models }, { ...inventory, subagents: { enabled: false, models: [] } }]) {
+    assert.equal(subagentPool(older), null);
+    assert.ok(!modelList(models, older, options).list.some(model => model.id === 'subagent'));
+  }
+  const yaml = overlay({ ...options, models: list, subagentRoute: 'subagent', subagentLimit: 3 });
+  assert.match(yaml, /- id: subagent-model-selection-settings\n  config:\n    defaultModel:\n      provider: osr\n      model: "subagent"\n/);
+  assert.match(yaml, /- id: subagent\n  config:\n    maxActiveSubagents: 3\n/);
+  assert.doesNotMatch(overlay({ ...options, models: list }), /defaultModel|maxActiveSubagents/);
+  assert.throws(() => parseArgs(['--router-url', 'http://r:1', '--model', 'm', '--output', 'x', '--subagent-model', 'a b']), /Invalid subagent/);
 });

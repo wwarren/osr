@@ -84,6 +84,7 @@ is ever deleted.
 |---|---|---|
 | `DSH_MODEL` | `auto` | The default model: an OSR model ID or tier. `auto` is recommended; a model name pins one tool-capable model, and a reconfigure or upgrade stops once OSR no longer lists it. The Web UI lists the other models too ([below](#use-and-recovery)) |
 | `DSH_CONTEXT_WINDOW` | `auto` | `auto`: what the model's servers serve ([above](#requirements)). A number: the context the model serves; an exact model is checked against every reporting host. At least 32768 with Honcho |
+| `DSH_SUBAGENT_MODEL` | `subagent` | The model of sub-tasks. `subagent`: OSR sends each to the least busy capable server ([how](../../ROUTING.md#sub-tasks-of-agents)), as many at once as the servers have slots (2 to 8). `inherit`: the parent's model. Or a model ID. A default set in the Web UI's settings wins; `subagent_fork` always keeps the parent's model and prompt cache |
 | `DSH_MAX_TOKENS` | `8192` | Max reply tokens, below the context window |
 | `DSH_VERSION` | `0.3.0-rc.4` | Exact npm release or `latest` |
 | `DSH_PORT` | `3080` | Web UI port |

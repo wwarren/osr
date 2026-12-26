@@ -1214,7 +1214,7 @@ def test_legacy_per_kind_size_keys_still_apply(monkeypatch, tmp_path):
     custom = tmp_path / "router.ini"
     custom.write_text(legacy)
     router = load_router(monkeypatch, ROUTER_INI=str(custom))
-    quants = {f"qwen3.8-flash-next-{q}": "125B" for q in ("q2_0", "iq2_xs", "iq3_xxs", "iq3_s")}
+    quants = {f"qwen3.8-flash-next-{q}": "125B" for q in ("q2_0", "iq2_xs", "iq3_xxs", "iq3_s", "iq4-xs")}
     assert router.MODEL_SIZES == {"qwen3.8-flash-next": "125B", "my-basalt": "100B", **quants,
                                   "glm-5.3-flash": "300B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B", **COLIBRI_SIZES,
@@ -3900,3 +3900,195 @@ def test_tier_config_defaults_beside_router_ini(monkeypatch, tmp_path):
     router = load_router(monkeypatch, ROUTER_INI=str(ini))
     assert router.TIER_CONFIG == str(tmp_path / "litellm_config.yaml")
     assert router.TIER_MEMBERS["xlarge"] == XL_MODELS
+
+
+# --- agents' load and sub-tasks ----------------------------------------------------
+def _pool(router, *models):
+    """Set the inventory: (server, name, billions, loaded, extra fields)."""
+    entries = []
+    for server, name, size, loaded, *extra in models:
+        raw = {"name": name, "details": {"parameter_size": f"{size}B"}, "tools": True, "loaded": loaded,
+               "context_length": 131072, "served_context_length": 131072}
+        entries.append(router.build_entry(server, dict(raw, **(extra[0] if extra else {}))))
+    router.INVENTORY = {"models": entries, "images": [], "errors": {}, "updated_at": time.time(),
+                        "servers": {HOST_A: {"up": True}, HOST_B: {"up": True}}}
+    return entries
+
+
+def _lease(server, model="m", alias="auto"):
+    return {"server": server, "model": model, "alias": alias}
+
+
+def _names(entries):
+    return [(e["server"], e["name"]) for e in entries]
+
+
+def test_agents_reports_replace_each_other_and_expire(served, monkeypatch):
+    router, upstream, client = served
+    report = {"client": "ct1", "leases": {"a": _lease(HOST_A), "b": _lease(HOST_A), "x": _lease("http://10.9.9.9:1")}}
+    assert client.post("/routing/leases", json=report).json() == {"leases": 2}      # an unknown server is dropped
+    client.post("/routing/leases", json={"client": "ct2", "leases": {"a": _lease(HOST_B)}})
+    assert router.agent_load() == {HOST_A: 2, HOST_B: 1}
+    inventory = client.get("/routing/inventory").json()
+    assert inventory["load"] == {HOST_A: 2, HOST_B: 1} and inventory["in_flight"] == {}
+    assert inventory["leases"] is True and inventory["slots"] == {HOST_A: 1, HOST_B: 1}
+    text = client.get("/metrics").text
+    assert _metric(text, "osr_agent_requests", server=HOST_A) == 2
+    assert _metric(text, "osr_server_slots", server=HOST_A) == 1
+    assert _metric(text, "osr_requests_total", route="routing") is None
+    client.post("/routing/leases", json={"client": "ct1", "leases": {}})
+    assert router.agent_load() == {HOST_B: 1}
+    monkeypatch.setattr(router, "LEASE_SECONDS", 0.0)                                # ct2 stopped reporting
+    time.sleep(0.01)
+    assert router.agent_load() == {} and router._LEASES == {}
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/routing/leases", {}), ("/routing/leases", {"client": "bad id", "leases": {}}),
+    ("/routing/leases", {"client": "c", "leases": []}), ("/routing/leases", []),
+    ("/routing/place", {"client": "c", "id": "i"}), ("/routing/place", {"client": "c", "id": "a b", "request": {}})])
+def test_malformed_reports_are_refused(served, path, body):
+    router, upstream, client = served
+    assert client.post(path, json=body).status_code == 400
+    assert not router._LEASES and not router._PLACED
+
+
+def test_reports_need_the_router_key(monkeypatch):
+    router = load_router(monkeypatch, ROUTER_API_KEY="secret")
+    router._HTTP["transport"] = httpx.MockTransport(Upstream())
+    with TestClient(router.app) as client:
+        assert client.post("/routing/leases", json={"client": "c", "leases": {}}).status_code == 401
+        assert client.post("/routing/place", json={}).status_code == 401
+
+
+def test_a_placement_is_counted_until_its_client_confirms_it(served, monkeypatch):
+    router, upstream, client = served
+    body = {"client": "ct1", "id": "r1", "request": {"model": "qwen3:14b"}}
+    first = client.post("/routing/place", json=body).json()
+    second = client.post("/routing/place", json=dict(body, id="r2")).json()
+    assert {first["candidates"][0]["server"], second["candidates"][0]["server"]} == {HOST_A, HOST_B}
+    assert router.agent_load() == {HOST_A: 1, HOST_B: 1}
+    client.post("/routing/leases", json={"client": "other", "leases": {}, "confirmed": ["r1"]})
+    assert "r1" in router._PLACED                                                    # not that client's to drop
+    client.post("/routing/leases", json={"client": "ct1", "leases": {"r1": _lease(HOST_A)}, "confirmed": ["r2"]})
+    assert router._PLACED == {} and router.agent_load() == {HOST_A: 1}
+    client.post("/routing/place", json=dict(body, id="r3"))
+    monkeypatch.setattr(router, "PLACED_SECONDS", 0.0)
+    time.sleep(0.01)
+    assert router.agent_load() == {HOST_A: 1}
+
+
+def test_placement_honours_the_clients_floor_and_skipped_servers(served):
+    router, upstream, client = served
+    _pool(router, (HOST_A, "small-window", 30, True, {"context_length": 8192, "served_context_length": 8192}),
+          (HOST_A, "wide", 32, True), (HOST_B, "wide", 32, True), (HOST_B, "no-tools", 40, True, {"tools": False}))
+    for model in ("auto", "subagent", "large"):
+        placed = client.post("/routing/place", json={"client": "c", "id": "p-" + model, "min_context": 32768,
+                                                     "skip_servers": [HOST_A], "request": {"model": model}}).json()
+        assert placed["candidates"][0] == {"server": HOST_B, "model": "wide"}
+        assert {c["model"] for c in placed["candidates"]} == {"wide"}
+    nothing = client.post("/routing/place", json={"client": "c", "id": "none", "min_context": 10**7,
+                                                  "request": {"model": "auto"}}).json()
+    assert nothing == {"id": None, "candidates": []}
+
+
+def test_the_agents_load_moves_auto_to_an_idle_twin(served):
+    router, upstream, client = served
+    router._LEASES["ct"] = (time.monotonic(), {"a": _lease(HOST_A)})
+    assert set(_first_servers(router, _need(router))) == {HOST_B}
+
+
+def test_server_slots_as_set_as_reported_and_unknown(monkeypatch, caplog):
+    router = load_router(monkeypatch, MODEL_SERVER_SLOTS=f"{HOST_A}=4, nonsense,{HOST_B}=0")
+    assert router.SERVER_SLOTS == {HOST_A: 4}
+    router.INVENTORY = {"models": [], "servers": {HOST_A: {"up": True, "slots": 2}, HOST_B: {"up": True, "slots": 3}}}
+    assert [router.server_slots(s) for s in (HOST_A, HOST_B, "http://other")] == [4, 3, 1]
+
+
+def test_slots_are_read_from_lm_studio_and_the_llamacpp_bridge(served):
+    router, upstream, client = served
+    entries = router._lmstudio_v1_models({"models": [{"key": "m", "loaded_instances": [
+        {"id": "a", "config": {"parallel": 4}}, {"id": "b", "config": {"parallel": 2}}]}, {"key": "cold"}]})
+    assert [e["slots"] for e in entries] == [2, None]
+    assert router.build_entry("kindi+http://k:8093", {"name": "k"})["slots"] == 1
+
+    def handler(request):
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": "qwen3:14b", "parallel_slots": 3}]})
+        return upstream(request)
+    router._HTTP["client"] = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert client.post("/routing/refresh").json()["slots"] == {HOST_A: 3, HOST_B: 3}
+
+
+def test_subagent_pool_rules(served, monkeypatch):
+    router, upstream, client = served
+    _pool(router, (HOST_A, "tiny", 8, True), (HOST_A, "mid", 27, True), (HOST_B, "unsized", 0, True),
+          (HOST_B, "no-tools", 70, True, {"tools": False}))
+    names = lambda: {e["name"] for e in router.subagent_pool()}   # noqa: E731
+    assert names() == {"mid"}
+    monkeypatch.setattr(router, "TIER_MEMBERS", {"large": {"unsized"}, "fast": {"tiny"}})
+    assert names() == {"mid", "unsized"}
+    monkeypatch.setattr(router, "SUBAGENT_EXCLUDE", ["mid"])
+    assert names() == {"unsized"}
+    monkeypatch.setattr(router, "SUBAGENT_MODELS", ["tiny", "mid"])
+    assert names() == {"tiny"}
+    monkeypatch.setattr(router, "SUBAGENT_MODELS", ["gone"])                         # nothing listed is up
+    assert names() == {"tiny", "unsized"}
+
+
+def test_the_parents_server_is_protected_for_a_while(served, monkeypatch):
+    router, upstream, client = served
+    _pool(router, (HOST_A, "best", 60, True), (HOST_B, "good", 27, True))
+    need = router.subagent_need(_need(router))
+    assert _names(router.place_subagent(need))[0] == (HOST_A, "best")
+    router.note_conversation(HOST_A)
+    assert _names(router.place_subagent(need))[0] == (HOST_B, "good")
+    router.note_conversation(HOST_B)                                                 # both: the longest unused
+    assert _names(router.place_subagent(need))[0] == (HOST_A, "best")
+    router._CONVERSED.clear()
+    router.note_conversation(HOST_A)
+    monkeypatch.setattr(router, "PROTECT_SECONDS", 0.0)
+    assert _names(router.place_subagent(need))[0] == (HOST_A, "best")
+
+
+def test_an_idle_server_that_must_load_beats_a_queue_but_not_a_free_one(served):
+    router, upstream, client = served
+    _pool(router, (HOST_A, "warm", 27, True), (HOST_B, "cold", 60, False))
+    need = router.subagent_need(_need(router))
+    assert _names(router.place_subagent(need))[0] == (HOST_A, "warm")
+    slots = [router.InFlight(HOST_A, "warm"), router.InFlight(HOST_A, "warm")]
+    assert _names(router.place_subagent(need))[0] == (HOST_B, "cold")
+    for slot in slots:
+        slot.release()
+    assert router._IN_FLIGHT_MODELS == {}
+
+
+def test_the_subagent_alias_through_the_router(served, monkeypatch):
+    router, upstream, client = served
+    _pool(router, (HOST_A, "best", 60, True), (HOST_B, "good", 27, True))
+    router.note_conversation(HOST_A)
+    body = {"model": "subagent", "messages": [user("read a file")]}
+    answer = client.post("/v1/chat/completions", json=body)
+    assert (answer.headers["x-router-model"], answer.headers["x-router-class"]) == ("good", "large")
+    assert HOST_B not in router._CONVERSED                                           # a sub-task protects nothing
+    explained = client.post("/routing/explain", json=body).json()
+    assert explained["chosen"]["model"] == "good" and explained["candidates"][0]["slots"] == 1
+    # Its next turn stays there, busy or not.
+    slot = router.InFlight(HOST_B, "good")
+    turn = dict(body, messages=body["messages"] + [{"role": "assistant", "content": "ok"}, user("go on")])
+    assert client.post("/v1/chat/completions", json=turn).headers["x-router-model"] == "good"
+    slot.release()
+    # Agents learn of it from the inventory; the public model list leaves it out.
+    assert client.get("/routing/inventory").json()["subagents"] == {"enabled": True, "models": ["best", "good"]}
+    assert "subagent" not in {m["id"] for m in client.get("/v1/models").json()["data"]}
+    monkeypatch.setattr(router, "SUBAGENTS_ENABLED", False)
+    assert client.get("/routing/inventory").json()["subagents"] == {"enabled": False, "models": []}
+    assert client.post("/v1/chat/completions", json=body).headers["x-router-class"] == "large"
+
+
+def test_subagent_settings_are_read(monkeypatch, tmp_path):
+    ini = tmp_path / "router.ini"
+    ini.write_text('[subagents]\nenabled = false\nmodels = ["A:1"]\nexclude = b, C\nmin_params = 7\nprotect_seconds = 0\n')
+    router = load_router(monkeypatch, ROUTER_INI=str(ini))
+    assert (router.SUBAGENTS_ENABLED, router.SUBAGENT_MODELS, router.SUBAGENT_EXCLUDE, router.SUBAGENT_MIN_PARAMS,
+            router.PROTECT_SECONDS) == (False, ["a:1"], ["b", "c"], 7.0, 0.0)

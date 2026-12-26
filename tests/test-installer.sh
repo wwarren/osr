@@ -2757,6 +2757,24 @@ assert_eq "and nothing recorded" "" "$SERVICES_DONE"
 source "$FUNCS"
 unset GITEA_SERVER_URL GITEA_DEPLOY_TOKEN SERVICES_DONE; GITEA_ADMIN_USER="tester"
 
+describe register_target_slots
+_run_ct="$(declare -f run_ct)"
+run_ct() { echo "run_ct $*" >> "$MOCK_LOG"; return "${FAKE_CT_RC:-0}"; }
+: > "$MOCK_LOG"
+STRATA_IP_CIDR=192.0.2.91/24 STRATA_PARALLEL=3
+assert_ok "a target with several slots is registered" register_target_slots strata
+assert_contains "by its router entry" 'manage-model-servers set-slots strata+http://192.0.2.91:8080 3' "$(mock_calls)"
+FAKE_CT_RC=1
+assert_contains "a failure says what to run" 'set-slots strata+http://192.0.2.91:8080 3 --apply' "$(register_target_slots strata 2>&1)"
+unset FAKE_CT_RC
+: > "$MOCK_LOG"
+STRATA_PARALLEL=1 LLAMACPP_IP_CIDR=192.0.2.94/24 PARALLEL_SLOTS=4
+assert_fail "one slot needs nothing" register_target_slots strata
+assert_fail "the llama.cpp bridge reports its own" register_target_slots llamacpp
+assert_eq "so the router is not asked" "" "$(mock_calls)"
+unset STRATA_IP_CIDR STRATA_PARALLEL LLAMACPP_IP_CIDR PARALLEL_SLOTS
+eval "$_run_ct"
+
 describe register_target_key
 _stdin="$_tt/stdin"
 pct() {

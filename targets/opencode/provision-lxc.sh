@@ -45,7 +45,9 @@ Required: ROUTER (or the prompt); for a new CT also TEMPLATE (Debian
 Interactive runs list downloaded templates and eligible rootdir storage when
 those values are unset. CT_ID is the OpenCode CT, separate from the existing
 router CT ID or IP address.
-OpenCode: OPENCODE_MODEL=auto, OPENCODE_CONTEXT_LENGTH=auto (each model's window
+OpenCode: OPENCODE_SUBAGENT_MODEL=subagent (the model of sub-tasks: OSR sends
+          each to the least busy capable server; inherit: the parent's
+          model; or a model ID), OPENCODE_MODEL=auto, OPENCODE_CONTEXT_LENGTH=auto (each model's window
           as its server serves it, from the router's discovery, applied on each
           run; or a number >=32768 the model's host must serve), OPENCODE_MAX_TOKENS=8192,
           OPENCODE_VERSION=2.6.6 (exact @opencode/cli release, or latest),
@@ -461,6 +463,7 @@ VLAN_TAG=${VLAN_TAG:-}
 EGRESS=${EGRESS:-restricted}
 OPENCODE_MODEL=${OPENCODE_MODEL:-}
 OPENCODE_CONTEXT_LENGTH=${OPENCODE_CONTEXT_LENGTH:-}
+OPENCODE_SUBAGENT_MODEL=${OPENCODE_SUBAGENT_MODEL:-}
 OPENCODE_MAX_TOKENS=${OPENCODE_MAX_TOKENS:-}
 OPENCODE_VERSION=${OPENCODE_VERSION:-}
 OPENCODE_PORT=${OPENCODE_PORT:-}
@@ -654,6 +657,8 @@ fi
 [[ ${OPEN_TERMINAL_URL:-} != none ]] || OPEN_TERMINAL_URL=''
 OPENCODE_MODEL=${OPENCODE_MODEL:-auto}
 OPENCODE_CONTEXT_LENGTH=${OPENCODE_CONTEXT_LENGTH:-auto}
+# The model of sub-tasks: as recorded, else OSR's "subagent".
+OPENCODE_SUBAGENT_MODEL=${OPENCODE_SUBAGENT_MODEL:-$(recorded_or OPENCODE_SUBAGENT_MODEL subagent)}
 OPENCODE_MAX_TOKENS=${OPENCODE_MAX_TOKENS:-8192}
 OPENCODE_VERSION=${OPENCODE_VERSION:-$DEFAULT_OPENCODE_VERSION}
 OPENCODE_PORT=${OPENCODE_PORT:-$(recorded_or OPENCODE_PORT 4096)}
@@ -709,6 +714,7 @@ if [[ -n $ROUTER_URL ]]; then
   ROUTER_URL=${ROUTER_URL%/}
 fi
 valid_model "$OPENCODE_MODEL" || die 'Invalid OPENCODE_MODEL.'
+[[ $OPENCODE_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCODE_SUBAGENT_MODEL.'
 valid_context "$OPENCODE_CONTEXT_LENGTH" ||
   die 'OPENCODE_CONTEXT_LENGTH must be auto or at least 32768 (OpenCode needs room for its prompt, tools and history).'
 [[ $OPENCODE_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCODE_MAX_TOKENS >= 256 && OPENCODE_MAX_TOKENS * 2 <= $(context_floor) )) ||
@@ -1076,6 +1082,7 @@ else
   pve_row 'OpenCode CT' "$CT_ID at $OPENCODE_IP"
 fi
 pve_row 'Model' "$OPENCODE_MODEL (context $OPENCODE_CONTEXT_LENGTH, replies up to $OPENCODE_MAX_TOKENS tokens)"
+pve_row 'Sub-tasks' "$OPENCODE_SUBAGENT_MODEL"
 pve_row 'OpenCode release' "$OPENCODE_VERSION"
 pve_row 'Web UI' "$( [[ $OPENCODE_WEB == true ]] && printf 'port %s, allowed from %s' "$OPENCODE_PORT" "${OPENCODE_ACCESS_CIDR:-<firewall range>}" || printf 'loopback only (port %s)' "$OPENCODE_PORT")"
 pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] && printf 'offered as opencode (chat endpoint port %s, from %s; permissions: %s)' "$OPENCODE_API_PORT" "$ROUTER_IP" "$OPENCODE_API_PERMISSIONS" || printf 'not offered')"
@@ -1157,7 +1164,7 @@ if [[ $mode == reconfigure ]]; then
 fi
 
 guest_env=("ROUTER_URL=$ROUTER_URL" "OPENCODE_MODEL=$OPENCODE_MODEL"
-  "OPENCODE_CONTEXT_LENGTH=$OPENCODE_CONTEXT_LENGTH" "OPENCODE_MAX_TOKENS=$OPENCODE_MAX_TOKENS"
+  "OPENCODE_SUBAGENT_MODEL=$OPENCODE_SUBAGENT_MODEL" "OPENCODE_CONTEXT_LENGTH=$OPENCODE_CONTEXT_LENGTH" "OPENCODE_MAX_TOKENS=$OPENCODE_MAX_TOKENS"
   "OPENCODE_VERSION=$OPENCODE_VERSION" "OPENCODE_PORT=$OPENCODE_PORT" "OPENCODE_WEB=$OPENCODE_WEB"
   "OPENCODE_FREE_MODELS=$OPENCODE_FREE_MODELS" "HONCHO_PLUGIN_VERSION=$HONCHO_PLUGIN_VERSION"
   "OPENCODE_API=$OPENWEBUI" "OPENCODE_API_PORT=$OPENCODE_API_PORT" "OPENCODE_API_PERMISSIONS=$OPENCODE_API_PERMISSIONS")

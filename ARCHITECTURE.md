@@ -329,7 +329,7 @@ true`); a tool request whose candidates all lack tools gets `no-tool-model`
 | **Embeddings** | Structurally excluded; naming one is a 400 |
 | **Tools** | On a tool request, models known to lack tools are excluded (unless nothing else is left); `+tool_match` for reported support over unknown. Support comes from Ollama's `/api/show` capabilities (also AirLLM's and the llama.cpp bridge's, which reads them from the loaded GGUF's chat template unless `MODEL_CAPABILITIES` lists them), LM Studio's `trained_for_tool_use`, and `tool_kinds` in `router.ini` for the `/v1/models` kinds (all six Strata-style kinds by default; their text models count as capable, image generators not). Shown as `tools` in `/routing/inventory` |
 | **Context length** | Recorded in `/routing/inventory`, not scored: Ollama the smaller of model limit and configured `num_ctx`; the llama.cpp bridge its per-slot context; AirLLM its window; the `/v1/models` kinds `context_length`, `max_model_len`, `context_window` or `meta.n_ctx`. Ollama's `/api/show` answer is cached per model digest for `show_cache_seconds` (3600; 60 s for a server that lists no digest, such as the llama.cpp bridge, whose settings can change unseen), keeping the last good answer. It can overstate served context; the agent and Honcho dispatchers use it (§17.1). Beside it, `served_context_length` is set only when the value is what the server serves now (LM Studio's loaded instance, per request: `context_length / parallel` unless `lmstudio_unified_kv = true`; a `num_ctx`, the bridge's slot, AirLLM's window, the `/v1/models` kinds), never a model's own limit; `/v1/models` advertises it as `context_length` for a name every server of which reports one |
-| **Load** | `−busy_penalty` (0.03) for each request this router has in flight on the server (counted from sending it until its body is relayed, it fails or the client leaves; what agents or other clients send a server directly is not seen). An equally good idle server therefore wins, and a busy server that leads only by `loaded_bonus` gives way once the lead is within `tie_epsilon` (from its second request with the defaults). `busy_penalty = 0` turns it off |
+| **Load** | `−busy_penalty` (0.03) for each request in flight on the server: the router's own, and those the agents' dispatchers report ([sub-tasks](ROUTING.md#sub-tasks-of-agents)) (counted from sending it until its body is relayed, it fails or the client leaves; what other clients send a server directly is not seen). An equally good idle server therefore wins, and a busy server that leads only by `loaded_bonus` gives way once the lead is within `tie_epsilon` (from its second request with the defaults). `busy_penalty = 0` turns it off |
 | **Tier models** | With `[balancing] tier_models = true` (default), a model that `litellm_config.yaml` assigns to the requested class's tier (one deployment per tier, host and model: `set-model`, `set-server-model`, `add-model`) fits that band whatever its size (fit 1.0, distance 0), takes no within-band size bias, and gets `+tier_member` (0.2, above `prefer_larger`). A tier's models therefore tie with each other and rank before models that are only the right size, so `auto` and the tier alias rotate a class's requests across all of them and their hosts. Names compare case-insensitively, with `:latest` the same as no tag. The file (`tier_config`, default beside `router.ini`) is read again when its mtime changes, checked on every discovery refresh; `/routing/inventory` reports `tier_models` and `/routing/explain` each candidate's `tiers` |
 | **Tie order** | Candidates within `tie_epsilon` are tried least busy first, then the one the conversation used last (affinity), otherwise in rotation. For a tool request only the same model on several hosts takes part, so an agent loop keeps one model: the one its task has been using, while that is among the tied. When the tied models are all models of the requested tier and affinity is on, each new task takes the next of them in rotation and keeps it through its affinity |
 | **Affinity** | A conversation prefers the server and model that answered it last, for `sticky_seconds` (1800) after that answer, so its prompt cache is reused and its model does not change between equal choices. It only orders tied candidates: a better score or a less busy server still wins, and the conversation then stays with that one. Conversations are told apart by a hash of how they began (through the first assistant reply once there is one, so two that open alike differ from their second turn); at most 4096 are remembered. A named model's hosts are ordered the same way. `sticky_seconds = 0` turns it off |
@@ -338,6 +338,17 @@ Sizes come from `details.parameter_size` (Ollama), `params_string` (LM Studio)
 or `parameter_size` (OpenAI-style), else the tag (`qwen3:14b` → 14B), else
 `[model_sizes]` for an exact ID (§15). All weights, bands and keywords live in
 `router.ini`.
+
+**Sub-tasks.** The alias `subagent` (`place_subagent`) is ordered by load
+before fit: share of slots in use, then the server unused longest by a
+conversation, then the score above. `POST /routing/place` ranks a dispatcher's
+request and reserves its first server in one step (dropped when the client
+confirms it, or after 15 s); `POST /routing/leases` replaces a client's list of
+requests in flight (forgotten 90 s after its last report). Every report is the
+whole list, so a lost one or a restarted router is put right by the next. The
+inventory's `leases: true` tells a dispatcher that the router takes them; with
+an older router it ranks by `/routing/explain` as before. See
+[ROUTING.md](ROUTING.md#sub-tasks-of-agents).
 
 ### 5.3 Dispatch and degradation
 
@@ -811,10 +822,9 @@ VE API, the host sensors, and Grafana alert rules delivered through ntfy.
    `manage-model-servers` act.
 2. **Classification is lexical** (length and keywords), not semantic.
 3. **One shared router key**, not per user; Open WebUI provides user accounts.
-4. **Load is seen only through the router's own requests.** It counts what it
-   has in flight on each server (§5.2), not what agents' dispatchers or other
-   clients send there, nor how many requests a server can run at once.
-   Single-sequence targets queue extra requests; one that times out before its
+4. **Load is seen only through the router and the agents' dispatchers** (§5.2),
+   not what other clients send a server. How many requests a server runs at
+   once is known only where it reports it or `set-slots` says so. Single-sequence targets queue extra requests; one that times out before its
    first byte fails forward, but the target keeps working on it.
 5. **Context windows are not used for routing.** A long prompt may land on a
    small-context model, and the resulting 4xx does not fail forward.
@@ -1462,7 +1472,7 @@ Coordination paths (§17.7):
 
 | File | Owns |
 |---|---|
-| `router.ini` | `[thresholds]`, `[keywords]`, `[tiers]`, `[classification]` (scope, vision_strict, tools_min_class, tools_strict, tool_kinds), `[http]` timeouts, `[images]` (alias, prefer, read timeout, ComfyUI poll, max_n), `[discovery]` (bands, name lists, LM Studio behaviour, capability probe and its cache), `[weights]`, `[balancing]` (busy_penalty, sticky_seconds), `[model_sizes]` |
+| `router.ini` | `[thresholds]`, `[keywords]`, `[tiers]`, `[classification]` (scope, vision_strict, tools_min_class, tools_strict, tool_kinds), `[http]` timeouts, `[images]` (alias, prefer, read timeout, ComfyUI poll, max_n), `[discovery]` (bands, name lists, LM Studio behaviour, capability probe and its cache), `[weights]`, `[balancing]` (busy_penalty, sticky_seconds), `[subagents]` (models sub-tasks use, min_params, protect_seconds), `[model_sizes]` |
 | `monitor.ini` | Interval, timeout, Ollama health path, alert thresholds, startup notice, local services, keep-alive |
 | `env/router.env` | Where things are: hosts, per-tier backends and tags, keep-alive, the LiteLLM base URL, `CLOUD_*_MODELS`, `SUBSCRIPTION_GATEWAY_BASE_URL`, Gitea/Mattermost settings (no credentials). Every key is read by the router, the monitor or the manager (`tests/test-repo.sh`). The monitor's `MONITOR_*` and `KEEP_ALIVE_REFRESH_SECONDS` variables override `monitor.ini` and are logged when they do |
 | `secrets.env` (not in git) | Gitea token, webhook, router key, backend tokens, cloud keys |

@@ -87,7 +87,7 @@ pass 'dashboard login changes trigger reconfiguration without recording the pass
 
 # settings_record reads these globals.
 # shellcheck disable=SC2034
-ROUTER_URL=http://r:8000 HERMES_MODEL=auto HERMES_CONTEXT_LENGTH=65536 HERMES_CHANNEL=stable HERMES_COMMIT=
+ROUTER_URL=http://r:8000 HERMES_MODEL=auto HERMES_CONTEXT_LENGTH=65536 HERMES_CHANNEL=stable HERMES_SUBAGENT_MODEL=subagent HERMES_COMMIT=
 # shellcheck disable=SC2034
 HERMES_API_SERVER=true HERMES_API_PORT=8642 HERMES_API_MODEL_NAME=hermes-agent HERMES_DASHBOARD=true unit_sha256=u dashboard_auth_sha256=none
 # shellcheck disable=SC2034
@@ -202,7 +202,16 @@ case $1 in
       *) exit 2 ;;
     esac ;;
   config)
-    if [[ $2 == get ]]; then echo null; exit 0; fi
+    if [[ $2 == get ]]; then
+      value=$(sed -n "s|^$3=||p" "$HERMES_HOME/config.yaml" 2>/dev/null)
+      case $3:$value in
+        delegation.max_concurrent_children:) echo 10 ;;
+        delegation.max_concurrent_children:*) echo "$value" ;;
+        delegation.*) printf '"%s"\n' "$value" ;;
+        *) echo null ;;
+      esac
+      exit 0
+    fi
     if [[ $2 == unset ]]; then
       grep -v -e "^$3=" -e "^$3\." "$HERMES_HOME/config.yaml" > "$HERMES_HOME/config.yaml.new" || true
       mv "$HERMES_HOME/config.yaml.new" "$HERMES_HOME/config.yaml"; exit 0
@@ -320,7 +329,8 @@ if url.startswith("http://127.0.0.1:"):
         if not os.path.exists(os.path.join(state, "direct-active")): refused()
         if url.endswith("/healthz"): reply(200, {"status": "ok"})
         if url.endswith("/v1/models"):
-            reply(200, {"object": "list", "data": [{"id": "auto"}, {"id": "qwen3:32b"}]})
+            ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,subagent,qwen3:32b").split(",")
+            reply(200, {"object": "list", "data": [dict({"id": m}, **({"slots": 3} if m == "subagent" else {})) for m in ids]})
         if url.endswith("/v1/chat/completions"):
             with open(os.path.join(state, "probe.json"), "w") as f: f.write(data or "")
             status = int(os.environ.get("FAKE_CHAT_STATUS", "200"))
@@ -744,5 +754,28 @@ grep -q '^OSR_OPEN_TERMINAL_KEY=' "$home/.hermes/.env" && fail 'OPEN_TERMINAL_UR
 out=$(guest) || fail "rerun without Open Terminal: $out"
 grep -q 'mcp_servers.open_terminal' "$log" && fail 'a run that never had Open Terminal touched the MCP config'
 pass 'Open Terminal: MCP server with the key only in .env, checked from the CT; OPEN_TERMINAL_URL= removes it'
+
+# Sub-tasks: OSR's "subagent", unless the operator chose a model in Hermes.
+[[ $(kv delegation.model "$config") == subagent && $(kv delegation.provider "$config") == custom:osr &&
+   $(kv delegation.max_concurrent_children "$config") == 3 ]] || fail "sub-tasks by default: $(grep delegation "$config")"
+out=$(guest HERMES_SUBAGENT_MODEL=qwen3:32b) || fail "a named sub-task model: $out"
+[[ $(kv delegation.model "$config") == qwen3:32b ]] || fail 'the named sub-task model is not set'
+grep -q '^delegation.max_concurrent_children=' "$config" && fail 'the limit of "subagent" outlived it'
+out=$(guest HERMES_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-task model was accepted'
+[[ $(kv delegation.model "$config") == qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
+out=$(guest HERMES_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
+grep -q '^delegation' "$config" && fail 'inherit left a sub-task setting'
+out=$(guest FAKE_DIRECT_MODELS=auto,qwen3:32b) || fail "a router without the alias: $out"
+[[ $out == *"does not offer 'subagent' yet"* ]] || fail "no word about the missing alias: $out"
+grep -q '^delegation' "$config" && fail 'a missing alias was configured'
+out=$(guest) || fail "after the router update: $out"
+[[ $out != *'nothing to do'* && $(kv delegation.model "$config") == subagent ]] || fail 'the alias was not picked up once offered'
+out=$(guest) || fail "sub-tasks unchanged: $out"
+[[ $out == *'nothing to do'* ]] || fail 'an unchanged sub-task setting did work'
+sed -i -e 's/^delegation.model=.*/delegation.model=my-own/' -e 's/^delegation.max_concurrent_children=.*/delegation.max_concurrent_children=7/' "$config"
+out=$(guest HERMES_SUBAGENT_MODEL=inherit) || fail "own sub-task model: $out"
+[[ $out == *"Kept Hermes's own delegation.model (my-own)"* && $(kv delegation.model "$config") == my-own &&
+   $(kv delegation.max_concurrent_children "$config") == 7 ]] || fail "the operator's sub-task model was changed"
+pass 'sub-tasks: "subagent" with a limit from the slots; a name, inherit, an older router and an own setting'
 
 printf '%s install cases passed. No system files, packages or services were touched.\n' "$passed"

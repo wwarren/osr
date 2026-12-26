@@ -155,6 +155,7 @@ class HonchoDispatcher(direct.Dispatcher):
         matches = direct.Candidates(entry for entry in ranked
                                     if entry["name"].lower() == self.resolved_model.lower())
         matches.pinned = ranked.pinned
+        matches.reservation = ranked.reservation
         return matches
 
     def resolved_context(self):

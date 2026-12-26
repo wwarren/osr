@@ -146,6 +146,7 @@ connection by URL, keeping all others.
 | Setting | Default | Meaning |
 |---|---|---|
 | `HERMES_MODEL` | `auto` | `auto` is recommended, also over a recorded model on `--reconfigure`. Default model of provider `custom:osr`. `auto` uses `/routing/explain`, prefers loaded models and pins an agent task to one model while a server for it works; if all its servers fail, the router ranks afresh. Name a model for a fixed choice |
+| `HERMES_SUBAGENT_MODEL` | `subagent` | The model of sub-tasks. `subagent`: OSR sends each to the least busy capable server ([how](../../ROUTING.md#sub-tasks-of-agents)). `inherit`: the parent's model. Or a model ID. Sets `delegation.model`, and `delegation.max_concurrent_children` to the servers' slots (2 to 8); values you set in Hermes yourself are kept |
 | `HERMES_CONTEXT_LENGTH` | `auto` | `auto`: each model's window as its server serves it ([above](#context-window-auto-follows-what-each-server-serves)); the floor is 64000. A number (≥ 64000) pins that window for every model. The dispatcher never uses a model the inventory reports with less than the floor, or without tool support; AirLLM is excluded |
 | `HERMES_CHANNEL` | `stable` | Upstream channel (`stable` or `main`) |
 | `HERMES_COMMIT` | — | Pin the checkout; a changed pin applies on the next run (the installer reports the installed commit). Kept by `--reconfigure`; `HERMES_COMMIT=` clears it |

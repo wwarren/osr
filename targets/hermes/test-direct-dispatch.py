@@ -101,6 +101,7 @@ class Router(Quiet):
     rankings = []
     requests = []
     extra_models = ()
+    clients = []       # who sent the POSTs (load reports and placements name themselves)
 
     def do_GET(self):
         self.requests.append(("GET", self.path, self.headers.get("Authorization")))
@@ -113,7 +114,8 @@ class Router(Quiet):
 
     def do_POST(self):
         self.requests.append(("POST", self.path, self.headers.get("Authorization")))
-        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.clients.append(body.get("client"))
         self.send_json({"candidates": self.rankings})
 
 
@@ -679,7 +681,7 @@ class TestDirect(unittest.TestCase):
 
     def pin(self, server, name, first_user):
         dispatcher = direct.Handler.dispatcher
-        session = dispatcher.session_key({"messages": [first_user]})
+        session = dispatcher.pin_key({"model": "auto", "messages": [first_user]})
         dispatcher._sessions[session] = (server, name, direct.time.monotonic())
 
     def test_pinned_fallback_follows_the_router_ranking(self):
@@ -721,6 +723,85 @@ class TestDirect(unittest.TestCase):
         self.assertEqual(answer["model"], "other-model")
         self.assertEqual([req[0] for req in Backend.requests],
                          [self.hot.server_port, self.cold.server_port])
+
+    def twins(self):
+        """tool-model on both servers, loaded on both."""
+        hot, cold = Router.inventory["servers"]
+        for entry in Router.inventory["models"]:
+            entry["loaded"] = True
+        Router.inventory["models"].append({"server": cold, "name": "tool-model", "loaded": True,
+                                           "tools": True, "is_embedding": False})
+        return hot, cold
+
+    def test_a_named_model_takes_its_idle_replica(self):
+        hot, cold = self.twins()
+        dispatcher = direct.Handler.dispatcher
+        busy = dispatcher.count_request("r1", {"server": hot, "name": "tool-model"})
+        for text in ("one", "two", "three"):
+            self.post({"model": "tool-model", "messages": [{"role": "user", "content": text}]})
+        self.assertEqual({r[0] for r in Backend.requests}, {self.cold.server_port})
+        dispatcher.uncount_request(busy)
+        self.assertEqual(dispatcher._active, {})
+        # What other CTs have in flight comes with the router's inventory.
+        dispatcher._inventory = None
+        Router.inventory["load"], Router.inventory["slots"] = {cold: 2}, {cold: 1, hot: 1}
+        Backend.requests.clear()
+        self.post({"model": "tool-model", "messages": [{"role": "user", "content": "four"}]})
+        self.assertEqual(Backend.requests[0][0], self.hot.server_port)
+
+    def test_a_named_conversation_keeps_its_replica(self):
+        self.twins()
+        body = {"model": "tool-model", "messages": [{"role": "user", "content": "Long task"}]}
+        for _ in range(4):
+            self.post(body)
+        self.assertEqual(len({r[0] for r in Backend.requests}), 1)
+
+    def test_equal_replicas_take_turns(self):
+        self.twins()
+        for text in "abcd":
+            self.post({"model": "tool-model", "messages": [{"role": "user", "content": text}]})
+        ports = [r[0] for r in Backend.requests]
+        self.assertEqual(sorted(ports), sorted([self.hot.server_port, self.cold.server_port] * 2))
+
+    def test_failed_requests_are_uncounted(self):
+        Backend.errors = {self.hot.server_port: (500, b"{}"), self.cold.server_port: (500, b"{}")}
+        with self.assertRaises(HTTPError) as context:
+            self.post({"model": "auto", "messages": [{"role": "user", "content": "x"}]})
+        context.exception.close()
+        deadline = time.time() + 2
+        while direct.Handler.dispatcher._active and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(direct.Handler.dispatcher._active, {})
+
+    def test_an_older_router_gets_no_reports_or_placements(self):
+        self.post({"model": "auto", "messages": [{"role": "user", "content": "x"}]})
+        time.sleep(0.1)
+        self.assertNotIn(direct.Handler.dispatcher.client_id, Router.clients)
+
+    def test_a_placement_that_fails_falls_back_to_the_ranking(self):
+        Router.inventory["leases"] = True
+        real = direct.request_json
+
+        def fail_place(url, *args, **kwargs):
+            if url.endswith("/routing/place"):
+                raise URLError("no")
+            return real(url, *args, **kwargs)
+        with mock.patch.object(direct, "request_json", fail_place), self.assertLogs(direct.LOG, "WARNING"):
+            _, answer = self.post({"model": "auto", "messages": [{"role": "user", "content": "x"}]})
+        self.assertEqual(answer["model"], "tool-model")
+        self.assertIn("/routing/explain", {r[1] for r in Router.requests})
+
+    def test_model_list_offers_subagent_when_the_router_does(self):
+        hot, cold = Router.inventory["servers"]
+        dispatcher = direct.Handler.dispatcher
+        self.assertNotIn("subagent", {m["id"] for m in dispatcher.model_list()["data"]})
+        Router.inventory["models"][0]["served_context_length"] = 32768
+        Router.inventory["models"][1]["served_context_length"] = 65536
+        Router.inventory["subagents"] = {"enabled": True, "models": ["tool-model", "other-model"]}
+        Router.inventory["slots"] = {hot: 4, cold: 1}
+        dispatcher._inventory = None
+        self.assertEqual(next(m for m in dispatcher.model_list()["data"] if m["id"] == "subagent"),
+                         {"id": "subagent", "object": "model", "context_length": 32768, "slots": 5})
 
     def add_unusable(self, name, **fields):
         """A loaded model on the hot server that the router ranks first."""

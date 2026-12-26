@@ -100,6 +100,11 @@ Environment:
                                (default: router-api-key next to this script;
                                absent: keep the key already configured)
   OPENCODE_MODEL=auto          default model: an ID from the router's /v1/models
+  OPENCODE_SUBAGENT_MODEL=subagent
+                               the model of sub-tasks: subagent (OSR sends each
+                               to the least busy capable server), inherit (the
+                               parent's model), or a model ID. A sub-task model
+                               you set in OpenCode yourself is kept
   OPENCODE_CONTEXT_LENGTH=auto   auto: each model's window as its server serves it,
                                  from the dispatcher's /v1/models (65536 for a
                                  server that does not say, or the model's limit
@@ -149,6 +154,7 @@ context_floor() {
 settings_record() {
   printf 'ROUTER_URL=%s\n' "$ROUTER_URL"
   printf 'OPENCODE_MODEL=%s\n' "$OPENCODE_MODEL"
+  printf 'OPENCODE_SUBAGENT_MODEL=%s\nSUBAGENT_OFFERED=%s\n' "$OPENCODE_SUBAGENT_MODEL" "$subagent_offered"
   printf 'OPENCODE_CONTEXT_LENGTH=%s\n' "$OPENCODE_CONTEXT_LENGTH"
   printf 'OPENCODE_MAX_TOKENS=%s\n' "$OPENCODE_MAX_TOKENS"
   printf 'KINDI_READ_TIMEOUT_SECONDS=%s\n' "${KINDI_READ_TIMEOUT_SECONDS:-3600}"
@@ -406,7 +412,10 @@ print("\n".join(sorted(data)))'
 # longer in NEW_PROVIDERS are removed. From the environment: OC_OT_URL (the
 # Open Terminal MCP server, empty: none), OC_OT_PREV=1 (remove an earlier
 # open-terminal server), OC_HONCHO_SPEC (the Honcho plugin entry, empty:
-# none; any other release of it is replaced or removed). The file must be
+# none; any other release of it is replaced or removed), OC_SUBAGENT (the model
+# of the built-in subagents general and explore, empty: the parent's) and
+# OC_SUBAGENT_PREV (the one written before; another value is the operator's and
+# is kept, and named on stdout). The file must be
 # plain JSON; a hand-edited JSONC file (comments) is refused, not rewritten.
 opencode_config() {
   python3 - "$@" <<'PY'
@@ -456,6 +465,24 @@ if servers or "servers" in mcp:
     mcp["servers"] = servers
 if mcp:
     config["mcp"] = mcp
+agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+wanted, before = os.environ.get("OC_SUBAGENT", ""), os.environ.get("OC_SUBAGENT_PREV", "")
+for name in ("general", "explore"):
+    agent = agents.get(name) if isinstance(agents.get(name), dict) else {}
+    if agent.get("model") and agent["model"] != before:
+        print(f"agents.{name}.model")
+        continue
+    agent.pop("model", None)
+    if wanted:
+        agent["model"] = wanted
+    if agent:
+        agents[name] = agent
+    else:
+        agents.pop(name, None)
+if agents:
+    config["agents"] = agents
+else:
+    config.pop("agents", None)
 plugins = config.get("plugins") if isinstance(config.get("plugins"), list) else []
 plugin = "@honcho-ai/opencode-honcho"
 def is_honcho(entry):
@@ -549,6 +576,8 @@ ROUTER_API_KEY_FILE=${ROUTER_API_KEY_FILE:-$source_dir/router-api-key}
 OPENCODE_MODEL=${OPENCODE_MODEL:-auto}
 OPENCODE_CONTEXT_LENGTH=${OPENCODE_CONTEXT_LENGTH:-auto}
 OPENCODE_MAX_TOKENS=${OPENCODE_MAX_TOKENS:-8192}
+OPENCODE_SUBAGENT_MODEL=${OPENCODE_SUBAGENT_MODEL:-subagent}
+subagent_offered=true
 OPENCODE_VERSION=${OPENCODE_VERSION:-$DEFAULT_OPENCODE_VERSION}
 OPENCODE_PORT=${OPENCODE_PORT:-4096}
 OPENCODE_WEB=${OPENCODE_WEB:-true}
@@ -614,6 +643,7 @@ OPEN_TERMINAL_URL=${OPEN_TERMINAL_URL%/}
 [[ $OPENCODE_CONTEXT_LENGTH == auto ]] ||
   { [[ $OPENCODE_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]] && (( OPENCODE_CONTEXT_LENGTH >= MIN_CONTEXT )); } ||
   die "OPENCODE_CONTEXT_LENGTH must be auto or at least $MIN_CONTEXT: OpenCode's prompt, tools and history need it. The model's host must serve that much too."
+[[ $OPENCODE_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCODE_SUBAGENT_MODEL.'
 [[ $OPENCODE_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCODE_MAX_TOKENS >= 256 && OPENCODE_MAX_TOKENS * 2 <= $(context_floor) )) ||
   die "OPENCODE_MAX_TOKENS must be at least 256 and at most half of OPENCODE_CONTEXT_LENGTH (of $MIN_CONTEXT with auto)."
 # OpenCode's wait for response headers from a Kindi server: see providers_json.
@@ -1030,7 +1060,7 @@ backup=$stage/backup
 install -d -m 0700 "$backup"
 owned_files=("$OC_CONFIG" "$OC_ENV" "$UNIT_DIR/$UNIT" "$UNIT_DIR/$DIRECT_UNIT" "$DIRECT_LIB"
   "$API_ENV" "$UNIT_DIR/$API_UNIT" "$API_LIB"
-  "$OC_ETC/backend-keys" "$OC_ETC/router.env" "$OC_ETC/settings" "$OC_ETC/targets" "$OC_ETC/providers.json"
+  "$OC_ETC/backend-keys" "$OC_ETC/router.env" "$OC_ETC/settings" "$OC_ETC/targets" "$OC_ETC/providers.json" "$OC_ETC/subagents"
   "$HONCHO_CONFIG")
 [[ $honcho_key_owned == false ]] || owned_files+=("$HONCHO_API_KEY_FILE")
 [[ $ot_key_owned == false ]] || owned_files+=("$OPEN_TERMINAL_KEY_FILE")
@@ -1196,9 +1226,27 @@ if [[ -z $OPEN_TERMINAL_URL && -n $prev_ot_url ]]; then
 fi
 old_providers=-
 [[ ! -s $OC_ETC/providers.json ]] || old_providers=$OC_ETC/providers.json
+# Sub-tasks (the subagent tool): OSR's "subagent" sends each to the least busy
+# capable server. $OC_ETC/subagents holds what this target last wrote.
+subagent_model=$OPENCODE_SUBAGENT_MODEL
+subagent_prev=$(env_file_get "$OC_ETC/subagents" MODEL 2>/dev/null || true)
+if [[ $subagent_model != inherit ]] && ! python3 -c 'import json,sys
+sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1]))["osr"]["models"] else 1)' "$stage/providers.json" "$subagent_model"; then
+  [[ $subagent_model == subagent ]] ||
+    fail "OPENCODE_SUBAGENT_MODEL '$subagent_model' is not a model the local dispatcher offers."
+  note "The router does not offer 'subagent' yet (update it, or give it a tool-capable model): sub-tasks keep the parent's model. A rerun tries again."
+  subagent_offered=false
+  subagent_model=inherit
+fi
+[[ $subagent_model != inherit ]] || subagent_model=''
 OC_OT_URL=$OPEN_TERMINAL_URL OC_OT_PREV=$ot_prev OC_HONCHO_SPEC=$honcho_spec \
-  opencode_config "$OC_CONFIG" "$stage/providers.json" "$old_providers" "$OPENCODE_MODEL" ||
+  OC_SUBAGENT=${subagent_model:+osr/$subagent_model} OC_SUBAGENT_PREV=${subagent_prev:+osr/$subagent_prev} \
+  opencode_config "$OC_CONFIG" "$stage/providers.json" "$old_providers" "$OPENCODE_MODEL" > "$stage/kept" ||
   fail "Could not write $OC_CONFIG."
+[[ ! -s $stage/kept ]] ||
+  note "Kept OpenCode's own $(paste -sd' ' "$stage/kept"). To use OSR's: remove it from $OC_CONFIG, then rerun."
+if [[ -n $subagent_model ]]; then printf 'MODEL=%s\n' "$subagent_model" > "$OC_ETC/subagents"
+else rm -f -- "$OC_ETC/subagents"; fi
 chown "$OC_USER:$OC_USER" "$OC_CONFIG"
 chmod 0600 "$OC_CONFIG"
 install -m 0644 "$stage/providers.json" "$OC_ETC/providers.json"
