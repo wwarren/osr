@@ -1851,6 +1851,29 @@ assert_contains 'pve-select finds a router on another node' 'ROUTER 280' "$out"
 assert_contains 'and reads its address' 'NET 10.0.2.80' "$out"
 rm -rf "$tmp/run"
 
+describe 'a pct-cluster stub left on PATH is not taken for the real pct'
+reset_mock
+conf 251 'ai;osr-target'; state 251 x
+mkdir -p "$tmp/stale"
+printf '#!/bin/sh\nexec bash %q "$@"\n' "$ROOT/tools/pct-cluster.sh" > "$tmp/stale/pct"
+chmod +x "$tmp/stale/pct"
+stale_case() {
+    ( export PATH="$tmp/stale:$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" PVE_FW_DIR="$tmp/fw" \
+             OSR_UPGRADE_TTY="${OSR_UPGRADE_TTY:-$tmp/no-tty}"
+      # shellcheck disable=SC1090
+      source "$TOOL"; set +u
+      RUN_DIR=$tmp/run; mkdir -p "$RUN_DIR"
+      setup_cluster
+      printf 'REAL %s\n' "$OSR_REAL_PCT"
+      pct status 251 && printf 'LOCAL ok\n' )
+}
+out=$(stale_case 2>&1)
+assert_contains 'the stub is skipped' "REAL $tmp/bin/pct" "$out"
+assert_contains 'and the run says why' "Ignoring $tmp/stale/pct on PATH" "$out"
+assert_contains 'so a CT on this node is reached' 'LOCAL ok' "$out"
+assert_not_contains 'without the wrapper looping' 'leads back to this wrapper' "$out"
+rm -rf "$tmp/run" "$tmp/stale"
+
 describe 'options'
 assert_status 'unknown option' 2 env PATH="$tmp/bin:$PATH" bash "$TOOL" --bogus
 assert_status 'bad --on-failure' 1 env PATH="$tmp/bin:$PATH" "${CLUSTER_ENV[@]}" bash "$TOOL" --on-failure maybe

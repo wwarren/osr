@@ -317,6 +317,22 @@ ask_yes() {  # ask_yes TEXT y|n
 # matter. Everything is exported for the provisioners.
 declare -A CT_NODE=() NODE_STATE=()
 LOCAL_NODE=''
+# real_pct_path: Proxmox's own pct for OSR_REAL_PCT: the first pct on PATH that
+# is not a stub of tools/pct-cluster.sh (one another run or shell left on PATH
+# would send the wrapper back into itself), else /usr/sbin/pct.
+real_pct_path() {
+    local candidate
+    while IFS= read -r candidate; do
+        [[ -n $candidate && -x $candidate && ! -d $candidate ]] || continue
+        if grep -q 'pct-cluster' "$candidate" 2>/dev/null; then
+            note "Ignoring $candidate on PATH: it runs tools/pct-cluster.sh, not Proxmox's pct."
+            continue
+        fi
+        printf '%s\n' "$candidate"
+        return 0
+    done < <(type -ap pct; echo /usr/sbin/pct)
+    return 1
+}
 setup_cluster() {
     local conf id node dir real
     [[ -d $PVE_NODES_DIR ]] || die "$PVE_NODES_DIR is missing: run this on a Proxmox node."
@@ -335,7 +351,7 @@ setup_cluster() {
         CT_NODE[$id]=$node
         ln -sfn -- "$conf" "$PVE_LXC_DIR/$id.conf"
     done
-    real=$(command -v pct) || die 'Missing command: pct (run this on a Proxmox node).'
+    real=$(real_pct_path) || die "Missing Proxmox's pct (only tools/pct-cluster.sh stubs are on PATH; run this on a Proxmox node)."
     printf '#!/bin/sh\nexec bash %q "$@"\n' "$REPO_ROOT/tools/pct-cluster.sh" > "$RUN_DIR/bin/pct"
     chmod 0700 "$RUN_DIR/bin/pct"
     export PVE_LXC_DIR OSR_REAL_PCT=$real OSR_LOCAL_NODE=$LOCAL_NODE OSR_PVE_NODES_DIR=$PVE_NODES_DIR \
