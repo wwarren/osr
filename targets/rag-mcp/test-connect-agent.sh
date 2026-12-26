@@ -17,6 +17,7 @@ cat > "$tmp/bin/pct" <<'PCT'
 #!/usr/bin/env bash
 # 280 is the RAG CT, anything else an agent CT.
 verb=$1 ct=$2; shift 2
+if [[ $verb == config ]]; then cat "$PVE_ETC"/nodes/*/lxc/"$ct.conf"; exit; fi
 if [[ $verb == status ]]; then
   [[ -e $FAKE/stopped-$ct ]] && echo 'status: stopped' || echo 'status: running'
   exit 0
@@ -34,6 +35,10 @@ case "$*" in
   'hostname -I') echo '192.0.2.88 fd00::88 ' ;;
   'ip -4 route get '*) echo "$5 dev eth0 src $(cat "$FAKE/agent-ip" 2>/dev/null || echo 192.0.2.82) uid 0" ;;
   "sed -n s/^RAG_COLLECTION=//p /etc/osr-rag/settings") echo shared ;;
+  'python3 -c '*)
+    [[ -d $guest/openwebui ]] || exit 1
+    args=(); for arg in "$@"; do args+=("${arg//\/app\/openwebui/$guest/openwebui}"); done
+    "${args[@]}" ;;
   '/usr/local/sbin/rag-clients has '*) [[ -f $FAKE/rag/$3 && $(cat "$FAKE/rag/$3") == "$4" ]] ;;
   '/usr/local/sbin/rag-clients issue '*)
     echo "issue $3" >> "$FAKE_LOG"
@@ -204,6 +209,57 @@ echo 290 > "$FAKE/ct281/osr-rag-client/rag-ct"
 assert_ok "another RAG CT's agent" connect --all 280
 assert_contains "is not taken over by --all" 'connected to RAG CT 290' "$out"
 assert_eq "at all" "" "$(logged)"
+
+# webui_db CT SERVER_ID URL KEY [ENABLE GRANTS_JSON TOOL_IDS_JSON]: the router
+# CT's Open WebUI, with one tool connection (none for an empty URL) and one model.
+webui_db() {
+  mkdir -p "$FAKE/ct$1/openwebui/data"
+  printf 'PORT=8080\nDATA_DIR=%s\n' "$FAKE/ct$1/openwebui/data" > "$FAKE/ct$1/openwebui/.env"
+  rm -f "$FAKE/ct$1/openwebui/data/webui.db"
+  python3 - "$FAKE/ct$1/openwebui/data/webui.db" "${@:2}" <<'PY'
+import json, sqlite3, sys
+path, server, url, key, enable, grants, tools = (sys.argv[1:] + ["true", "[]", "[]"][len(sys.argv) - 5:])[:7]
+db = sqlite3.connect(path)
+db.execute("create table config (key text, value text)")
+db.execute("create table model (id text, meta text)")
+db.execute("insert into model values ('auto', ?), ('bare', null)", (json.dumps({"toolIds": json.loads(tools)}),))
+rows = [{"info": {"id": server}, "url": url, "key": key, "config": {"enable": enable == "true", "access_grants": json.loads(grants)}}]
+db.execute("insert into config values ('tool_server.connections', ?)", (json.dumps(rows if url else []),))
+db.commit()
+PY
+}
+sha_of() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+rm "$PVE_ETC/nodes/pve2/lxc/290.conf"
+ct_conf pve2 300 192.0.2.100 osr-router
+describe rag_open_webui
+webui_db 300 osr-rag '' ''
+connect || true
+assert_contains "Open WebUI is listed with its router CT" 'open-webui: router CT 300 on pve2' "$out"
+assert_contains "not registered, it gets the command and the node" 'not connected: run on pve1: CT_ID=280 bash targets/rag-mcp/provision-lxc.sh --reconfigure' "$out"
+webui_db 300 osr-rag http://192.0.2.88:8091/mcp web-key true '[{"principal_id": "*"}]' '["server:mcp:osr-rag"]'
+connect || true
+assert_contains "a key the CT does not know is said so" 'CT 280 does not know its key' "$out"
+sha_of web-key > "$FAKE/rag/openwebui"
+connect || true
+assert_contains "a working connection too" 'connected, for all users; on in new chats with 1 model' "$out"
+assert_not_contains "without its key" web-key "$out"
+webui_db 300 osr-rag http://192.0.2.88:8091/mcp web-key
+connect || true
+assert_contains "so are a restricted one and one that no model starts with" 'connected, for administrators only; on for no model yet: bash tools/webui-model-tools.sh' "$out"
+webui_db 300 osr-rag http://192.0.2.88:8091/mcp web-key false
+connect || true
+assert_contains "one that is switched off" 'connected, but OSR Knowledge is switched off' "$out"
+webui_db 300 osr-rag http://192.0.2.99:8091/mcp web-key
+connect || true
+assert_contains "and one to another address" 'connected to another address, http://192.0.2.99:8091/mcp' "$out"
+rm -r "$FAKE/ct300/openwebui"
+connect || true
+assert_contains "unreadable settings do not stop the list" 'not checked: its settings could not be read' "$out"
+assert_contains "of agents" 'hermes: CT 281' "$out"
+touch "$FAKE/stopped-300"
+connect || true
+assert_contains "nor does a stopped router" 'not checked: the CT is stopped' "$out"
+rm "$FAKE/stopped-300"
 
 describe discovery-disconnect
 echo 280 > "$FAKE/ct281/osr-rag-client/rag-ct"

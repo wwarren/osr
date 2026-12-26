@@ -178,6 +178,8 @@ choose_agents() {
   ! $planning || flags=(--dry-run)
   # shellcheck source=pve-select.sh
   source "$source_dir/pve-select.sh"
+  # shellcheck source=../webui-status.sh
+  source "$source_dir/../webui-status.sh"
   export PVE_NODES_DIR=${PVE_NODES_DIR:-$pve_etc/nodes}
   export OSR_PVE_NODES_DIR=${OSR_PVE_NODES_DIR:-$PVE_NODES_DIR}
 
@@ -199,6 +201,8 @@ choose_agents() {
 
   pve_scan_agents
   printf '\n== Agents for RAG CT %s ==\n' "$rag_ct" >&2
+  # For information: the provisioner connects it, not this script.
+  webui_status osr-rag 'OSR Knowledge' "$rag_ct" /usr/local/sbin/rag-clients rag-mcp
   (( ${#PVE_AGENTS[@]} )) || { echo '  No agent CT was found in the cluster.' >&2; return 0; }
   for line in "${PVE_AGENTS[@]}"; do
     [[ $line =~ ^([a-z-]+):\ CT\ ([0-9]+) ]] || continue

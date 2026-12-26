@@ -70,6 +70,8 @@ dry_run=0
 source "$source_dir/pve-select.sh"
 # shellcheck source=client-lib.sh
 source "$source_dir/client-lib.sh"
+# shellcheck source=../webui-status.sh
+source "$targets/webui-status.sh"
 
 stage=$(mktemp -d)
 own_pct=false
@@ -203,6 +205,8 @@ choose_agents() {
   find_honcho_ip
   pve_scan_agents
   printf '\n== Agents for Honcho CT %s (%s) ==\n' "$honcho_ct" "$honcho_ip" >&2
+  # For information: the provisioner connects it, not this script.
+  webui_status honcho 'Honcho Memory' "$honcho_ct" "$HC_CLIENTS" honcho
   (( ${#PVE_AGENTS[@]} )) || { echo '  No agent CT was found in the cluster.' >&2; return 0; }
   for line in "${PVE_AGENTS[@]}"; do
     [[ $line =~ ^([a-z-]+):\ CT\ ([0-9]+) ]] || continue

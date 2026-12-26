@@ -14,13 +14,14 @@ export OSR_LOCAL_NODE=pve1 OSR_PVE_NODES_DIR=$PVE_ETC/nodes OSR_PVE_MEMBERS=$tmp
 unset PVE_LXC_DIR PVE_NODES_DIR OPENWEBUI_ADMIN_TOKEN
 mkdir -p "$tmp/bin" "$FAKE/keys" "$PVE_ETC/firewall" "$PVE_ETC/nodes/pve1/lxc" "$PVE_ETC/nodes/pve2/lxc" "$repo/targets/honcho" "$repo/tools"
 cp "$here"/{connect-agent.sh,client-lib.sh,pve-select.sh} "$repo/targets/honcho/"
-cp "$here/../pve-firewall-swap.pl" "$repo/targets/"
+cp "$here/../pve-firewall-swap.pl" "$here/../webui-status.sh" "$repo/targets/"
 cp "$here/../../tools/pct-cluster.sh" "$repo/tools/"
 
 cat > "$tmp/bin/pct" <<'PCT'
 #!/usr/bin/env bash
 # 285 and 290 are Honcho CTs, 280 the router, anything else an agent CT.
 verb=$1 ct=$2; shift 2
+if [[ $verb == config ]]; then cat "$PVE_ETC"/nodes/*/lxc/"$ct.conf"; exit; fi
 if [[ $verb == status ]]; then
   [[ -e $FAKE/stopped-$ct ]] && echo 'status: stopped' || echo 'status: running'; exit 0
 fi
@@ -28,6 +29,11 @@ guest=$FAKE/ct$ct; mkdir -p "$guest"; shift
 case "$*" in
   'test -x /usr/local/sbin/honcho-clients') [[ $ct == 285 || $ct == 290 ]] ;;
   'ip -4 route get '*) echo "$5 dev eth0 src 192.0.2.${ct:1} uid 0" ;;
+  '/usr/local/sbin/honcho-clients has openwebui '*) [[ $(cat "$FAKE/keys/openwebui" 2>/dev/null) == "$4" ]] ;;
+  'python3 -c '*)
+    [[ -d $guest/openwebui ]] || exit 1
+    args=(); for arg in "$@"; do args+=("${arg//\/app\/openwebui/$guest/openwebui}"); done
+    "${args[@]}" ;;
   '/usr/local/sbin/honcho-clients has '*) [[ $(cat "$FAKE/keys/$3" 2>/dev/null) == "$4" && $6 == "$3" ]] ;;
   'sh -c '*)
     args=()
@@ -70,7 +76,7 @@ agent() { # agent NODE CT KIND API_SETTING
   printf '%sROUTER_URL=http://192.0.2.80:8000\n%s\n' "$prefix" "$4" > "$FAKE/ct$2/etc/$dir/settings"
   cp "$tmp/provision" "$repo/targets/$3/provision-lxc.sh"
 }
-conf pve1 280 osr-router; conf pve1 285 honcho
+conf pve2 280 osr-router; conf pve1 285 honcho
 agent pve2 281 hermes HERMES_API_SERVER=true
 agent pve1 282 openclaw OPENCLAW_API=false
 agent pve2 283 deepseek-harness DSH_API=true
@@ -157,6 +163,55 @@ touch "$FAKE/fail-281"; status=0
 ask '281\n' --disconnect || status=$?
 assert_eq "a failed one is reported" 1 "$status"
 assert_file_contains "and stays admitted" '192.0.2.81/32' "$fw"
+
+# webui_db CT SERVER_ID URL KEY [ENABLE GRANTS_JSON TOOL_IDS_JSON]: the router
+# CT's Open WebUI, with one tool connection (none for an empty URL) and one model.
+webui_db() {
+  mkdir -p "$FAKE/ct$1/openwebui/data"
+  printf 'PORT=8080\nDATA_DIR=%s\n' "$FAKE/ct$1/openwebui/data" > "$FAKE/ct$1/openwebui/.env"
+  rm -f "$FAKE/ct$1/openwebui/data/webui.db"
+  python3 - "$FAKE/ct$1/openwebui/data/webui.db" "${@:2}" <<'PY'
+import json, sqlite3, sys
+path, server, url, key, enable, grants, tools = (sys.argv[1:] + ["true", "[]", "[]"][len(sys.argv) - 5:])[:7]
+db = sqlite3.connect(path)
+db.execute("create table config (key text, value text)")
+db.execute("create table model (id text, meta text)")
+db.execute("insert into model values ('auto', ?), ('bare', null)", (json.dumps({"toolIds": json.loads(tools)}),))
+rows = [{"info": {"id": server}, "url": url, "key": key, "config": {"enable": enable == "true", "access_grants": json.loads(grants)}}]
+db.execute("insert into config values ('tool_server.connections', ?)", (json.dumps(rows if url else []),))
+db.commit()
+PY
+}
+sha_of() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+describe honcho_open_webui
+webui_db 280 honcho '' ''
+connect || true
+assert_contains "Open WebUI is listed with its router CT" 'open-webui: router CT 280 on pve2' "$out"
+assert_contains "not registered, it gets the command and the node" 'not connected: run on pve1: CT_ID=285 bash targets/honcho/provision-lxc.sh --reconfigure' "$out"
+webui_db 280 honcho http://192.0.2.85:3000/mcp web-key true '[{"principal_id": "*"}]' '["server:mcp:honcho"]'
+connect || true
+assert_contains "a key the CT does not know is said so" 'CT 285 does not know its key' "$out"
+sha_of web-key > "$FAKE/keys/openwebui"
+connect || true
+assert_contains "a working connection too" 'connected, for all users; on in new chats with 1 model' "$out"
+assert_not_contains "without its key" web-key "$out"
+webui_db 280 honcho http://192.0.2.85:3000/mcp web-key
+connect || true
+assert_contains "so are a restricted one and one that no model starts with" 'connected, for administrators only; on for no model yet: bash tools/webui-model-tools.sh' "$out"
+webui_db 280 honcho http://192.0.2.85:3000/mcp web-key false
+connect || true
+assert_contains "one that is switched off" 'connected, but Honcho Memory is switched off' "$out"
+webui_db 280 honcho http://192.0.2.99:3000/mcp web-key
+connect || true
+assert_contains "and one to another address" 'connected to another address, http://192.0.2.99:3000/mcp' "$out"
+rm -r "$FAKE/ct280/openwebui"
+connect || true
+assert_contains "unreadable settings do not stop the list" 'not checked: its settings could not be read' "$out"
+assert_contains "of agents" 'hermes: CT 281' "$out"
+touch "$FAKE/stopped-280"
+connect || true
+assert_contains "nor does a stopped router" 'not checked: the CT is stopped' "$out"
+rm "$FAKE/stopped-280"
 
 describe honcho_connect_arguments
 assert_status "--all does not disconnect" 2 bash "$script" --all --disconnect

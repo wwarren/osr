@@ -473,6 +473,8 @@ whether Honcho accepts each agent's key. For each agent chosen it opens this CT'
 firewall and runs the agent's own `provision-lxc.sh --reconfigure`, unattended,
 with its recorded settings; the agent keeps its version and is restarted. The Open
 WebUI admin key is asked for once, if a chosen agent is offered there.
+The first entry of the list is Open WebUI in the router CT, for information: this
+target's provisioner connects it, so `--all` and `--disconnect` leave it alone.
 Disconnecting revokes the key and keeps the memories. `--dry-run` shows the plan,
 and `connect-agent.sh <honcho CT> hermes <agent CT>` names the agent. The agents'
 provisioners also take `HONCHO_URL` and `HONCHO_CT_ID` themselves, for a Honcho CT

@@ -218,7 +218,9 @@ It finds the RAG CT (tagged `rag-mcp`) and the agent CTs (tagged `hermes`,
 each agent is connected, including one whose key this RAG CT does not know, as
 after a reinstall. Enter takes every running agent that is not connected. With
 several RAG CTs it asks which, or takes the ID as an argument. A stopped agent
-is listed but has to be started first. `--dry-run` shows the plan.
+is listed but has to be started first. `--dry-run` shows the plan. The first
+entry is Open WebUI in the router CT, for information: the provisioner connects
+it, so `--all` and `--disconnect` leave it alone.
 
 A new RAG CT installed at a terminal runs this at the end. The OSR installer
 runs it once all targets of its run are installed.
