@@ -170,7 +170,7 @@ agent_state() {
   else state=new label="not connected: its RAG CT $recorded_rag is gone"; fi
 }
 choose_agents() {
-  local verb=connect line id chosen='' offer='' choices='' failed='' self=$source_dir/connect-agent.sh
+  local verb=connect line id connected=false chosen='' offer='' choices='' failed='' self=$source_dir/connect-agent.sh
   local state label other_rag
   local -A kinds=() others=()
   local -a flags=()
@@ -205,6 +205,7 @@ choose_agents() {
     kind=${BASH_REMATCH[1]} agent_ct=${BASH_REMATCH[2]}
     agent_state
     printf '  %s\n      %s\n' "$line" "$label" >&2
+    [[ $state != connected ]] || connected=true
     if $disconnect; then [[ $state == connected ]] || continue
     else
       [[ $state == new || $state == other ]] || continue
@@ -213,6 +214,9 @@ choose_agents() {
     fi
     kinds[$agent_ct]=$kind choices+="${choices:+ }$agent_ct"
   done
+  if $connected && ! $disconnect; then
+    echo '  To disconnect an agent, run this again with --disconnect.' >&2
+  fi
   [[ -n $choices ]] || { printf '  Nothing to %s.\n' "$verb" >&2; return 0; }
 
   if $all; then chosen=$offer

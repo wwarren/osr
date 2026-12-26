@@ -169,6 +169,7 @@ assert_contains "now only the other agent" '[281]' "$out"
 assert_contains "which is connected" 'guest 281 hermes' "$(logged)"
 assert_ok "with all connected" ask ''
 assert_contains "there is nothing to ask" 'Nothing to connect.' "$out"
+assert_contains "and disconnecting is explained" 'run this again with --disconnect' "$out"
 
 describe discovery-repair
 rm "$FAKE/rag/hermes-281"
@@ -208,6 +209,7 @@ describe discovery-disconnect
 echo 280 > "$FAKE/ct281/osr-rag-client/rag-ct"
 assert_ok "Enter disconnects none" ask '\n' --disconnect 280
 assert_eq "of them" "" "$(logged)"
+assert_not_contains "which needs no hint" 'run this again with --disconnect' "$out"
 assert_ok "a named one" ask '281\n' --disconnect 280
 assert_contains "is disconnected" 'revoke hermes-281 --missing-ok' "$(logged)"
 assert_status "--all does not disconnect" 2 bash "$here/connect-agent.sh" --all --disconnect
