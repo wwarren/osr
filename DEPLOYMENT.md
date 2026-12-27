@@ -18,7 +18,8 @@ empty. The pool can mix Ollama, LM Studio, llama.cpp, AirLLM, Strata (or strata-
 Basalt (Blackwell, or Basalt-Ada on Ada Lovelace), Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude. Optional service, model and companion CTs are
 listed under [Inference targets](INFERENCE_TARGETS.md#inference-targets); standalone
 [MQTT and hcom targets](AGENT_COORDINATION.md#agent-coordination-targets) connect agents across
-containers. The router CT's metrics stack sees the router only; the
+containers, and [agent memory](AGENT_MEMORY.md) covers their memory and document
+search. The router CT's metrics stack sees the router only; the
 [monitoring target](targets/monitoring/README.md) watches every service, target and
 Proxmox node from its own CT and sends alerts through ntfy.
 

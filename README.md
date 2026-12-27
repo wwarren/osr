@@ -34,11 +34,8 @@ New users should follow the [first-time installation guide](INSTALLATION-GUIDE.m
 | [First-time installation](INSTALLATION-GUIDE.md) | Step-by-step setup and verification for a new user |
 | [Deployment](DEPLOYMENT.md) | Router container defaults, services, ports, and request path |
 | [Inference targets](INFERENCE_TARGETS.md) | Model server options, Proxmox tags, and provisioner questions; links to each target's own guide |
-| [Choosing a memory target](INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target) | When to use RAG, Memora, Mem0 or Honcho |
+| [Agent memory](AGENT_MEMORY.md) | Choosing, connecting and sharing the optional memory and document search targets: [Honcho](targets/honcho/README.md), [RAG](targets/rag-mcp/README.md) ([design](RAG_ARCHITECTURE.md)), [Memora](targets/memora/README.md) and [Mem0](targets/mem0/README.md) |
 | [Agent coordination](AGENT_COORDINATION.md) | MQTT broker, hcom relay, and optional Mattermost observer |
-| [RAG](targets/rag-mcp/README.md) | Optional document search for Open WebUI and the agents in its own CT: uploads, Git repositories, REST and MCP; [design](RAG_ARCHITECTURE.md) |
-| [Memora](targets/memora/README.md) | Optional long-term memory for Open WebUI users and the agents in its own CT, built on Microsoft Memora: MCP and REST |
-| [Mem0](targets/mem0/README.md) | Optional long-term memory for Open WebUI users and the agents in its own CT: separate facts that can be searched, corrected and deleted; MCP and REST |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana and ntfy in their own CT: every service and target probed, router and Proxmox metrics, phone alerts |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Optional infrastructure map and native service checks in its own CT; monitored by the OSR monitoring target |
 | [Image generation](IMAGE_GENERATION.md) | Image API routing, ComfyUI, and Open WebUI setup |

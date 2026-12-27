@@ -1,0 +1,134 @@
+# Agent memory and knowledge
+
+Four optional targets give Open WebUI users and the agents (Hermes, OpenClaw,
+OpenCode and DeepSeek Harness) something to look things up in:
+
+- **[RAG](targets/rag-mcp/README.md)** searches documents you give it.
+- **[Memora](targets/memora/README.md)**, **[Mem0](targets/mem0/README.md)** and
+  **[Honcho](targets/honcho/README.md)** remember what comes up in conversations.
+
+Each runs in its own CPU-only Debian 13 CT, with its own embedding model, outside
+the chat path: when one is down, chat goes on without it. This page helps you
+choose and connect them. Each target's guide has its settings, commands and
+recovery steps.
+
+## Which one to choose
+
+| Choose | When you want | Keep in mind |
+|---|---|---|
+| RAG | A knowledge base of documentation, code repositories, PDFs or web pages, not conversational memory | Needs no chat model: indexing and search use no LLM tokens. It does not learn from chats |
+| Memora | Lightweight memory across sessions for MCP agents: project facts, TODOs and architectural decisions | One service with an embedded database. Newer facts are merged into older ones, which stay as history |
+| Mem0 | Simple fact recall across sessions, or a plain add and search API for your own Python or TypeScript agent pipelines (LangGraph, CrewAI, AutoGen, Vercel AI SDK) | Facts can be read, corrected and deleted one by one. Adding uses the chat model unless `infer` is `false` |
+| Honcho | Memory for several agents or harnesses that infers unstated preferences, resolves contradictions over long periods and supplies compact, already summarized context | The heaviest on your model servers: it keeps using a chat model in the background |
+
+RAG goes well with any one memory target. Several memory targets can run
+together, but a model then has several sets of memory tools to choose from.
+
+"Memora" here is [Microsoft Memora](https://github.com/microsoft/Memora), not
+the unrelated [agentic-box/memora](https://github.com/agentic-box/memora), whose
+features (such as its graph UI) this target does not have.
+
+## Comparison
+
+| | RAG | Memora | Mem0 | Honcho |
+|---|---|---|---|---|
+| Installer name | `rag-mcp` | `memora` | `mem0` | `honcho` |
+| Stores | Documents, in searchable parts | Facts, with their history | Separate facts | Conversations, and what it concludes from them |
+| Saved by | Uploads, synchronized sources, and users saving their own files or text | A model or client that asks | A model or client that asks | The agents' memory plugins, or a model or client that asks |
+| Chat model | None | JSON output, 16384 tokens of context | JSON output, 32768 tokens of context | Tool calling, JSON output, 32768 tokens of context by default |
+| Chat model is used | Never | To extract and merge facts, and for `deep` recall | To extract facts | For every batch of new messages, for answers, and for consolidation in the background ("dreams") |
+| Database | PostgreSQL with pgvector | Chroma and SQLite | PostgreSQL with pgvector | PostgreSQL with pgvector |
+| Default size | 4 cores, 8 GiB RAM, 64 GiB disk | 4 cores, 8 GiB RAM, 32 GiB disk | 4 cores, 8 GiB RAM, 32 GiB disk | 4 cores, 8 GiB RAM, 48 GiB disk |
+| Ports for clients | 8091 (MCP), 8090 (REST, administrators) | 8095 (MCP and REST) | 8888 (MCP and REST) | 3000 (MCP), 8000 (API) |
+| In Open WebUI | OSR Knowledge | OSR Memory | Mem0 Memory | Honcho Memory |
+
+## Install
+
+Select the targets in the [OSR installer](INSTALLATION.md#install), or run a
+provisioner on the Proxmox host from a full checkout. For Mem0, for example (the
+others are in `targets/rag-mcp`, `targets/memora` and `targets/honcho`):
+
+```bash
+bash targets/mem0/provision-lxc.sh --dry-run   # the plan
+bash targets/mem0/provision-lxc.sh
+```
+
+You need an Open WebUI admin API key, and for the three memory targets a chat
+model that meets the needs above. The default model, the `fast` tier, is
+resolved to a suitable model at install and on every reconfigure.
+
+## Open WebUI
+
+A new install gives every Open WebUI user the tools, and each user a memory (or
+private RAG collection) of their own. Set `RAG_WEBUI_ACCESS`,
+`MEMORA_WEBUI_ACCESS`, `MEM0_WEBUI_ACCESS` or `HONCHO_WEBUI_ACCESS` to `keep` to
+leave a new connection to administrators until you grant it.
+
+The tools are switched on for new chats with models that support tool calling
+([Open WebUI tools per model](INFERENCE_TARGETS.md#open-webui-tools-per-model)).
+A model decides when to use them; none of the targets records every Open WebUI
+chat by itself. "Remember that …" makes a model save something.
+
+## Connect agents
+
+The OSR installer connects the agents selected in the same run. Later, on any
+Proxmox node, as root, use the target's `connect-agent.sh`. For Mem0:
+
+```bash
+bash targets/mem0/connect-agent.sh                # choose from a list
+bash targets/mem0/connect-agent.sh --all          # every running agent not connected yet
+bash targets/mem0/connect-agent.sh --disconnect   # what is stored stays
+```
+
+The agent provisioners also take `RAG_CT_ID`, `MEMORA_CT_ID`, `MEM0_CT_ID`, and
+`HONCHO_URL` with `HONCHO_CT_ID`.
+
+RAG, Memora and Mem0 reach every agent as MCP tools. Honcho reaches Hermes,
+OpenClaw and OpenCode through their memory plugins, which capture conversations,
+and DeepSeek Harness through MCP tools.
+
+## Who sees what
+
+- **Each agent has its own key** and, in the memory targets, a memory of its own.
+  In RAG it reads only the collections granted to it.
+- **Open WebUI holds one key per target** and names the signed-in user with each
+  request. Whoever has that key can name any user, so it must stay in Open WebUI.
+- **An administrator of the CT can read everything** in it.
+- **The chat model sees the text** it extracts facts from, so choose one you
+  trust with it.
+
+### Share between agents
+
+Agents share nothing by default, in Honcho too. To share on purpose:
+
+| Target | How |
+|---|---|
+| RAG | Grant several agents the same collection ([Who sees what](targets/rag-mcp/README.md#who-sees-what)) |
+| Mem0 | Issue their keys for one scope ([Keys and scopes](targets/mem0/README.md#keys-and-scopes)) |
+| Honcho | Issue their keys for one workspace ([Memory per user and client keys](targets/honcho/README.md#memory-per-user-and-client-keys)) |
+| Memora | Not offered: every agent keeps a memory of its own |
+
+For messages between agents rather than memory, see
+[agent coordination](AGENT_COORDINATION.md).
+
+## Manage and upgrade
+
+Each CT has a command for its clients and their keys: `rag-clients`,
+`memora-clients`, `mem0-clients` and `honcho-clients`. Revoking a key keeps what
+was stored; the target guides say how to delete it.
+
+`tools/upgrade-all.sh` upgrades all four, as does a provisioner's
+`--reconfigure`. A failed upgrade puts the previous release and data back. See
+[Updating](UPDATING.md).
+
+The embedding model is part of the stored data. Memora, Mem0 and Honcho keep
+theirs; RAG can use another, but its documents must then be added again.
+
+## More detail
+
+| Target | Guide | Design |
+|---|---|---|
+| RAG | [Guide](targets/rag-mcp/README.md) | [RAG architecture](RAG_ARCHITECTURE.md), [§17.11](ARCHITECTURE.md#1711-rag-document-retrieval-targetsrag-mcp) |
+| Memora | [Guide](targets/memora/README.md) | [§17.12](ARCHITECTURE.md#1712-memora-memory-targetsmemora) |
+| Mem0 | [Guide](targets/mem0/README.md) | [§17.13](ARCHITECTURE.md#1713-mem0-memory-targetsmem0) |
+| Honcho | [Guide](targets/honcho/README.md) | [§17.5](ARCHITECTURE.md#175-honcho-memory-targetshoncho) |

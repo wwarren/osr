@@ -15,7 +15,7 @@ read, corrected and deleted one by one. Both can run, but a model then has two
 sets of memory tools to choose from.
 
 Choose Mem0 for simple fact recall across sessions, or for an add and search API
-behind your own agent pipelines. [Compare it with RAG, Memora and Honcho](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+behind your own agent pipelines. [Compare it with RAG, Memora and Honcho](../../AGENT_MEMORY.md).
 
 ## Install
 

@@ -11,7 +11,7 @@ REST API). Nothing records conversations by itself. Honcho does capture agent
 conversations; both can run, but then a model has two sets of memory tools.
 
 Choose Memora for lightweight memory across sessions: project facts, TODOs and
-architectural decisions. [Compare it with RAG, Mem0 and Honcho](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+architectural decisions. [Compare it with RAG, Mem0 and Honcho](../../AGENT_MEMORY.md).
 
 The service is [`services/memora`](../../services/memora/). Memora has no
 releases, so `install-target.sh` pins one commit and uses it as a library.

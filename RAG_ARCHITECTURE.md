@@ -9,7 +9,8 @@ This design uses the repository's existing companion-target pattern to add an
 optional `rag-mcp` target. It provides document ingestion and hybrid retrieval to
 Open WebUI and selected agents through a REST API and an MCP server. It stays
 outside the Smart Router's chat dispatch path: loss of RAG must not block
-ordinary inference. It is separate from Honcho's conversation memory.
+ordinary inference. It is separate from conversation memory
+([Honcho, Memora and Mem0](AGENT_MEMORY.md)).
 
 ## Deployment and boundaries
 

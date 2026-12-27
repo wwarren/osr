@@ -62,34 +62,8 @@ are installed separately from the main OSR installer.
 | [MQTT](targets/mqtt/README.md) | Authenticated broker for agent coordination; see the [coordination guide](AGENT_COORDINATION.md#agent-coordination-targets) |
 | [hcom](targets/hcom/README.md) | Encrypted agent event relay installed into existing agent CTs; see the [coordination guide](AGENT_COORDINATION.md#agent-coordination-targets) |
 
-Honcho reaches Hermes, OpenClaw and OpenCode through their memory plugins and
-DeepSeek Harness through MCP tools.
-
-### Choosing a memory or knowledge target
-
-RAG searches documents you give it. Memora, Mem0 and Honcho remember what comes
-up in conversations. All four run in their own CPU-only CT with a local
-embedding model.
-
-| Choose | When you want | Keep in mind |
-|---|---|---|
-| [RAG](targets/rag-mcp/README.md) | A knowledge base of documentation, code repositories, PDFs or web pages, not conversational memory | PostgreSQL with pgvector, and no chat model: indexing and search use no LLM tokens. It does not learn from chats |
-| [Memora](targets/memora/README.md) | Lightweight memory across sessions for MCP agents: project facts, TODOs and architectural decisions | One service with an embedded database, and no tool calling needed from its chat model. Newer facts are merged into older ones, which stay as history. Saves only when a model or client asks |
-| [Mem0](targets/mem0/README.md) | Simple fact recall across sessions, or a plain add and search API for your own Python or TypeScript agent pipelines (LangGraph, CrewAI, AutoGen, Vercel AI SDK) | PostgreSQL with pgvector. Facts can be read, corrected and deleted one by one. Saves only when a model or client asks; adding uses the chat model unless `infer` is `false` |
-| [Honcho](targets/honcho/README.md) | Memory for several agents or harnesses that infers unstated preferences, resolves contradictions over long periods and supplies compact, already summarized context | The heaviest on your model servers: its deriver and dreams keep using a chat model in the background, and that model needs tool calling and structured output |
-
-**Sharing between agents.** Each agent has a memory of its own by default, in
-Honcho too. To share one, issue the agents' keys for the same Honcho workspace
-([Memory per user and client keys](targets/honcho/README.md#memory-per-user-and-client-keys))
-or Mem0 scope ([Keys and scopes](targets/mem0/README.md#keys-and-scopes)).
-
-**Combining them.** RAG goes well with any one memory target. Several memory
-targets can run together, but a model then has several sets of memory tools to
-choose from.
-
-"Memora" here is [Microsoft Memora](https://github.com/microsoft/Memora), not
-the unrelated [agentic-box/memora](https://github.com/agentic-box/memora), whose
-features (such as its graph UI) this target does not have.
+[Agent memory](AGENT_MEMORY.md) compares Honcho, RAG, Memora and Mem0, and covers
+connecting agents to them.
 
 ## Proxmox tags
 

@@ -18,8 +18,9 @@ Harness agent frameworks, Open Terminal and ComfyUI. Standalone MQTT and hcom to
 targets coordinate the agent CTs, with optional Mattermost handoffs (§17.7), and a
 standalone monitoring target watches all of them (§17.10).
 The optional [RAG MCP target](RAG_ARCHITECTURE.md) adds document retrieval for
-Open WebUI and the agents (§17.11), and the optional Mem0 target a memory of
-separate facts (§17.13).
+Open WebUI and the agents (§17.11), and the optional Memora and Mem0 targets a
+memory of facts (§17.12, §17.13). [Agent memory](AGENT_MEMORY.md) compares them
+with Honcho.
 
 GPU workloads stay out of the router CT, configuration lives in a Gitea
 repository when available, and changes are applied with validation and

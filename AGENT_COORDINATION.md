@@ -57,6 +57,6 @@ cursor, retries failed HTTP deliveries, starts at new messages and never
 replays history after a database replacement; delivery is at least once. Run
 one observer per relay group. `/etc/mqtt-target/relay.json` must stay out of
 Git. No bus-to-Honcho archive exists, but native memory plugins can record bus
-content an agent reads. Details: [hcom guide](targets/hcom/README.md),
+content an agent reads ([agent memory](AGENT_MEMORY.md)). Details: [hcom guide](targets/hcom/README.md),
 [architecture](ARCHITECTURE.md#177-mqtt-and-hcom-agent-coordination).
 
