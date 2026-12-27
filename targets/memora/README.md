@@ -10,6 +10,9 @@ It is outside the chat path: when it is down, chat goes on without it.
 REST API). Nothing records conversations by itself. Honcho does capture agent
 conversations; both can run, but then a model has two sets of memory tools.
 
+Choose Memora for lightweight memory across sessions: project facts, TODOs and
+architectural decisions. [Compare it with RAG, Mem0 and Honcho](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+
 The service is [`services/memora`](../../services/memora/). Memora has no
 releases, so `install-target.sh` pins one commit and uses it as a library.
 

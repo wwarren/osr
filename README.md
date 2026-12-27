@@ -34,6 +34,7 @@ New users should follow the [first-time installation guide](INSTALLATION-GUIDE.m
 | [First-time installation](INSTALLATION-GUIDE.md) | Step-by-step setup and verification for a new user |
 | [Deployment](DEPLOYMENT.md) | Router container defaults, services, ports, and request path |
 | [Inference targets](INFERENCE_TARGETS.md) | Model server options, Proxmox tags, and provisioner questions; links to each target's own guide |
+| [Choosing a memory target](INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target) | When to use RAG, Memora, Mem0 or Honcho |
 | [Agent coordination](AGENT_COORDINATION.md) | MQTT broker, hcom relay, and optional Mattermost observer |
 | [RAG](targets/rag-mcp/README.md) | Optional document search for Open WebUI and the agents in its own CT: uploads, Git repositories, REST and MCP; [design](RAG_ARCHITECTURE.md) |
 | [Memora](targets/memora/README.md) | Optional long-term memory for Open WebUI users and the agents in its own CT, built on Microsoft Memora: MCP and REST |

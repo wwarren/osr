@@ -14,6 +14,9 @@ person from whole conversations; Mem0 keeps a list of separate facts that can be
 read, corrected and deleted one by one. Both can run, but a model then has two
 sets of memory tools to choose from.
 
+Choose Mem0 for simple fact recall across sessions, or for an add and search API
+behind your own agent pipelines. [Compare it with RAG, Memora and Honcho](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+
 ## Install
 
 Select `mem0` in the OSR installer, or run this on the Proxmox host from a full

@@ -7,6 +7,9 @@ only read, except that a signed-in Open WebUI user can save text and attached
 files to their own collection.
 It is outside the chat path: when it is down, chat goes on without it.
 
+Choose RAG for a knowledge base of documents, not for remembering conversations.
+[Compare it with Memora, Mem0 and Honcho](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+
 The design, field definitions and contracts are in
 [RAG_ARCHITECTURE.md](../../RAG_ARCHITECTURE.md); the application is
 [`services/rag`](../../services/rag/).

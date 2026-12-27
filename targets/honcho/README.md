@@ -9,6 +9,10 @@ embedding model, [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedd
 (Q8_0, 1024 dimensions) on llama.cpp's `llama-server`. No GPU and no external
 embedding server are needed; Honcho's chat model runs on your model servers.
 
+Choose Honcho when several agents need memory that infers preferences and
+resolves contradictions over time, and your model servers can carry its constant
+background work. [Compare it with RAG, Memora and Mem0](../../INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
+
 **Access.** The CT firewall admits the router and the selected agent CTs
 (Hermes, OpenClaw, DeepSeek Harness) to ports 8000 (API) and 3000 (MCP) and
 blocks other inbound traffic. Both ports belong to the client gateway

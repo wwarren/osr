@@ -16,7 +16,8 @@ The installer's menu has three groups:
 - **Agent harnesses:** Hermes, OpenClaw, DeepSeek Harness and OpenCode.
 - **Accessories:** Gitea, Mattermost, Honcho memory, Open Terminal, RAG
   document search (`rag-mcp`), Memora memory (`memora`)
-  and Mem0 memory (`mem0`).
+  and Mem0 memory (`mem0`). See
+  [Choosing a memory or knowledge target](INFERENCE_TARGETS.md#choosing-a-memory-or-knowledge-target).
 
 Enter names or menu numbers (comma-separated), or Enter for none. The menu's
 order is not the install order: Gitea and Mattermost are created before the
