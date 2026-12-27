@@ -42,6 +42,15 @@ features (such as its graph UI) this target does not have.
 | Ports for clients | 8091 (MCP), 8090 (REST, administrators) | 8095 (MCP and REST) | 8888 (MCP and REST) | 3000 (MCP), 8000 (API) |
 | In Open WebUI | OSR Knowledge | OSR Memory | Mem0 Memory | Honcho Memory |
 
+**The context must really be served.** A memory target refuses a model whose
+server reports a smaller window in use than the target needs, even when the model
+supports more. If the server does not report it (Ollama models without `num_ctx`,
+unloaded LM Studio models), the model's maximum counts, and the real window may be
+too small. Set the context window on the server explicitly. With
+`HONCHO_CONTEXT_TOKENS=auto`, Honcho needs a model that supports 32768 tokens but
+fits its budgets to the window served, down to 8192
+([details](targets/honcho/README.md#auto-budgets-follow-the-served-window)).
+
 ## Install
 
 Select the targets in the [OSR installer](INSTALLATION.md#install), or run a
