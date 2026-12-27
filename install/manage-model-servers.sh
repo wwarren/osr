@@ -2316,6 +2316,11 @@ try:
                             ("balancing", "sticky_seconds")):
         if cp.has_option(section, option) and float(cp.get(section, option)) < 0:
             err(rel, "[%s] %s must not be negative" % (section, option))
+    if cp.has_option("balancing", "spill"):
+        cp.getboolean("balancing", "spill")
+    if cp.get("balancing", "tools_spill_min_class", fallback="fast").strip().lower() \
+            not in ("", "fast", "medium", "large", "xlarge"):
+        err(rel, "[balancing] tools_spill_min_class must be fast, medium, large or xlarge")
 except (configparser.Error, ValueError) as exc:
     err(rel, str(exc))
 

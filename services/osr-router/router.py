@@ -78,6 +78,8 @@ METRICS = {
                            "how they were served and the HTTP status returned."),
     "osr_upstream_failures_total": ("counter", "Attempts on a model server that failed, by reason: "
                                     "connect, transport, no_reply, http_<status>, tool_rejection."),
+    "osr_spilled_requests_total": ("counter", "Requests given to another model or server because the first "
+                                   "choice had no free slot, by class and the server chosen."),
     "osr_response_start_seconds": ("histogram", "Chat requests answered below 400: seconds from "
                                    "arrival until the response headers were sent (model load and "
                                    "prompt processing included, where the server waits for them)."),
@@ -306,6 +308,11 @@ _DEFAULTS = {
         # Taken off a candidate's score for each request this router has in
         # flight on its server. 0 turns load awareness off.
         "busy_penalty": "0.03",
+        # When the best server has no free slot, use a free one that serves
+        # another model (a bigger class first, then a smaller) before queueing.
+        "spill": "true",
+        # The smallest class a request with tools may spill down to.
+        "tools_spill_min_class": "fast",
         # How long a conversation prefers the server and model that answered
         # it last, among equally good candidates. 0 turns it off.
         "sticky_seconds": "1800",
@@ -715,6 +722,7 @@ W_LOADED = _cfg.getfloat("weights", "loaded_bonus")
 W_TOOLS = _cfg.getfloat("weights", "tool_match")
 W_TIER_MEMBER = max(0.0, _cfg.getfloat("weights", "tier_member"))
 BUSY_PENALTY = max(0.0, _cfg.getfloat("balancing", "busy_penalty"))
+SPILL = _cfg.getboolean("balancing", "spill")
 STICKY_SECONDS = max(0.0, _cfg.getfloat("balancing", "sticky_seconds"))
 TIER_MODELS_ENABLED = _cfg.getboolean("balancing", "tier_models")
 # The alias agents give their sub-tasks (see [subagents] in router.ini).
@@ -803,6 +811,11 @@ if TOOLS_MIN_CLASS and TOOLS_MIN_CLASS not in CLASS_ORDER:
     log.warning("ignoring [classification] tools_min_class = %r (use one of %s, "
                 "or blank)", TOOLS_MIN_CLASS, ", ".join(CLASS_ORDER))
     TOOLS_MIN_CLASS = ""
+TOOLS_SPILL_MIN_CLASS = _cfg.get("balancing", "tools_spill_min_class").strip().lower() or "fast"
+if TOOLS_SPILL_MIN_CLASS not in CLASS_ORDER:
+    log.warning("ignoring [balancing] tools_spill_min_class = %r (use one of %s)",
+                TOOLS_SPILL_MIN_CLASS, ", ".join(CLASS_ORDER))
+    TOOLS_SPILL_MIN_CLASS = "fast"
 TOOLS_STRICT = _cfg.getboolean("classification", "tools_strict")
 TOOL_KINDS = frozenset(k for k in _json_list(_cfg, "classification", "tool_kinds")
                        if k in OPENAI_KINDS)
@@ -1117,9 +1130,15 @@ def note_conversation(server: str) -> None:
     _CONVERSED[server] = time.monotonic()
 
 
-def in_flight(server: str) -> int:
-    """Requests in flight on a server, as far as load awareness is on."""
-    return server_load(server) if BUSY_PENALTY > 0 else 0
+def in_flight(server: str) -> float:
+    """Requests in flight for each one the server runs at once (1.0: every
+    slot is taken), as far as load awareness is on."""
+    return server_load(server) / server_slots(server) if BUSY_PENALTY > 0 else 0
+
+
+def spilling() -> bool:
+    """Does a request pass a full server for a free one of another class?"""
+    return SPILL and BUSY_PENALTY > 0
 
 
 # conversation key -> (server, model, time of its last answer), oldest first.
@@ -1182,8 +1201,8 @@ def remember_choice(keys: list, entry: dict) -> None:
 
 
 def order_tied(tied: list, sticky=None) -> list:
-    """Order candidates that are equally good: the server with the fewest
-    requests in flight first, then the one this conversation used last. What is
+    """Order candidates that are equally good: the server with the smallest
+    share of its slots in use first, then the one this conversation used last. What is
     still equal keeps the order it came in (the rotation's)."""
     if len(tied) < 2:
         return tied
@@ -2027,13 +2046,33 @@ def wants_tools(body: dict) -> bool:
     return body.get("tool_choice") != "none" and body.get("function_call") != "none"
 
 
+def context_needed(body: dict) -> int:
+    """A cautious estimate of the context a request takes, in tokens: its text
+    and tools at three characters each, and the answer it allows for."""
+    if not isinstance(body, dict):
+        return 0
+    messages = body.get("messages")
+    messages = messages if isinstance(messages, list) else []
+    chars = sum(len(_message_parts(m)[0]) for m in messages)
+    calls = [m["tool_calls"] for m in messages if isinstance(m, dict) and m.get("tool_calls")]
+    for extra in (calls, body.get("tools"), body.get("functions")):
+        chars += len(json.dumps(extra, default=str)) if extra else 0
+    return chars // 3 + (positive_int(body.get("max_completion_tokens")) or positive_int(body.get("max_tokens")) or 0)
+
+
 def apply_tool_needs(need: dict, body: dict) -> dict:
     """Mark a tool request, and raise its class to tools_min_class."""
-    need = dict(need, tools=wants_tools(body))
+    need = dict(need, tools=wants_tools(body), context=context_needed(body))
     if need["tools"] and TOOLS_MIN_CLASS and \
             CLASS_ORDER.index(need["class"]) < CLASS_ORDER.index(TOOLS_MIN_CLASS):
         need["class"] = TOOLS_MIN_CLASS
     return need
+
+
+def tier_need(need: dict, alias: str) -> dict:
+    """The need of a request that names a tier: that class, and nothing
+    smaller even when its servers are busy (named_tier)."""
+    return dict(need, **{"class": TIER_NAMES[alias], "named_tier": True})
 
 
 def _in_band(params: float, low: float, high: float) -> bool:
@@ -2139,11 +2178,130 @@ def score_entry(entry: dict, need: dict) -> float:
     # Each request already in flight on the server counts against it, so a busy
     # server gives way to an equally good idle one at once, and to a slightly
     # worse one (the same model not yet loaded elsewhere, say) as it gets busier.
-    score -= BUSY_PENALTY * in_flight(entry["server"])
+    # With spill on it stops at a full server: spread_load takes over there.
+    load = in_flight(entry["server"])
+    score -= BUSY_PENALTY * (min(load, 1.0) if spilling() else load)
     return score
 
 
-def rank_candidates(need: dict, inventory: dict = None, affinity: list = None) -> list:
+class Ranked(list):
+    """Entries in the order to try. spilled: the first is not the one that fits
+    best, because that one had no free slot. stopgap: the (server, model) pairs
+    of a smaller class than asked for, that a task should not settle on."""
+    spilled = False
+    stopgap = frozenset()
+
+
+LOAD_COST = 0.5   # of a server: what having to load the model first counts as
+SMALLER = 10   # class_steps of a model below the requested class start here
+
+
+def class_steps(entry: dict, need: dict) -> int:
+    """How far a model's class is from the requested one, in the order to spill:
+    0 the class itself, 1-3 bigger ones (nearest first), then the smaller ones
+    (nearest first), last a model of unknown size."""
+    classes = set(tier_classes(entry))
+    if entry["params_b"] > 0:
+        classes.add(min(CLASS_ORDER, key=lambda cls: band_distance(entry, {"class": cls})))
+    if not classes:
+        return 2 * SMALLER
+    wanted = CLASS_ORDER.index(need["class"])
+    steps = [CLASS_ORDER.index(cls) - wanted for cls in classes]
+    return min(step if step >= 0 else SMALLER - step for step in steps)
+
+
+def models_in_use() -> dict:
+    """server -> the models answering a request there now."""
+    using = {}
+    for server, model in agent_requests() + list(_IN_FLIGHT_MODELS):
+        using.setdefault(server, set()).add(model)
+    return using
+
+
+def queue_depth(entry: dict, using: dict) -> int:
+    """How many rounds of requests are ahead of a new one: 0 while the server
+    has a free slot. One more for a model that is not loaded while the server
+    is answering with another, which it would have to unload."""
+    server = entry["server"]
+    swaps = entry.get("loaded") is False and bool(using.get(server)) and entry["name"] not in using[server]
+    return server_load(server) // server_slots(server) + swaps
+
+
+def may_spill_to(entry: dict, need: dict, vision: bool) -> bool:
+    """Can this model stand in for a better one that is busy? It must hold the
+    whole request, see its images, and not be below tools_spill_min_class."""
+    context = entry.get("served_context_length") or entry.get("context_length")
+    if context and context < need.get("context", 0):
+        return False
+    if vision and not entry["is_vision"]:
+        return False
+    steps = class_steps(entry, need)
+    return not (need.get("tools") and SMALLER < steps < 2 * SMALLER
+                and CLASS_ORDER.index(need["class"]) - (steps - SMALLER) < CLASS_ORDER.index(TOOLS_SPILL_MIN_CLASS))
+
+
+def spread_load(ranked: list, need: dict, home=None) -> Ranked:
+    """Put a server with a free slot first when the best one has none.
+
+    The scores alone cannot do this: a model of another class trails by about
+    a whole band_fit, so requests would queue many deep on the servers of one
+    class while the others stand idle. So, once the first choice is full:
+
+    1. The fewest rounds of requests ahead (none: a free slot).
+    2. The requested class, then the bigger ones, then the smaller ones
+       (never a smaller one when the request names a tier).
+    3. A loaded model before one that must be loaded, then the ranking.
+
+    home: the (server, model) an agent's task has been using. The task stays
+    while there is a free slot; when there is none it moves to a free replica
+    of its model, or to a free model of its class or a bigger one, but never to
+    a smaller one: that would cost its prompt cache and its quality."""
+    result = Ranked(ranked)
+    if not spilling() or not ranked:
+        return result
+    using = models_in_use()
+    depth = {id(e): queue_depth(e, using) for e in ranked}
+    first = ranked[0]
+    staying = next((e for e in ranked if (e["server"], e["name"]) == home), None) if home else None
+    if staying is not None:
+        better = [e for e in ranked if class_steps(e, need) < SMALLER or e["name"] == staying["name"]]
+        better = [e for e in better if may_spill_to(e, need, bool(need.get("vision")) and staying["is_vision"])
+                  and depth[id(e)] + (e.get("loaded") is False) < depth[id(staying)]]
+        target = min(better, key=lambda e: (depth[id(e)] + (e.get("loaded") is False),
+                                            e["name"] != staying["name"], class_steps(e, need)),
+                     default=staying)
+        result = Ranked([target] + [e for e in ranked if e is not target])
+        result.spilled = target is not staying
+        return result
+    if not depth[id(first)]:
+        return result
+    vision = bool(need.get("vision")) and first["is_vision"]
+    # A tier asked for by name is a minimum (or what comes closest to it).
+    floor = max(SMALLER - 1, class_steps(first, need)) if need.get("named_tier") else 2 * SMALLER
+    fit = [e for e in ranked if e is first
+           or (may_spill_to(e, need, vision) and class_steps(e, need) <= floor)]
+    fitting = {id(e) for e in fit}
+    # sorted() keeps the ranking's order among equals.
+    fit.sort(key=lambda e: (depth[id(e)], class_steps(e, need), e.get("loaded") is False))
+    result = Ranked(fit + [e for e in ranked if id(e) not in fitting])
+    result.spilled = fit[0] is not first
+    if class_steps(first, need) < SMALLER:
+        result.stopgap = frozenset((e["server"], e["name"]) for e in fit if class_steps(e, need) >= SMALLER)
+    return result
+
+
+def rank_candidates(need: dict, inventory: dict = None, affinity: list = None) -> Ranked:
+    """All usable (server, model) pairs, in the order to try: by fit, and past
+    the servers that have no free slot (spread_load)."""
+    ranked = rank_by_fit(need, inventory, affinity)
+    # From its second request on, an agent's task keeps its model.
+    home = sticky_choice(affinity) if need.get("tools") and affinity and len(affinity) > 1 else None
+    if home and not any((e["server"], e["name"]) == home and class_steps(e, need) < SMALLER for e in ranked):
+        home = None   # it was only a stopgap, or is gone
+    return spread_load(ranked, need, home)
+
+
+def rank_by_fit(need: dict, inventory: dict = None, affinity: list = None) -> list:
     """All usable (server, model) pairs, best first. affinity: the request's
     conversation_keys, so that equally good candidates start with the one the
     conversation used last."""
@@ -2262,17 +2420,25 @@ def place_subagent(need: dict, min_context: int = 0, skip=(), affinity: list = N
     server beats a better model with a queue.
 
     1. The smallest share of its slots in use. A model that must be loaded
-       first counts as one request busier.
+       first counts as LOAD_COST busier: after a free server that has its
+       model loaded, before a full one.
     2. A server no conversation used lately, then the one unused longest: the
        parent's is the last, because a sub-task there would push the parent's
        prompt out of the cache.
-    3. The better model for the work. Equals take turns."""
+    3. The better model for the work. Equals take turns.
+
+    When none of them has a free slot, smaller models that have one join in
+    (unless [subagents] models names the ones to use)."""
     pool = [e for e in subagent_pool(min_context) if e["server"] not in skip] or subagent_pool(min_context)
     if need.get("vision"):
         pool = [e for e in pool if e["is_vision"]] or pool
-    using, resident = {}, {}
-    for server, model in agent_requests() + list(_IN_FLIGHT_MODELS):
-        using.setdefault(server, set()).add(model)
+    using, resident = models_in_use(), {}
+    if spilling() and not SUBAGENT_MODELS and pool and all(queue_depth(e, using) for e in pool):
+        vision = bool(need.get("vision")) and pool[0]["is_vision"]
+        pool = pool + [e for e in INVENTORY.get("models", [])
+                       if e not in pool and e["server"] not in skip and _qualifies(e, min_context)
+                       and e["name"].lower() not in SUBAGENT_EXCLUDE
+                       and not queue_depth(e, using) and may_spill_to(e, need, vision)]
     for entry in INVENTORY.get("models", []):
         if entry.get("loaded"):
             resident.setdefault(entry["server"], set()).add(entry["name"])
@@ -2295,7 +2461,7 @@ def place_subagent(need: dict, min_context: int = 0, skip=(), affinity: list = N
         at = _CONVERSED.get(server)
         return at if at is not None and now - at < PROTECT_SECONDS else 0.0
 
-    pool.sort(key=lambda e: (round(share[e["server"]], 3) + (e.get("loaded") is False),
+    pool.sort(key=lambda e: (round(share[e["server"]], 3) + LOAD_COST * (e.get("loaded") is False),
                              conversed(e["server"]), -round(score_entry(e, need), 2)))
     # A sub-task stays where its first answer came from. Its first request is
     # not looked up: siblings may open with the same words.
@@ -2741,6 +2907,9 @@ async def _dispatch_direct(candidates: list, body: dict, headers: dict,
                 "X-Router-Mode": "discovery",
                 "X-Router-Candidates": str(len(candidates)),
             }
+            if getattr(candidates, "spilled", False) and position == 0:
+                router_headers["X-Router-Spill"] = "1"
+                count("osr_spilled_requests_total", server=entry["server"], **{"class": need["class"]})
             router_headers.update(extra_headers or {})
             if buffered is not None:
                 return Response(content=buffered, status_code=upstream_response.status_code,
@@ -2791,6 +2960,8 @@ async def routing_inventory():
         # Dispatchers may report load (/routing/leases) and ask for a server
         # (/routing/place).
         "leases": True,
+        # /routing/place also decides whether a task moves off a full server.
+        "spill": spilling(),
         "subagents": {"enabled": SUBAGENTS_ENABLED,
                       "models": sorted({e["name"] for e in subagent_pool()}) if SUBAGENTS_ENABLED else []},
         "errors": INVENTORY.get("errors", {}),
@@ -2882,7 +3053,7 @@ async def routing_explain(request: Request):
     need = apply_tool_needs(classify_request(messages or []), body)
     requested = str(body.get("model") or "").strip()
     if requested in TIER_NAMES:
-        need = dict(need, **{"class": TIER_NAMES[requested]})
+        need = tier_need(need, requested)
     if requested == SUBAGENT_ALIAS:
         need = subagent_need(need)
     candidates = (place_subagent(need) if requested == SUBAGENT_ALIAS and SUBAGENTS_ENABLED
@@ -2892,6 +3063,8 @@ async def routing_explain(request: Request):
         "legacy_tier": analyze_complexity(routing_text(messages or [])),
         "chosen": ({"model": candidates[0]["name"], "server": candidates[0]["server"]}
                    if candidates else None),
+        # true: a better fit had no free slot.
+        "spilled": getattr(candidates, "spilled", False),
         "candidates": [
             {"model": e["name"], "server": e["server"], "params_b": e["params_b"],
              "tools": e.get("tools"), "tiers": tier_classes(e),
@@ -2902,8 +3075,31 @@ async def routing_explain(request: Request):
     })
 
 
-def _placement(body: dict, min_context: int, skip: set, prefer_loaded: bool) -> list:
-    """The entries to try for a dispatcher's request, in order."""
+def _take_report(client: str, leases: dict, confirmed) -> int:
+    """Replace what a dispatcher has in flight with its new report."""
+    registered, taken = set(SERVERS), {}
+    for key, lease in list(leases.items())[:LEASES_PER_CLIENT_MAX]:
+        if isinstance(lease, dict) and lease.get("server") in registered:
+            alias = str(lease.get("alias") or "")
+            taken[key] = {"server": lease["server"], "model": str(lease.get("model") or ""), "alias": alias}
+            if alias != SUBAGENT_ALIAS:
+                note_conversation(lease["server"])
+    for key in [*(confirmed if isinstance(confirmed, list) else []), *taken]:
+        if isinstance(key, str) and _PLACED.get(key, (0, None))[1] == client:
+            del _PLACED[key]
+    agent_requests()
+    if taken and (client in _LEASES or len(_LEASES) < LEASE_CLIENTS_MAX):
+        _LEASES[client] = (time.monotonic(), taken)
+    else:
+        _LEASES.pop(client, None)
+    return len(taken)
+
+
+def _placement(body: dict, min_context: int, skip: set, prefer_loaded: bool, home=None) -> list:
+    """The entries to try for a dispatcher's request, in order. home: the
+    (server, model) its task has been using."""
+    if home and home[0] in skip:
+        home = None
     requested = str(body.get("model") or "").strip()
     need = apply_tool_needs(classify_request(body.get("messages") or []), body)
     if requested == SUBAGENT_ALIAS:
@@ -2911,17 +3107,18 @@ def _placement(body: dict, min_context: int, skip: set, prefer_loaded: bool) -> 
         if SUBAGENTS_ENABLED:
             return place_subagent(need, min_context, skip)
     elif requested in TIER_NAMES:
-        need = dict(need, **{"class": TIER_NAMES[requested]})
+        need = tier_need(need, requested)
     elif requested.lower() not in ("", "auto"):
         named = [e for e in find_named_model(requested) if _qualifies(e, min_context)]
         if named:
-            # The least busy replica; one that must load the model counts as
-            # one request busier.
-            return sorted(named, key=lambda e: (
+            # The least busy replica; one that must load the model comes after
+            # a free one and before a full one.
+            named.sort(key=lambda e: (
                 e["server"] in skip,
-                server_load(e["server"]) / server_slots(e["server"]) + (e.get("loaded") is False),
+                server_load(e["server"]) / server_slots(e["server"]) + LOAD_COST * (e.get("loaded") is False),
                 e.get("loaded") is not True))
-    ranked = [e for e in rank_candidates(need) if _qualifies(e, min_context)]
+            return spread_load(named, need, home) if home else named
+    ranked = [e for e in rank_by_fit(need) if _qualifies(e, min_context)]
     ranked.sort(key=lambda e: e["server"] in skip)
     if prefer_loaded and ranked:
         # A model in memory first, so an agent need not wait for a load; then
@@ -2930,7 +3127,10 @@ def _placement(body: dict, min_context: int, skip: set, prefer_loaded: bool) -> 
                                    {True: 0, None: 1, False: 2}.get(e.get("loaded"), 1)))
         first = ranked[0]["name"]
         ranked.sort(key=lambda e: (e["server"] in skip, e["name"] != first))
-    return ranked
+    usable = [e for e in ranked if e["server"] not in skip]
+    spread = spread_load(usable, need, home)
+    spread.extend(e for e in ranked if e["server"] in skip)
+    return spread
 
 
 @app.post("/routing/place")
@@ -2938,7 +3138,9 @@ async def routing_place(request: Request):
     """Choose a server for a request that an agent's dispatcher will send there
     itself, and count the server as taken in the same step. Body: client, id
     (of this reservation), request (the chat request; only its model for a
-    named one), min_context, skip_servers, prefer_loaded."""
+    named one), min_context, skip_servers, prefer_loaded; for a task under way
+    home ({server, model} it has been using), and leases and confirmed as for
+    /routing/leases, so that its own last request does not count against it."""
     try:
         payload = await request.json()
     except Exception as exc:
@@ -2949,16 +3151,27 @@ async def routing_place(request: Request):
             and _CLIENT_OK.fullmatch(key) and isinstance(body, dict)):
         return _error(400, "client, id and request are required.", "invalid_body")
     skip = {s for s in payload.get("skip_servers") or [] if isinstance(s, str)}
+    if isinstance(payload.get("leases"), dict):
+        _take_report(client, payload["leases"], payload.get("confirmed"))
+    home = payload.get("home")
+    home = (home.get("server"), home.get("model")) if isinstance(home, dict) else None
     ranked = _placement(body, positive_int(payload.get("min_context")) or 0, skip,
-                        payload.get("prefer_loaded") is not False)
+                        payload.get("prefer_loaded") is not False, home)
+    stopgap = getattr(ranked, "stopgap", ())
     if ranked:
         agent_requests()   # forgets expired reservations
         if len(_PLACED) < PLACED_MAX:
             _PLACED[key] = (time.monotonic(), client, ranked[0]["server"], ranked[0]["name"])
         if body.get("model") != SUBAGENT_ALIAS:
             note_conversation(ranked[0]["server"])
+        if getattr(ranked, "spilled", False):
+            need = apply_tool_needs(classify_request(body.get("messages") or []), body)
+            count("osr_spilled_requests_total", server=ranked[0]["server"],
+                  **{"class": TIER_NAMES.get(body.get("model"), need["class"])})
     return JSONResponse({"id": key if ranked else None,
-                         "candidates": [{"model": e["name"], "server": e["server"]} for e in ranked]})
+                         "candidates": [{"model": e["name"], "server": e["server"],
+                                         **({"stopgap": True} if (e["server"], e["name"]) in stopgap else {})}
+                                        for e in ranked]})
 
 
 @app.post("/routing/leases")
@@ -2974,23 +3187,7 @@ async def routing_leases(request: Request):
     client, leases = payload.get("client"), payload.get("leases")
     if not (isinstance(client, str) and _CLIENT_OK.fullmatch(client) and isinstance(leases, dict)):
         return _error(400, "client and leases are required.", "invalid_body")
-    registered, taken = set(SERVERS), {}
-    for key, lease in list(leases.items())[:LEASES_PER_CLIENT_MAX]:
-        if isinstance(lease, dict) and lease.get("server") in registered:
-            alias = str(lease.get("alias") or "")
-            taken[key] = {"server": lease["server"], "model": str(lease.get("model") or ""), "alias": alias}
-            if alias != SUBAGENT_ALIAS:
-                note_conversation(lease["server"])
-    confirmed = payload.get("confirmed")
-    for key in [*(confirmed if isinstance(confirmed, list) else []), *taken]:
-        if isinstance(key, str) and _PLACED.get(key, (0, None))[1] == client:
-            del _PLACED[key]
-    agent_requests()
-    if taken and (client in _LEASES or len(_LEASES) < LEASE_CLIENTS_MAX):
-        _LEASES[client] = (time.monotonic(), taken)
-    else:
-        _LEASES.pop(client, None)
-    return JSONResponse({"leases": len(taken)})
+    return JSONResponse({"leases": _take_report(client, leases, payload.get("confirmed"))})
 
 
 def _error(status: int, message: str, code: str) -> JSONResponse:
@@ -3074,7 +3271,7 @@ async def route_chat_completion(request: Request):
             candidates = place_subagent(need, affinity=affinity)
         if not candidates:
             if requested in TIER_NAMES:
-                need = dict(need, **{"class": TIER_NAMES[requested]})
+                need = tier_need(need, requested)
             candidates = rank_candidates(need, affinity=affinity)
         extra = {}
         if need["vision"] and not explicit and candidates \

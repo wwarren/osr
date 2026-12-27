@@ -93,7 +93,8 @@ alone.
 ## Requests a server runs at once
 
 The router spreads agents' [sub-tasks](ROUTING.md#sub-tasks-of-agents) by how
-many requests each server runs at once. LM Studio and the llama.cpp bridge
+many requests each server runs at once, and sends other requests elsewhere
+[once a server is full](ROUTING.md#when-a-class-is-busy). LM Studio and the llama.cpp bridge
 report it, Kindi takes one, and the installer registers a new target's
 `*_PARALLEL`. For any other server that runs several, say so:
 

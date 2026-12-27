@@ -2708,21 +2708,25 @@ def test_a_busy_server_gives_way_to_an_idle_twin(served):
     more = [router.InFlight(HOST_B), router.InFlight(HOST_B)]
     ranked = router.rank_candidates(need)
     assert [e["server"] for e in ranked] == [HOST_A, HOST_B]
+    # Both are full (one slot each), so the queue decides, not the score.
+    assert router.score_entry(ranked[0], need) == router.score_entry(ranked[1], need)
+    router.SPILL = False
     assert router.score_entry(ranked[0], need) - router.score_entry(ranked[1], need) == pytest.approx(0.06)
     for slot in (held, also, *more):
         slot.release()
 
 
-def test_a_loaded_server_keeps_its_lead_for_one_request_in_flight(served):
+def test_a_loaded_server_keeps_its_lead_while_it_has_a_free_slot(served):
     router, upstream, client = served
+    router.SERVER_SLOTS[HOST_A] = 2
     upstream.running = {HOST_A: ["qwen3:14b"], HOST_B: []}            # in memory on A only
     client.post("/routing/refresh")
     need = _need(router)
     assert set(_first_servers(router, need)) == {HOST_A}
     slots = [router.InFlight(HOST_A)]
-    assert set(_first_servers(router, need)) == {HOST_A}              # one request is no reason to load it elsewhere
+    assert set(_first_servers(router, need)) == {HOST_A}              # a slot is free: no reason to load it elsewhere
     slots.append(router.InFlight(HOST_A))
-    assert set(_first_servers(router, need)) == {HOST_B}              # two are
+    assert set(_first_servers(router, need)) == {HOST_B}              # full: B loads it
     for slot in slots:
         slot.release()
 
@@ -2737,6 +2741,184 @@ def test_busy_penalty_zero_turns_load_awareness_off(served, monkeypatch):
     assert all(router.score_entry(e, need) == idle_score for e in router.rank_candidates(need))
     for slot in slots:
         slot.release()
+
+
+# --- spill: a full server's requests go to other classes --------------------------
+def _sized_pool(router, sizes, cold=(), **fields):
+    """One server per model, named by its class: {"fast": 8, ...}."""
+    hosts = {name: f"http://10.1.0.{n}:11434" for n, name in enumerate(sizes, 1)}
+    models = [router.build_entry(hosts[name], dict(
+        {"name": name, "details": {"parameter_size": f"{size}B"}, "tools": True,
+         "loaded": name not in cold, "context_length": 131072}, **fields.get(name, {})))
+        for name, size in sizes.items()]
+    router.TIER_MEMBERS = {}
+    router.SERVERS[:] = list(hosts.values())
+    router.INVENTORY = {"models": models, "images": [], "errors": {}, "updated_at": time.time(),
+                        "servers": {host: {"up": True} for host in hosts.values()}}
+    return hosts
+
+
+FOUR = {"fast": 8, "medium": 14, "large": 32, "xlarge": 125}
+
+
+def _landed(router, need, times):
+    """The model each of several overlapping requests gets."""
+    slots, names = [], []
+    for _ in range(times):
+        entry = router.rank_candidates(need)[0]
+        slots.append(router.InFlight(entry["server"], entry["name"]))
+        names.append(entry["name"])
+    for slot in slots:
+        slot.release()
+    return names
+
+
+@pytest.mark.parametrize("wanted, order", [
+    ("fast", ["fast", "medium", "large", "xlarge"]), ("medium", ["medium", "large", "xlarge", "fast"]),
+    ("large", ["large", "xlarge", "medium", "fast"]), ("xlarge", ["xlarge", "large", "medium", "fast"])])
+@pytest.mark.parametrize("cold", [(), ("xlarge", "fast")])
+def test_a_busy_class_spills_up_then_down_then_queues_evenly(router, wanted, order, cold):
+    _sized_pool(router, FOUR, cold)
+    need = dict(_need(router), **{"class": wanted})
+    assert _landed(router, need, 8) == order * 2
+
+
+def test_spill_can_be_turned_off(router, monkeypatch):
+    _sized_pool(router, FOUR)
+    need = dict(_need(router), **{"class": "large"})
+    monkeypatch.setattr(router, "SPILL", False)
+    assert _landed(router, need, 6) == ["large"] * 6
+    monkeypatch.setattr(router, "SPILL", True)
+    monkeypatch.setattr(router, "BUSY_PENALTY", 0.0)
+    assert _landed(router, need, 6) == ["large"] * 6
+
+
+def test_slots_are_filled_before_spilling(router):
+    hosts = _sized_pool(router, FOUR)
+    router.SERVER_SLOTS[hosts["large"]] = 3
+    need = dict(_need(router), **{"class": "large"})
+    assert _landed(router, need, 6) == ["large"] * 3 + ["xlarge", "medium", "fast"]
+
+
+def test_a_tier_asked_for_by_name_is_a_minimum(router):
+    _sized_pool(router, FOUR)
+    assert _landed(router, router.tier_need(_need(router), "large"), 4) == ["large", "xlarge"] * 2
+    assert _landed(router, router.tier_need(_need(router), "xlarge"), 3) == ["xlarge"] * 3
+    # With no xlarge model at all, what comes closest is the minimum.
+    _sized_pool(router, {"fast": 8, "large": 32, "large2": 27})
+    assert set(_landed(router, router.tier_need(_need(router), "xlarge"), 4)) == {"large", "large2"}
+
+
+def test_spill_passes_over_models_that_cannot_do_the_work(router, monkeypatch):
+    _sized_pool(router, FOUR, xlarge={"context_length": 4096})
+    long = [user("word " * 4000)]
+    need = dict(router.apply_tool_needs(router.classify_request(long), {"messages": long}), **{"class": "large"})
+    assert need["context"] > 4096
+    assert _landed(router, need, 3) == ["large", "medium", "fast"]           # the prompt does not fit xlarge
+    agent = _need(router, tools=TOOLS)
+    monkeypatch.setattr(router, "TOOLS_SPILL_MIN_CLASS", "medium")
+    assert "fast" not in _landed(router, agent, 6)
+    _sized_pool(router, {"fast": 8, "medium-vl": 14, "large-vl": 32, "xlarge": 125})
+    picture = dict(_need(router), vision=True, **{"class": "large"})
+    seeing = {e["name"] for e in router.INVENTORY["models"] if e["is_vision"]}
+    assert set(_landed(router, picture, 4)) == seeing and len(seeing) == 2
+
+
+def test_a_cold_model_is_not_loaded_where_another_is_answering(router):
+    hosts = _sized_pool(router, {"large": 32, "xlarge": 125}, cold=("xlarge",))
+    router.SERVER_SLOTS[hosts["xlarge"]] = 2
+    need = dict(_need(router), **{"class": "large"})
+    held = [router.InFlight(hosts["large"], "large"), router.InFlight(hosts["xlarge"], "other")]
+    assert router.rank_candidates(need)[0]["name"] == "large"                 # one waits either way: the better fit
+    held.pop().release()
+    assert router.rank_candidates(need)[0]["name"] == "xlarge"
+    held.pop().release()
+
+
+def test_an_agents_task_moves_up_but_never_down(router):
+    hosts = _sized_pool(router, FOUR)
+    need = _need(router, tools=TOOLS)
+    keys = router.conversation_keys(_turns("a task", 1))
+    home = lambda: router.rank_candidates(need, affinity=keys)[0]            # noqa: E731
+    router.remember_choice(keys, home())
+    busy = router.InFlight(hosts["large"], "large")
+    moved = home()
+    assert moved["name"] == "xlarge"
+    router.remember_choice(keys, moved)
+    busy.release()
+    assert home()["name"] == "xlarge"                                       # its prompt cache is there now
+    held = [router.InFlight(hosts[name], name) for name in ("large", "xlarge")]
+    assert home()["name"] == "xlarge"                                       # medium and fast are free: it waits
+    assert router.rank_candidates(need)[0]["name"] == "medium"              # a new task does not
+    for slot in held:
+        slot.release()
+
+
+def test_a_spilled_answer_says_so_and_is_counted(served):
+    router, upstream, client = served
+    hosts = _sized_pool(router, FOUR)
+    body = {"model": "auto", "tools": TOOLS, "messages": [user("hi")]}
+    first = client.post("/v1/chat/completions", json=body)
+    assert first.headers["x-router-model"] == "large" and "x-router-spill" not in first.headers
+    slot = router.InFlight(hosts["large"], "large")
+    assert client.post("/routing/explain", json=body).json()["spilled"] is True
+    answer = client.post("/v1/chat/completions", json=dict(body, messages=[user("another")]))
+    assert (answer.headers["x-router-model"], answer.headers["x-router-spill"]) == ("xlarge", "1")
+    assert _metric(client.get("/metrics").text, "osr_spilled_requests_total",
+                   **{"class": "large", "server": hosts["xlarge"]}) == 1
+    slot.release()
+
+
+def test_placements_spill_and_mark_stopgaps(served):
+    router, upstream, client = served
+    hosts = _sized_pool(router, FOUR)
+    request = {"model": "auto", "tools": TOOLS, "messages": [user("hi")]}
+
+    def place(n, **more):
+        return client.post("/routing/place", json=dict(
+            {"client": "ct", "id": f"p{n}", "min_context": 32768, "request": request}, **more)).json()["candidates"]
+    placed = [place(n)[0] for n in range(4)]
+    assert [p["model"] for p in placed] == ["large", "xlarge", "medium", "fast"]
+    assert [p.get("stopgap", False) for p in placed] == [False, False, True, True]
+    # A task's own last request, already over, does not push it off its server.
+    home = {"server": hosts["large"], "model": "large"}
+    kept = place(5, home=home, leases={}, confirmed=["p0", "p1", "p2", "p3"])
+    assert kept[0]["model"] == "large" and router.agent_load() == {hosts["large"]: 1}
+    other = {"o": _lease(hosts["large"], "large")}
+    assert place(6, home=home, leases=other, confirmed=["p5"])[0]["model"] == "xlarge"
+    other["x"] = _lease(hosts["xlarge"], "xlarge")
+    assert place(7, home=home, leases=other, confirmed=["p6"])[0]["model"] == "large"    # never down
+    assert place(8, home=home, leases=other, confirmed=["p7"], skip_servers=[hosts["large"]])[0]["model"] == "medium"
+
+
+def test_sub_tasks_use_small_models_once_the_others_are_full(router, monkeypatch):
+    _sized_pool(router, FOUR, cold=("xlarge",))
+    need = router.subagent_need(_need(router, tools=TOOLS))
+
+    def batch(times):
+        slots, names = [], []
+        for _ in range(times):
+            entry = router.place_subagent(need)[0]
+            slots.append(router.InFlight(entry["server"], entry["name"]))
+            names.append(entry["name"])
+        return names
+    assert batch(2) == ["large", "xlarge"]
+    slots = [router.InFlight(router.INVENTORY["models"][n]["server"], name) for n, name in ((2, "large"), (3, "xlarge"))]
+    assert {batch(1)[0] for _ in range(4)} <= {"medium", "fast"}
+    monkeypatch.setattr(router, "SUBAGENT_MODELS", ["large", "xlarge"])
+    assert batch(1)[0] in ("large", "xlarge")                               # a list is a list
+    for slot in slots:
+        slot.release()
+
+
+def test_spill_settings_are_read(monkeypatch, tmp_path):
+    ini = tmp_path / "router.ini"
+    ini.write_text("[balancing]\nspill = false\ntools_spill_min_class = medium\n")
+    router = load_router(monkeypatch, ROUTER_INI=str(ini))
+    assert (router.spilling(), router.TOOLS_SPILL_MIN_CLASS) == (False, "medium")
+    ini.write_text("[balancing]\ntools_spill_min_class = huge\n")
+    router = load_router(monkeypatch, ROUTER_INI=str(ini))
+    assert (router.spilling(), router.TOOLS_SPILL_MIN_CLASS) == (True, "fast")
 
 
 def test_busy_penalty_is_a_setting(monkeypatch, tmp_path):

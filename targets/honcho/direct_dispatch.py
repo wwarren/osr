@@ -220,9 +220,12 @@ def uncertain_kindi_timeout(exc):
 class Candidates(list):
     """Entries to try, in order. pinned: only the replicas of the model a
     task is pinned to; when they all fail, the caller asks again unpinned.
-    reservation: the id under which the first one counts as taken."""
+    reservation: the id under which the first one counts as taken. stopgap:
+    (server, model) pairs that only stand in for a busy better model, so the
+    task is not pinned to them."""
     pinned = False
     reservation = None
+    stopgap = frozenset()
 
 
 LOADED_ORDER = {True: 0, None: 1, False: 2}
@@ -385,20 +388,33 @@ class Dispatcher:
         self._reserved[reservation] = (server, now)
         return reservation
 
-    def _place(self, body, prefer_loaded=True):
+    def _full(self, server):
+        """Whether to ask the router if a task should leave its server: only
+        when that seems to have no free slot, and the router can move it."""
+        with self._lock:
+            return (isinstance(self._inventory, dict) and self._inventory.get("spill") is True
+                    and self.server_share(server) >= 1)
+
+    def _place(self, body, prefer_loaded=True, home=None):
         """The router's ranking for a new task, with its first entry reserved
         there in the same step, so tasks that start together do not all see the
-        same idle server. None when the router does not offer it or fails."""
+        same idle server. home: the (server, model) of a task under way, which
+        it leaves only when that is full. None when the router does not offer
+        this or fails."""
         if not self._router_places():
             return None
         now = time.monotonic()
         with self._lock:
             skip = [s for s, at in self._failed.items() if now - at < SKIP_SECONDS]
+            question = {"client": self.client_id, "id": uuid.uuid4().hex, "request": body,
+                        "min_context": self.min_context, "skip_servers": skip, "prefer_loaded": prefer_loaded}
+            if home:
+                # What is in flight now: the last report may still hold the
+                # task's own previous request.
+                question.update(home={"server": home[0], "model": home[1]}, leases=dict(self._active),
+                                confirmed=list(self._confirmed))
         try:
-            placed = request_json(self.router_url + "/routing/place", self.router_key,
-                                  {"client": self.client_id, "id": uuid.uuid4().hex, "request": body,
-                                   "min_context": self.min_context, "skip_servers": skip,
-                                   "prefer_loaded": prefer_loaded})
+            placed = request_json(self.router_url + "/routing/place", self.router_key, question)
             if isinstance(placed, dict) and isinstance(placed.get("candidates"), list):
                 return placed
         except (http.client.HTTPException, OSError, ValueError) as exc:
@@ -516,7 +532,7 @@ class Dispatcher:
         pinned model and rank afresh (its replicas have just failed)."""
         ranked = self._ranked(body, unpinned)
         result = Candidates(self._live(ranked) or ranked)
-        result.pinned = ranked.pinned
+        result.pinned, result.stopgap = ranked.pinned, ranked.stopgap
         if result:
             with self._lock:
                 result.reservation = self._reserve(result[0]["server"], ranked.reservation)
@@ -551,6 +567,17 @@ class Dispatcher:
             values.append(value)
         return min(values) if values and all(values) else None
 
+    def _moved(self, body, pinned, entries):
+        """The router's order for a task whose server looks full: that server
+        first if it is to stay. None when the router did not answer."""
+        placed = self._place(body, home=pinned)
+        if not placed or not placed.get("candidates"):
+            return None
+        rank = {(c.get("server"), c.get("model")): i for i, c in enumerate(placed["candidates"])}
+        result = Candidates(sorted(entries, key=lambda m: rank.get((m["server"], m["name"]), len(rank))))
+        result.reservation = placed.get("id")
+        return result
+
     def _ranked(self, body, unpinned=False):
         inventory = self.inventory()
         chat = [m for m in inventory["models"] if m.get("name") and not m.get("is_embedding")]
@@ -573,7 +600,11 @@ class Dispatcher:
             if len(matches) < 2:
                 return Candidates(matches)
             if pinned and any(m["server"] == pinned[0] for m in self._live(matches)):
-                # The conversation's prompt cache is on this replica.
+                # The conversation's prompt cache is on this replica. It leaves
+                # only for a free one when this one is full.
+                moved = self._moved(body, pinned, matches) if self._full(pinned[0]) else None
+                if moved:
+                    return moved
                 return Candidates(sorted(matches, key=lambda m: (m["server"] != pinned[0],
                                                                  LOADED_ORDER[m.get("loaded")])))
             matches, placed = self._replicas(requested.lower(), matches)
@@ -586,6 +617,10 @@ class Dispatcher:
             # ranks afresh, as it would for a new task.
             matches = [m for m in models if m["name"].lower() == pinned[1].lower()]
             if self._live(matches):
+                if requested != SUBAGENT_ALIAS and self._full(pinned[0]):
+                    moved = self._moved(body, pinned, models)
+                    if moved:
+                        return moved
                 matches.sort(key=lambda m: (m["server"] != pinned[0], LOADED_ORDER[m.get("loaded")]))
                 result = Candidates(matches)
                 result.pinned = True
@@ -602,6 +637,8 @@ class Dispatcher:
             models.sort(key=lambda m: rank.get((m["server"], m["name"]), len(rank)))
             result = Candidates(models)
             result.reservation = placed.get("id")
+            result.stopgap = frozenset((c.get("server"), c.get("model"))
+                                       for c in decision.get("candidates") or [] if c.get("stopgap"))
             return result
         if fallback:
             # This is a failed task's fallback. Respect the router's order even
@@ -994,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 fresh = self.dispatcher.candidates(body, unpinned=True)
                 rest = Candidates(m for m in fresh if (m["server"], m["name"]) not in tried)
-                rest.reservation = fresh.reservation
+                rest.reservation, rest.stopgap = fresh.reservation, fresh.stopgap
             except (ValueError, TypeError, URLError) as exc:
                 rest = []
                 self.last_error += f"; could not rank a fallback: {exc}"
@@ -1084,7 +1121,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.dispatcher.mark_failed(entry["server"])
                         continue
                 self.dispatcher.mark_ok(entry["server"])
-                if self.stream(upstream, entry, body, first_chunk=first_chunk):
+                if self.stream(upstream, entry, body, first_chunk=first_chunk) and \
+                        (entry["server"], entry["name"]) not in getattr(candidates, "stopgap", ()):
                     self.dispatcher.record_success(body, entry)
             return True
         return False

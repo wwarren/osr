@@ -62,7 +62,7 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
 class Lab:
     def __init__(self, monkeypatch):
         self.lock, self.live, self.peak, self.hits = threading.Lock(), Counter(), Counter(), []
-        self.closing, self.url = [], {}
+        self.closing, self.url, self.dispatchers = [], {}, []
         self.one_at_a_time, self.turn = False, {label: threading.Lock() for label in "ABC"}
         for label in "ABC":
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ModelServer)
@@ -103,6 +103,7 @@ class Lab:
         """One agent CT: its own dispatcher."""
         handler = type("Handler", (self.direct.Handler,),
                        {"dispatcher": self.direct.Dispatcher(self.base, "", {}, 32768)})
+        self.dispatchers.append(handler.dispatcher)
         server = self.direct.DispatchServer(("127.0.0.1", 0), handler)
         self.start(server)
         return f"http://127.0.0.1:{server.server_port}"
@@ -249,3 +250,46 @@ def test_the_comparison_tool_reports_failures(lab, capsys):
     assert tool.main(args) == 1 and "nothing was measured" in capsys.readouterr().err
     assert tool.main([*args, "--no-warm-up"]) == 1
     assert "failed: HTTP 404" in capsys.readouterr().out
+
+
+SIZES = [("A", "l32", 32, True), ("B", "xl125", 125, True), ("C", "f8", 8, True)]
+
+
+@pytest.mark.parametrize("through", ["dispatcher", "router"])
+def test_agent_work_reaches_every_size(lab, through):
+    lab.pool(SIZES)
+    assert lab.batch(lab.agent() if through == "dispatcher" else lab.base, "auto", 6) == [2, 2, 2]
+
+
+def test_a_tasks_next_turn_leaves_a_busy_server_and_only_upwards(lab):
+    lab.pool(SIZES)
+    agent, other = lab.agent(), lab.agent()
+
+    def task():
+        lab.dispatchers[0]._inventory_time -= 5          # a turn that comes after its load snapshot expired
+        return lab.ask(agent, "auto", "The task") and lab.hits[-1][0]
+    assert [task(), task()] == ["A", "A"]                # at once: its own last turn does not count
+    running = lab.begin(other, "l32", 1)
+    time.sleep(HOLD / 2)
+    assert task() == "B"
+    for thread in running:
+        thread.join()
+    assert task() == "B"                                 # and there it stays
+    running = lab.begin(other, "l32", 1) + lab.begin(other, "xl125", 1)
+    time.sleep(HOLD / 2)
+    assert task() == "B"                                 # only the small one is free: it waits
+    for thread in running:
+        thread.join()
+
+
+def test_a_task_started_on_a_small_model_returns_to_its_class(lab):
+    lab.pool(SIZES)
+    agent, other = lab.agent(), lab.agent()
+    running = lab.begin(other, "l32", 1) + lab.begin(other, "xl125", 1)
+    time.sleep(HOLD / 2)
+    lab.ask(agent, "auto", "The task")
+    assert lab.hits[-1][0] == "C"
+    for thread in running:
+        thread.join()
+    lab.ask(agent, "auto", "The task")
+    assert lab.hits[-1][0] == "A"

@@ -1727,6 +1727,10 @@ printf '[balancing]\nbusy_penalty = 0.05\nsticky_seconds = 0\n[discovery]\nshow_
 assert_ok "balancing and cache settings validate" validate_config
 printf '[balancing]\nbusy_penalty = lots\n' > "$ROUTER_INI"
 assert_contains "a busy_penalty that is not a number fails" "could not convert" "$(validate_config)"
+printf '[balancing]\nspill = maybe\n' > "$ROUTER_INI"
+assert_contains "a spill that is not true or false fails" "Not a boolean" "$(validate_config)"
+printf '[balancing]\ntools_spill_min_class = huge\n' > "$ROUTER_INI"
+assert_contains "an unknown tools_spill_min_class fails" "[balancing] tools_spill_min_class must be" "$(validate_config)"
 printf '[balancing]\nsticky_seconds = -5\n' > "$ROUTER_INI"
 assert_contains "a negative sticky_seconds fails" "[balancing] sticky_seconds must not be negative" "$(validate_config)"
 printf '[discovery]\nshow_cache_seconds = -1\n' > "$ROUTER_INI"

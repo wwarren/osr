@@ -2,9 +2,10 @@
 
 The router polls configured hosts every 60 s, classifies the newest user
 message as `fast`, `medium`, `large` or `xlarge`, and scores each host/model
-pair by size, code or vision fit, tool support and residency. A server loses a
-little for each request the router already has in flight there, so an equally
-good idle server is used first. Among equal choices a conversation keeps the
+pair by size, code or vision fit, tool support and residency. An equally good
+server that is less busy is used first, and a server with no free slot is
+passed over for a free one of another class
+([When a class is busy](#when-a-class-is-busy)). Among equal choices a conversation keeps the
 server and model that answered it last (its prompt cache is there); the rest
 rotate. `[balancing]` in `router.ini` sets both (`busy_penalty`,
 `sticky_seconds`; 0 turns either off). A named model is used if available; `auto` and tier aliases let the
@@ -52,6 +53,39 @@ non-loopback address the router logs a warning. For an older install run
 `manage-model-servers set-api-key --apply` and paste the key into Open WebUI
 **Admin Settings > Connections > OpenAI**.
 
+## When a class is busy
+
+A server is full when it has as many requests in flight as it has
+[slots](#sub-tasks-of-agents) (1 when unknown). When the server that fits best
+is full, the request goes to one with a free slot, in this order:
+
+| Asked for | Then |
+|---|---|
+| `fast` | `medium`, `large`, `xlarge` |
+| `medium` | `large`, `xlarge`, `fast` |
+| `large` (every agent request, by `tools_min_class`) | `xlarge`, `medium`, `fast` |
+| `xlarge` | `large`, `medium`, `fast` |
+
+Only when every server is full does a request queue, and then where the fewest
+are waiting. While servers have free slots nothing changes: the best fit wins.
+
+- A model that is not loaded can be chosen on an idle server, after a loaded
+  one of its class; the first request then waits for the load.
+- A model is passed over when the prompt does not fit its context, when it
+  cannot see the request's images, or, for a request with tools, when its class
+  is below `tools_spill_min_class`.
+- A model asked for by name is never replaced. A tier asked for by name
+  (`large`) may be answered by a bigger class, never by a smaller one.
+- An agent's task under way moves off a full server to a free one of its class
+  or a bigger one, and stays there. It never moves to a smaller model. A task
+  that started on one returns to its own class when that has a free slot.
+- Sub-tasks use models below `min_params` once all the others are full.
+
+`X-Router-Spill: 1` marks such an answer, `osr_spilled_requests_total` counts
+them, and `spilled` in `/routing/explain` shows what would happen now. Set the
+slots of servers that run several requests at once, or they count as full from
+their first. `[balancing] spill = false` turns it off.
+
 ## Sub-tasks of agents
 
 When an agent hands out sub-tasks, they used to run on the parent's model, one
@@ -60,15 +94,14 @@ the model `subagent` instead, and the router sends each sub-task to the least
 busy server with a capable model:
 
 1. The smallest share of its slots in use. A model that must be loaded first
-   counts as one request busier, and one that would push out a loaded model is
+   comes after a free server that has its model loaded, before a full one; one that would push out a loaded model is
    used only when nothing else is left.
 2. A server no conversation used in the last `protect_seconds`, then the one
    unused longest. The parent's own server therefore comes last, so its prompt
    cache survives.
 3. The better model for the work.
 
-This is the opposite of `auto`, where the best model wins and load only breaks
-near-ties. A sub-task keeps its server until it ends. `[subagents]` in
+`auto` differs: there the best model wins until its server is full. A sub-task keeps its server until it ends. `[subagents]` in
 `router.ini` sets which models take part: by default every tool-capable one of
 20B or more, and all models of the `large` and `xlarge` tiers.
 
@@ -117,12 +150,14 @@ journalctl -u osr-router | grep -F '[4c1f0e6a9b2d7730]'   # the decision and eve
 **Metrics.** `GET /metrics` serves Prometheus text format. Like every path but
 `/healthz` it needs the router key, because the labels name your servers and
 models. The values start at zero with each router start and count only what
-goes through the router (`osr_agent_requests` alone covers what agents send a server directly).
+goes through the router (`osr_agent_requests` and `osr_spilled_requests_total`
+also cover what agents send a server directly).
 
 | Metric | Labels | Meaning |
 |---|---|---|
 | `osr_requests_total` | `route` (`chat`, `v1`, `routing`), `mode`, `class`, `model`, `server`, `status` | Requests answered, with the HTTP status returned. Refused and failed ones have empty `model` and `server` |
 | `osr_upstream_failures_total` | `server`, `reason` (`connect`, `transport`, `no_reply`, `http_<status>`, `tool_rejection`) | Attempts on a model server that failed, whether or not another server then answered |
+| `osr_spilled_requests_total` | `class`, `server` | Requests sent to another server because the best fit had no free slot, agents' included. `class` is what was asked for, `server` the one used |
 | `osr_response_start_seconds` | `mode`, `model`, `server` | Histogram: chat requests answered below 400, from arrival until the response headers went out |
 | `osr_request_duration_seconds` | `mode`, `model`, `server` | Histogram: the same requests, until the last byte of the body |
 | `osr_in_flight_requests`, `osr_server_up`, `osr_server_models` | `server` (`osr_server_up` also `kind`) | Per model server: the router's requests in flight, up (1) or down (0), models listed |
