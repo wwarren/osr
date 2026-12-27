@@ -1,0 +1,31 @@
+[Unit]
+Description=Mem0 client gateway (REST and MCP, a key per client, a memory per Open WebUI user)
+After=network-online.target mem0-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mem0-gateway
+Group=mem0-gateway
+# Mem0's admin key: root's file, read by systemd.
+EnvironmentFile=/etc/mem0-target/gateway.env
+# Which user each per-user scope is (mem0-clients users).
+StateDirectory=mem0-gateway
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/mem0/current/osr/mem0-gateway.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

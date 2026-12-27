@@ -3,8 +3,8 @@
 # image. .github/workflows/tests.yml is the same file, for GitHub Actions;
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
-# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream" and "honcho-upstream" jobs each fetch one pinned commit from
-# GitHub, and "rag-service" installs PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
+# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream" and "mem0-upstream" jobs each fetch one pinned commit from
+# GitHub, and "mem0-upstream" and "rag-service" install PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
 
@@ -347,6 +347,41 @@ jobs:
           uv --directory "$RUNNER_TEMP/honcho" sync --frozen --no-dev --python 3.13
           uv --directory "$RUNNER_TEMP/honcho" run --frozen --no-dev \
             python "$PWD/targets/honcho/test-pinned-upstream.py" "$RUNNER_TEMP/honcho"
+
+  # The Mem0 release the Mem0 target pins, for real: its server, migrations and
+  # library on PostgreSQL 17 with pgvector, behind this target's launcher and
+  # gateway, with fake models. Needs GitHub, PyPI and apt.postgresql.org.
+  mem0-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: PostgreSQL and pgvector
+        run: |
+          sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
+          $sudo apt-get update
+          $sudo apt-get install -y --no-install-recommends ca-certificates git postgresql-common
+          $sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          $sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector
+
+      - name: Fetch the pinned Mem0 release
+        run: |
+          commit=$(sed -n 's/^mem0_commit=//p' targets/mem0/install-target.sh)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/mem0"
+          git -C "$RUNNER_TEMP/mem0" fetch -q --depth 1 https://github.com/mem0ai/mem0.git "$commit"
+          git -C "$RUNNER_TEMP/mem0" checkout -q FETCH_HEAD
+
+      - name: Pinned upstream check
+        env:
+          MEM0_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+        run: |
+          python -m pip install --require-hashes --no-deps -r targets/mem0/requirements.lock
+          python targets/mem0/test-pinned-upstream.py "$RUNNER_TEMP/mem0"
 
   # The RAG service (services/rag) against a real PostgreSQL 17 with pgvector,
   # the versions Debian 13 has, and the official MCP client. A job of its own:

@@ -1,0 +1,20 @@
+# Mem0's library and the REST server in its repository (server/), both at the
+# release install-target.sh checks out: mem0_ref there and mem0ai here move
+# together (tests/test-repo.sh). requirements.lock's first lines say how to
+# rebuild it. Left out of upstream's server/requirements.txt: the Anthropic and
+# Gemini clients, since chat goes through this CT's own proxy.
+mem0ai==2.2.1
+fastapi==0.115.8
+uvicorn==0.34.0
+pydantic[email]==2.10.4
+python-dotenv==1.2.2
+psycopg[binary]>=3.2.8,<4.0.0
+psycopg-pool>=3.2.6,<4.0.0
+sqlalchemy>=2.0,<3.0
+alembic>=1.13,<2.0
+passlib[bcrypt]>=1.7,<2.0
+bcrypt==4.0.1
+python-jose[cryptography]>=3.3,<4.0
+cryptography>46.0.4
+posthog>=7.14,<8.0
+slowapi>=0.1.9,<1.0

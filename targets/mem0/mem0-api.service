@@ -1,0 +1,33 @@
+[Unit]
+Description=Mem0 REST server (loopback; clients reach it through mem0-gateway)
+After=network-online.target postgresql.service mem0-proxy.service mem0-embedding.service
+Wants=network-online.target mem0-proxy.service mem0-embedding.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=mem0
+Group=mem0
+WorkingDirectory=/opt/mem0/current/server
+# The database password and Mem0's own keys: root's file, read by systemd.
+EnvironmentFile=/etc/mem0-target/mem0.env
+# history.db: what changed in each memory, and the last messages of each user.
+StateDirectory=mem0
+StateDirectoryMode=0700
+ExecStart=/opt/mem0/current/venv/bin/python /opt/mem0/current/osr/mem0-server.py /opt/mem0/current/server
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

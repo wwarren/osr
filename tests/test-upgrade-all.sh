@@ -939,6 +939,9 @@ assert_eq 'Basalt at the tip' 'up to date' "$(tables status_case basalt bbbbbbbb
 assert_eq 'Gitea behind its newest release' 'update available' "$(tables status_case gitea 28.2.0 '' v28.5.0 '')"
 assert_eq 'the RAG release of this clone' 'up to date' "$(tables status_case rag-mcp 2b29390f75da7020 2b29390f75da7020 '' '')"
 assert_eq 'another RAG release' 'differs from pin' "$(tables status_case rag-mcp 2b29390f75da7020 848061bcc22c80c2 '' '')"
+assert_eq "Mem0's release is this clone's pin" "$(sed -n 's/^mem0_ref=//p' "$ROOT/targets/mem0/install-target.sh")" "$(tables pinned_release mem0)"
+assert_eq 'Mem0 at the pin' 'up to date' "$(tables status_case mem0 2.2.1 v2.2.1 '' '')"
+assert_eq 'Mem0 behind it' 'update available' "$(tables status_case mem0 2.1.0 v2.2.1 '' '')"
 assert_eq 'nothing to compare with' unknown "$(tables status_case mqtt 2.0.21 '' '' '')"
 assert_eq 'the Debian package its repository offers' 'up to date' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1 '')"
 assert_eq 'a Debian security update of the same release' 'update available' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1+deb13u1 '')"
@@ -1183,6 +1186,11 @@ run_tool '' --dry-run --only rag-mcp
 assert_contains 'RAG always registers too' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only rag-mcp
 assert_contains 'and is reconfigured with the token' 'targets/rag-mcp/provision-lxc.sh --reconfigure' "$out"
+conf 289 'ai;ai-tools;osr-target;mem0'; state 289 mem0-api
+run_tool '' --dry-run --only mem0
+assert_contains 'and so does Mem0' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only mem0
+assert_contains 'reconfigured with the token too' 'targets/mem0/provision-lxc.sh --reconfigure' "$out"
 rm -f "$tmp/nodes/pve1/lxc/289.conf"
 printf 'unused\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --dry-run --yes --only honcho

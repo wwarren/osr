@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Run in the router CT: switch the Honcho and RAG tools on, in Open WebUI, for
-the router's models that support tool calling.
+"""Run in the router CT: switch the Honcho, RAG and Mem0 tools on, in Open
+WebUI, for the router's models that support tool calling.
 
-  webui-model-tools.py [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag ...]
+  webui-model-tools.py [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag|mem0 ...]
 
 Open WebUI starts a chat with the tools its model lists; registering a tool
-server only makes it available. Without names, both are switched on, as far as
+server only makes it available. Without names, all are switched on, as far as
 they are registered.
 
 Which models: those the router's inventory reports as tool-capable, the cloud
 models, and the router's own names (auto and the tiers) while it has a
 tool-capable model for them; also Open WebUI's presets based on any of these.
-Agents (Hermes, OpenClaw, ...) are other connections, with RAG and Honcho
-connections of their own, and are left alone. So is a model served with too
+Agents (Hermes, OpenClaw, ...) are other connections, with connections to
+Honcho, RAG and Mem0 of their own, and are left alone. So is a model served with too
 small a context for the tools.
 
 A tool is offered to a model once, which is noted in the model's metadata, so
@@ -30,7 +30,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 # Tool server -> its name, and the smallest served context to switch it on for:
 # the descriptions of its tools (Honcho has over 40) go into every request.
-SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("OSR Knowledge", 16384)}
+SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("OSR Knowledge", 16384), "mem0": ("Mem0 Memory", 16384)}
 CLOUD = ("openai", "anthropic", "gemini")
 OFFERED = "osr_tools_offered"
 ROUTER_DIR = Path(os.environ.get("OSR_ROUTER_DIR", "/app/router"))
@@ -129,7 +129,7 @@ def main():
     dry_run = "--dry-run" in args
     args = [arg for arg in args if arg != "--dry-run"]
     if len(args) < 2 or any(name not in SERVERS for name in args[2:]):
-        raise ValueError("use [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag ...]")
+        raise ValueError("use [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag|mem0 ...]")
     webui, admin = args[0].rstrip("/"), Path(args[1]).read_text(encoding="utf-8").strip()
     if not admin:
         raise ValueError("missing Open WebUI admin token")
@@ -140,7 +140,7 @@ def main():
             print(f"{SERVERS[name][0]} is not registered and enabled in Open WebUI: nothing to switch on.")
     if not servers:
         if not args[2:]:
-            print("Neither Honcho Memory nor OSR Knowledge is registered and enabled in Open WebUI.")
+            print("None of Honcho Memory, OSR Knowledge and Mem0 Memory is registered and enabled in Open WebUI.")
         return 0
     known, errors = router_models()
     done, small = {name: [] for name in servers}, {name: [] for name in servers}

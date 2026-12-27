@@ -553,10 +553,11 @@ if ! OSR_API_KEY="$service_router_key" HONCHO_API_KEY="$honcho_key" OSR_OPEN_TER
 fi
 models_sha=$(models_sha_of "$(overlay_models "$overlay_tmp")")
 [[ ! -f $DSH_HOME_DIR/AGENTS.md ]] || { chown "$SERVICE_USER:$SERVICE_USER" "$DSH_HOME_DIR/AGENTS.md"; chmod 0640 "$DSH_HOME_DIR/AGENTS.md"; }
-# The RAG MCP server that targets/rag-mcp/connect-agent.sh added on the host,
-# and its key below, outlast a reinstall.
+# The RAG and Mem0 MCP servers that their targets' connect-agent.sh added on the
+# host, and the keys below, outlast a reinstall.
 if [[ -f $ETC_DIR/osr.patch.yml ]]; then
-  sed -n '/^# BEGIN OSR RAG MCP$/,/^# END OSR RAG MCP$/p' "$ETC_DIR/osr.patch.yml" >> "$overlay_tmp"
+  sed -n -e '/^# BEGIN OSR RAG MCP$/,/^# END OSR RAG MCP$/p' -e '/^# BEGIN OSR MEM0 MCP$/,/^# END OSR MEM0 MCP$/p' \
+    "$ETC_DIR/osr.patch.yml" >> "$overlay_tmp"
 fi
 install -m 0640 -g "$SERVICE_USER" "$overlay_tmp" "$ETC_DIR/osr.patch.yml"
 rm -f -- "$overlay_tmp"
@@ -583,14 +584,18 @@ fi
 
 # systemd reads this root-only file and sets the keys in the unprivileged
 # process environment. They never reach argv, the unit or the patch.
-rag_key=''
-[[ ! -f $ETC_DIR/service.env ]] || rag_key=$(sed -n 's/^OSR_RAG_KEY=//p' "$ETC_DIR/service.env" | tail -n 1)
+rag_key='' mem0_key=''
+if [[ -f $ETC_DIR/service.env ]]; then
+  rag_key=$(sed -n 's/^OSR_RAG_KEY=//p' "$ETC_DIR/service.env" | tail -n 1)
+  mem0_key=$(sed -n 's/^OSR_MEM0_KEY=//p' "$ETC_DIR/service.env" | tail -n 1)
+fi
 service_env=$(mktemp "$ETC_DIR/service.env.XXXXXX")
 {
   printf 'OSR_API_KEY=%s\n' "$service_router_key"
   [[ -z $honcho_key ]] || printf 'HONCHO_API_KEY=%s\n' "$honcho_key"
   [[ -z $ot_key ]] || printf 'OSR_OPEN_TERMINAL_KEY=%s\n' "$ot_key"
   [[ -z $rag_key ]] || printf 'OSR_RAG_KEY=%s\n' "$rag_key"
+  [[ -z $mem0_key ]] || printf 'OSR_MEM0_KEY=%s\n' "$mem0_key"
   printf 'DSH_HOME=%s\nDSH_BIND_IP=%s\nDSH_PORT=%s\n' "$DSH_HOME_DIR" "$BIND_IP" "$PORT"
 } > "$service_env"
 chmod 0600 "$service_env"

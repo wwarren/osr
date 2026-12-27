@@ -54,6 +54,7 @@ are installed separately from the main OSR installer.
 | [Mattermost](targets/mattermost/README.md) | Health alerts and, with hcom, a separate handoff channel; optional |
 | [Honcho](targets/honcho/README.md) | CPU-only agent memory and Open WebUI MCP tools, enabled for all Open WebUI users (`HONCHO_WEBUI_ACCESS=keep`: admin-only; a private memory per Open WebUI user and per agent, each client with its own key), with its own embedding model. Needs a router model with tools and structured output; its proxy dispatches directly to model hosts. Reconfigure after key rotation |
 | [RAG](targets/rag-mcp/README.md) | Document search for Open WebUI and the agents (MCP tools and a REST API) in a CPU-only CT with its own PostgreSQL, pgvector and embedding model. A new install gives every Open WebUI user the tools and a private collection (`RAG_WEBUI_ACCESS=keep`: admin-only until granted). A "Save to my documents" button adds attached files to that collection. Agents need a key each |
+| [Mem0](targets/mem0/README.md) | Long-term memory of separate facts for Open WebUI and the agents (MCP tools and a REST API) in a CPU-only CT with its own PostgreSQL, pgvector and embedding model. A new install gives every Open WebUI user the tools and a memory of their own (`MEM0_WEBUI_ACCESS=keep`: admin-only until granted). Needs a router model that produces JSON; its proxy dispatches directly to model hosts. Reconfigure after key rotation. Agents need a key each |
 | [Open Terminal](targets/open-terminal/README.md) | Open WebUI terminal connection, enabled for all users with an isolated workspace each (`OPEN_TERMINAL_WEBUI_ACCESS=keep`: admin-only); agents get their own through `OPEN_TERMINAL_URL` (MCP) |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana (:3000) and ntfy (:80) in a CPU-only CT: probes every service of the router and of each CT tagged `osr-target`, scrapes the router's metrics and the Proxmox VE API (read-only token), and sends 22 Grafana alert rules to an ntfy topic. Run `--refresh-targets` after adding or removing a target; `tools/add-monitoring-host.sh` adds hosts outside the CTs (Proxmox nodes, GPU boxes, a NAS) through node_exporter |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Infrastructure inventory, topology and native ICMP/TCP/HTTP/DNS checks in a separate CPU-only CT. HTTPS on :443; provision with `tools/install-circuitbreaker.sh`. The OSR monitoring target also probes its HTTPS port after `--refresh-targets` |
@@ -73,7 +74,7 @@ alongside the router; the last tag is the target's directory name under
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
 | Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
-| Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
+| Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Mem0, Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
 `osr-target` plus the target's name), so every provisioner makes sure they are
@@ -83,7 +84,7 @@ there:
 - Community-script CTs (Ollama, ComfyUI, Gitea, Mattermost) also get
   `community-script`. Because the script's menus can change or drop the tags it
   was given, the provisioner adds any that are missing once the script is done.
-- `--reconfigure` (Gitea, Mattermost, Honcho, RAG, Hermes, OpenClaw, DeepSeek Harness,
+- `--reconfigure` (Gitea, Mattermost, Honcho, RAG, Mem0, Hermes, OpenClaw, DeepSeek Harness,
   OpenCode, MQTT, Monitoring, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
   older version becomes visible to the upgrade.
 
@@ -151,13 +152,14 @@ Create Hermes CT 282? [Y/n]:
   and says so (dry runs query nothing, so they need `CT_ID`). An existing CT
   or gateway is only offered to a person, and addresses are always typed.
   Optional settings accept `none`.
-- **Agent addresses come from the cluster.** The RAG, Honcho and MQTT
+- **Agent addresses come from the cluster.** The RAG, Mem0, Honcho and MQTT
   provisioners read every node's CT configurations for CTs tagged `hermes`,
   `openclaw`, `deepseek-harness` or `opencode` (a DHCP address is asked of the
-  running CT's node). A person is shown each one; RAG and Honcho offer their
+  running CT's node). A person is shown each one; RAG, Mem0 and Honcho offer their
   addresses, and on `--reconfigure` add the new ones to the current list, so
   Enter admits them. Unattended runs and upgrades admit none by themselves:
-  `RAG_CLIENT_IPS=auto` or `HONCHO_CLIENT_IPS=auto` adds them all.
+  `RAG_CLIENT_IPS=auto`, `MEM0_CLIENT_IPS=auto` or `HONCHO_CLIENT_IPS=auto` adds
+  them all.
 - **`--reconfigure` starts from what is installed.** It asks for the CT
   (offering the one with the target's tag), then the router it uses, and every
   setting shows the running CT's recorded value, so Enter keeps it.
@@ -181,7 +183,7 @@ CT IDs (offered by tag; a reconfigure defaults to the CT's recorded settings). R
 ## Open WebUI tools per model
 
 Registering a tool server makes its tools available; a chat starts only with
-those its model lists. So the Honcho and RAG provisioners (and with them
+those its model lists. So the Honcho, RAG and Mem0 provisioners (and with them
 `tools/upgrade-all.sh`, when it reconfigures them) run
 `tools/webui-model-tools.py` in the router CT, which adds the tools to:
 
@@ -191,8 +193,8 @@ those its model lists. So the Honcho and RAG provisioners (and with them
 
 Left alone: agents (they have connections of their own), models whose server
 does not say whether they take tools (named in the output), and models served
-with a context under 32768 tokens (Honcho, over 40 tools) or 16384 (RAG). `auto`
-gets both even when a smaller model may answer.
+with a context under 32768 tokens (Honcho, over 40 tools) or 16384 (RAG, Mem0). `auto`
+gets all of them even when a smaller model may answer.
 
 Each tool is offered to a model once, so one you switch off in **Settings >
 Models** stays off. Who may see a model does not change. After adding models, run

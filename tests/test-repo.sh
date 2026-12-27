@@ -485,6 +485,23 @@ assert_fail "the gateway unit has no embedding key" grep -q '^EnvironmentFile=.*
 assert_fail "the RAG defaults hold no key" grep -qE '^RAG_[A-Z_]*KEY=' "${ROOT}/env/rag.env"
 assert_ok "CI runs the RAG service tests" grep -q 'run-tests.sh --strict rag-service' "${ROOT}/.gitea/workflows/tests.yml"
 
+describe mem0_target
+assert_ok "targets/mem0/direct_dispatch.py is the same as targets/hermes/direct-dispatch.py" \
+  cmp -s "${ROOT}/targets/mem0/direct_dispatch.py" "${ROOT}/targets/hermes/direct-dispatch.py"
+for key in llama_ref llama_commit embedding_file embedding_file_url embedding_file_sha256; do
+  honcho_pin="$(sed -n "s/^${key}=//p" "${ROOT}/targets/honcho/install-target.sh" | sed 's/\${HONCHO_/${/')"
+  assert_ne "Honcho pins ${key}" "" "$honcho_pin"
+  assert_eq "Mem0 has Honcho's ${key}" "$honcho_pin" "$(sed -n "s/^${key}=//p" "${ROOT}/targets/mem0/install-target.sh" | sed 's/\${MEM0_/${/')"
+done
+mem0_ref="$(sed -n 's/^mem0_ref=v//p' "${ROOT}/targets/mem0/install-target.sh")"
+assert_ne "Mem0 is pinned" "" "$mem0_ref"
+assert_ok "the locked library is the release its server is from" grep -q "^mem0ai==${mem0_ref} " "${ROOT}/targets/mem0/requirements.lock"
+for pin in $(grep -oE '^[a-z0-9-]+(\[[a-z]+\])?==[0-9.]+' "${ROOT}/targets/mem0/requirements.in" | sed -E 's/\[[a-z]+\]//'); do
+  assert_ok "the Mem0 lock has ${pin}" grep -q "^${pin} " "${ROOT}/targets/mem0/requirements.lock"
+done
+assert_file_contains "Mem0's server is bound to loopback, by no setting" 'host="127.0.0.1"' "${ROOT}/targets/mem0/mem0-server.py"
+assert_file_contains "CI runs the pinned Mem0" 'targets/mem0/test-pinned-upstream.py' "${ROOT}/.gitea/workflows/tests.yml"
+
 describe litellm_venv
 req="${ROOT}/services/litellm-proxy/requirements.txt"
 assert_ok "requirements pin the [proxy] extra" grep -Eq '^litellm\[proxy\]==' "$req"
@@ -596,14 +613,14 @@ assert_file_contains "CI runs the suites strictly" "tests/run-tests.sh --strict"
 describe readme_admin_key_companions
 sentence="$(tr '\n' ' ' < "${ROOT}/INSTALLATION.md" | grep -oE 'Companions that register with Open +WebUI +\([^)]*\) +need an Open WebUI +admin API key' | tr -s ' ')"
 assert_ok "installation guide names the companions that need the admin key" test -n "$sentence"
-companions="$(sed -n "/^target_table() {/,/^}/p" "$INSTALLER" | grep -oE "'[a-z-]+\|companion\|" | sed -E "s/^'([a-z-]+)\|.*/\1/")"
+companions="$(sed -n "/^target_table() {/,/^}/p" "$INSTALLER" | grep -oE "'[a-z0-9-]+\|companion\|" | sed -E "s/^'([a-z0-9-]+)\|.*/\1/")"
 assert_ok "the installer's target table lists companions" test -n "$companions"
 listed="${sentence#*(}"; listed=", ${listed%%)*},"
 for name in $companions; do
   case $name in
     honcho) label='Honcho' ;; hermes) label='Hermes' ;; openclaw) label='OpenClaw' ;;
     deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;;
-    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; comfyui) label='ComfyUI' ;;
+    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; mem0) label='Mem0' ;; comfyui) label='ComfyUI' ;;
     *) label="(no installation guide name for ${name})" ;;
   esac
   assert_contains "installation guide lists ${name} among the admin-key companions" ", ${label}," "$listed"
