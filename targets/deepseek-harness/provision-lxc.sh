@@ -14,6 +14,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../open-terminal/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../honcho/client-lib.sh"
 # shellcheck source=targets/rag-mcp/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
+# shellcheck source=targets/memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 # shellcheck source=targets/mem0/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../mem0/client-lib.sh"
 usage() {
@@ -62,6 +64,8 @@ is not given keep the values the CT recorded on its last run.
 
 RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
 with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
+MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
+long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
 a memory of the agent's own.
 USAGE
@@ -411,6 +415,7 @@ else
 fi
 
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || mem0_ask "$mode" "$CT_ID"
 # --- Checks ---------------------------------------------------------------------
 for name in CORES MEMORY_MB ROOTFS_GB; do positive "$name" "${!name}"; done
@@ -710,6 +715,7 @@ pve_row 'Web UI' "port $DSH_PORT, allowed from $DSH_ACCESS_CIDR"
 pve_row 'Honcho memory' "${honcho_mcp:-off}"
 pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
 pve_row 'RAG' "$(rag_label "$mode")"
+pve_row 'Memora' "$(memora_label "$mode")"
 pve_row 'Mem0' "$(mem0_label "$mode")"
 pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] &&
   printf 'offered as deepseek-harness (chat endpoint port %s, from %s; permissions: %s)' "$DSH_API_PORT" "$router_ip" "$DSH_API_PERMISSIONS" ||
@@ -929,6 +935,7 @@ if [[ $OPENWEBUI == false && $(recorded_or DSH_API false) == true ]]; then
 fi
 
 [[ $mode == integrate ]] || rag_apply deepseek-harness "$CT_ID" "$mode"
+[[ $mode == integrate ]] || memora_apply deepseek-harness "$CT_ID" "$mode"
 [[ $mode == integrate ]] || mem0_apply deepseek-harness "$CT_ID" "$mode"
 printf 'DeepSeek Harness CT %s: http://%s:%s/\n' "$CT_ID" "${IP_CIDR%/*}" "$DSH_PORT"
 [[ -z $honcho_mcp ]] || printf 'Honcho memory: %s (its own workspace; peers user and deepseek-harness).\n' "$honcho_mcp"

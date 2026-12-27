@@ -570,6 +570,25 @@ assert_file_contains "and the agent's RAG key" 'OSR_RAG_KEY=rag-client-key' "$DS
 assert_eq "the Mem0 server too" 1 "$(grep -c 'url: "http://192.0.2.71:8888/mcp"' "$DSH_ETC_DIR/osr.patch.yml")"
 assert_file_contains "with its key" 'OSR_MEM0_KEY=mem0-client-key' "$DSH_ETC_DIR/service.env"
 
+# The Memora MCP server and key that the host connector added stay across a reinstall.
+python3 - "$here/../memora/connect-agent.py" "$DSH_ETC_DIR" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("connector", sys.argv[1])
+connector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(connector)
+etc = pathlib.Path(sys.argv[2])
+overlay = etc / "osr.patch.yml"
+overlay.write_text(connector.deepseek_overlay(overlay.read_text(), "http://192.0.2.71:8095"))
+with open(etc / "service.env", "a") as env:
+    env.write("OSR_MEMORA_KEY=memora-client-key\n")
+PY
+push_deploy
+assert_ok "a reinstall with a Memora connection" install_run DSH_VERSION=0.2.4 DSH_MODEL=auto DSH_MAX_TOKENS=4096
+assert_eq "keeps the Memora server, once" 1 "$(grep -c '^# BEGIN OSR MEMORA MCP$' "$DSH_ETC_DIR/osr.patch.yml")"
+assert_file_contains "with its URL" 'url: "http://192.0.2.71:8095/mcp"' "$DSH_ETC_DIR/osr.patch.yml"
+assert_file_contains "and the agent's Memora key" 'OSR_MEMORA_KEY=memora-client-key' "$DSH_ETC_DIR/service.env"
+assert_eq "beside the RAG server" 1 "$(grep -c '^# BEGIN OSR RAG MCP$' "$DSH_ETC_DIR/osr.patch.yml")"
+
 assert_status "a URL with a path is refused" 1 env "${base_env[@]}" DSH_OPEN_TERMINAL_URL="http://127.0.0.1:$port/mcp" bash "$deploy/install-target.sh" --dry-run
 
 describe install_api_dry_run

@@ -485,6 +485,24 @@ assert_fail "the gateway unit has no embedding key" grep -q '^EnvironmentFile=.*
 assert_fail "the RAG defaults hold no key" grep -qE '^RAG_[A-Z_]*KEY=' "${ROOT}/env/rag.env"
 assert_ok "CI runs the RAG service tests" grep -q 'run-tests.sh --strict rag-service' "${ROOT}/.gitea/workflows/tests.yml"
 
+describe memora_target
+# Its embedding model is Honcho's too, and its tests run against the Memora
+# commit the installer pins.
+for key in llama_ref llama_commit embedding_file embedding_file_url; do
+  honcho_pin="$(sed -n "s/^${key}=//p" "${ROOT}/targets/honcho/install-target.sh" | sed 's/\${HONCHO_/${/')"
+  assert_eq "Memora has Honcho's ${key}" "$honcho_pin" "$(sed -n "s/^${key}=//p" "${ROOT}/targets/memora/install-target.sh" | sed 's/\${MEMORA_/${/')"
+done
+memora_commit="$(sed -n 's/^memora_commit=//p' "${ROOT}/targets/memora/install-target.sh")"
+assert_ok "Memora is pinned to a full commit" grep -qxE '[0-9a-f]{40}' <<< "$memora_commit"
+assert_ok "CI tests the service against that commit" grep -q "fetch --depth 1 https://github.com/microsoft/Memora.git ${memora_commit}" "${ROOT}/.gitea/workflows/tests.yml"
+assert_ok "and runs its suite" grep -q 'run-tests.sh --strict memora-service' "${ROOT}/.gitea/workflows/tests.yml"
+assert_ok "the Memora venv is built from a hash lock" grep -q -- '--require-hashes --no-deps' "${ROOT}/targets/memora/install-target.sh"
+for pin in $(sed -E '/^#/d; s/\[[a-z]+\]//; s/ *#.*//' "${ROOT}/services/memora/requirements.in"); do
+  assert_ok "the Memora lock has ${pin}" grep -q "^${pin} " "${ROOT}/services/memora/requirements.lock"
+done
+assert_fail "the Memora defaults hold no key" grep -qE '^MEMORA_[A-Z_]*KEY=' "${ROOT}/env/memora.env"
+assert_file_contains "what Memora prints, which quotes memories, is not logged" 'StandardOutput=null' "${ROOT}/targets/memora/osr-memora.service"
+assert_fail "the memory service cannot read the model servers' keys" grep -q 'backend-keys\|proxy.settings' "${ROOT}/targets/memora/osr-memora.service"
 describe mem0_target
 assert_ok "targets/mem0/direct_dispatch.py is the same as targets/hermes/direct-dispatch.py" \
   cmp -s "${ROOT}/targets/mem0/direct_dispatch.py" "${ROOT}/targets/hermes/direct-dispatch.py"
@@ -620,7 +638,7 @@ for name in $companions; do
   case $name in
     honcho) label='Honcho' ;; hermes) label='Hermes' ;; openclaw) label='OpenClaw' ;;
     deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;;
-    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; mem0) label='Mem0' ;; comfyui) label='ComfyUI' ;;
+    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; memora) label='Memora' ;; mem0) label='Mem0' ;; comfyui) label='ComfyUI' ;;
     *) label="(no installation guide name for ${name})" ;;
   esac
   assert_contains "installation guide lists ${name} among the admin-key companions" ", ${label}," "$listed"

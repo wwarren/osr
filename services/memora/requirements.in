@@ -1,0 +1,7 @@
+chromadb==1.5.9
+numpy==2.5.5
+omegaconf==2.4.0
+openai==3.76.1
+pydantic==2.14.4
+rank-bm25==0.2.2
+tiktoken==0.14.0

@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp mem0 comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp memora mem0 comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -170,6 +170,9 @@ printf 'prompt-env %s|%s|%s\n' "${PVE_ACCEPT_DEFAULTS:-}" "${PVE_CONFIRM:-}" "${
 [[ -z ${OPEN_TERMINAL_URL:-}${OPEN_TERMINAL_CT_ID:-} ]] ||
   printf 'open-terminal-env %s|%s\n' "${OPEN_TERMINAL_URL:-}" "${OPEN_TERMINAL_CT_ID:-}" >> "$MOCK_LOG"
 [[ -z ${RAG_CT_ID:-} ]] || printf 'rag-ct %s\n' "$RAG_CT_ID" >> "$MOCK_LOG"
+[[ -z ${MEMORA_CT_ID:-} ]] || printf 'memora-ct %s\n' "$MEMORA_CT_ID" >> "$MOCK_LOG"
+[[ $(basename "$(dirname "$0")") != memora ]] ||
+  printf 'memora-env %s|%s|%s|%s\n' "${ROUTER_IP:-}" "${MEMORA_CLIENT_IPS:-}" "${MEMORY_MB:-}" "${MEMORA_MODEL:-}" >> "$MOCK_LOG"
 [[ -z ${MEM0_CT_ID:-} ]] || printf 'mem0-ct %s\n' "$MEM0_CT_ID" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != mem0 ]] ||
   printf 'mem0-env %s|%s|%s|%s\n' "${ROUTER_IP:-}" "${MEM0_CLIENT_IPS:-}" "${MEM0_MODEL:-}" "${MEMORY_MB:-}" >> "$MOCK_LOG"
@@ -235,8 +238,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-six installable targets" \
-  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp mem0 comfyui freellmapi" \
+assert_eq "lists the twenty-seven installable targets" \
+  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp memora mem0 comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -869,10 +872,10 @@ assert_fail "OpenCode uses the router's" target_needs_template opencode
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "rag-mcp" "mem0" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "rag-mcp" "memora" "mem0" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 27 bogus "ollama,bogus"; do
+for _sel in 0 28 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
@@ -899,7 +902,7 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'27\n6,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'28\n6,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
 assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
 assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
@@ -920,7 +923,8 @@ assert_contains "Mattermost follows Gitea" "22) mattermost" "$(cat "$_out")"
 assert_contains "Honcho is an accessory" "23) honcho" "$(cat "$_out")"
 assert_contains "Open Terminal is an accessory" "24) open-terminal" "$(cat "$_out")"
 assert_contains "RAG follows the other accessories" "25) rag-mcp" "$(cat "$_out")"
-assert_contains "and Mem0 follows it" "26) mem0" "$(cat "$_out")"
+assert_contains "and Memora follows RAG" "26) memora" "$(cat "$_out")"
+assert_contains "and Mem0 follows Memora" "27) mem0" "$(cat "$_out")"
 assert_contains "standalone accessories are explained" "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately" "$(cat "$_out")"
 assert_contains "inference heading" "Inference engines (model, image, and cloud):" "$(cat "$_out")"
 assert_contains "agent heading" "Agent harnesses:" "$(cat "$_out")"
@@ -1488,6 +1492,7 @@ assert_eq "cloud gateway" "$(target_menu_group airllm)" "$(target_menu_group fre
 assert_eq "Honcho accessory" 'Accessories (configuration, alerts, memory, and tools):' "$(target_menu_group honcho)"
 assert_eq "Open Terminal accessory" "$(target_menu_group honcho)" "$(target_menu_group open-terminal)"
 assert_eq "RAG accessory" "$(target_menu_group honcho)" "$(target_menu_group rag-mcp)"
+assert_eq "Memora accessory" "$(target_menu_group honcho)" "$(target_menu_group memora)"
 assert_eq "Mem0 accessory" "$(target_menu_group honcho)" "$(target_menu_group mem0)"
 assert_eq "service accessory" "$(target_menu_group honcho)" "$(target_menu_group gitea)"
 assert_eq "the agents" "$(target_menu_group hermes)" "$(target_menu_group openclaw)"
@@ -2638,10 +2643,17 @@ RAG_ADMIN_CIDRS='' API_ALLOW_CIDR=198.51.100.0/24 run_target_provisioner rag-mcp
 assert_contains "unless networks were given, even none" "rag-admins " "$(mock_calls)"
 assert_not_contains "which the range does not replace" "rag-admins 198" "$(mock_calls)"
 mock_reset_log
-MEM0_CT_ID=924; MEM0_IP_CIDR=192.0.2.104/24; MEM0_STORAGE=t-store
+MEMORA_CT_ID=924; MEMORA_IP_CIDR=192.0.2.104/24; MEMORA_STORAGE=t-store
+MEMORA_MEMORY_MB=9216 run_target_provisioner memora
+assert_contains "Memora reuses the Debian 13 template and gets the admin key" \
+  "provision memora|924|192.0.2.104/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
+assert_contains "with the router, every selected agent, its memory and a model tier" \
+  "memora-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|9216|fast" "$(mock_calls)"
+mock_reset_log
+MEM0_CT_ID=925; MEM0_IP_CIDR=192.0.2.105/24; MEM0_STORAGE=t-store
 MEM0_MEMORY_MB=12288 run_target_provisioner mem0
 assert_contains "Mem0 reuses the Debian 13 template and gets the admin key" \
-  "provision mem0|924|192.0.2.104/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
+  "provision mem0|925|192.0.2.105/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent's address, a model and its own memory" \
   "mem0-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|fast|12288" "$(mock_calls)"
 mock_reset_log
@@ -2681,13 +2693,21 @@ for _agent in hermes openclaw deepseek-harness opencode; do
   mock_reset_log
   run_target_provisioner "$_agent"
   assert_contains "$_agent gets the provisioned RAG CT, and connects itself" "rag-ct 923" "$(mock_calls)"
-  assert_contains "$_agent gets the provisioned Mem0 CT too" "mem0-ct 924" "$(mock_calls)"
+  assert_contains "$_agent gets the provisioned Mem0 CT too" "mem0-ct 925" "$(mock_calls)"
 done
 mock_reset_log
 run_target_provisioner honcho
 assert_not_contains "only agents are told of it" "rag-ct " "$(mock_calls)"
 assert_not_contains "and of Mem0" "mem0-ct " "$(mock_calls)"
 RAG_READY=false MEM0_READY=false
+assert_not_contains "nor of Memora before it is provisioned" "memora-ct " "$(mock_calls)"
+MEMORA_READY=true
+for _agent in hermes openclaw deepseek-harness opencode; do
+  mock_reset_log
+  run_target_provisioner "$_agent"
+  assert_contains "$_agent gets the provisioned Memora CT" "memora-ct 924" "$(mock_calls)"
+done
+MEMORA_READY=false
 COMFYUI_CT_ID=917; COMFYUI_IP_CIDR=192.0.2.97/24; COMFYUI_STORAGE=t-store
 COMFYUI_COMMUNITY_SCRIPT_SHA256=def456
 COMFYUI_IMAGE_VARIANT=klein-4b
@@ -3011,6 +3031,13 @@ provision_selected_targets > "$_out" 2>&1 < /dev/null; _rc=$?
 assert_eq "RAG with an agent provisions" 0 "$_rc"
 assert_contains "and names how other agents are connected, after the targets" \
   "$(printf '%s\n' 'To connect other agent CTs to RAG: bash targets/rag-mcp/connect-agent.sh' '' '====')" "$(cat "$_out")"
+TARGETS="memora"
+FAKE_FAIL=memora provision_selected_targets > "$_out" 2>&1; _rc=$?
+assert_eq "a failed Memora target fails the run" 1 "$_rc"
+assert_contains "and names its reconfigure" "bash targets/memora/provision-lxc.sh --reconfigure" "$(cat "$_out")"
+provision_selected_targets > "$_out" 2>&1 < /dev/null; _rc=$?
+assert_eq "Memora provisions" 0 "$_rc"
+assert_contains "and names how agents are connected" "bash targets/memora/connect-agent.sh" "$(cat "$_out")"
 TARGETS="mem0"
 FAKE_FAIL=mem0 provision_selected_targets > "$_out" 2>&1; _rc=$?
 assert_eq "a failed Mem0 target fails the run" 1 "$_rc"
@@ -3019,7 +3046,7 @@ assert_not_contains "without offering it to agents" "connect other agent CTs" "$
 TARGETS="hermes mem0"
 FAKE_FAIL=hermes provision_selected_targets > "$_out" 2>&1 < /dev/null || true
 assert_contains "other agents are connected to Mem0 afterwards" 'To connect other agent CTs to Mem0: bash targets/mem0/connect-agent.sh' "$(cat "$_out")"
-assert_contains "and a failed agent's retry keeps its Mem0" "MEM0_CT_ID=924 bash targets/hermes/provision-lxc.sh --reconfigure" "$(cat "$_out")"
+assert_contains "and a failed agent's retry keeps its Mem0" "MEM0_CT_ID=925 bash targets/hermes/provision-lxc.sh --reconfigure" "$(cat "$_out")"
 SERVICES_DONE=""
 TARGETS=llamacpp; unset MODEL_ALIAS MODEL_PATH MODEL_DOWNLOAD_URL
 provision_selected_targets > "$_out" 2>&1; _rc=$?

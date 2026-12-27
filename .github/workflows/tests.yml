@@ -3,7 +3,7 @@
 # image. .github/workflows/tests.yml is the same file, for GitHub Actions;
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
-# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream" and "mem0-upstream" jobs each fetch one pinned commit from
+# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream", "mem0-upstream" and "memora-service" jobs each fetch one pinned commit from
 # GitHub, and "mem0-upstream" and "rag-service" install PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
@@ -414,3 +414,30 @@ jobs:
           RAG_PYTHON: ${{ github.workspace }}/.venv-rag/bin/python
           RAG_TEST_PG_BIN: /usr/lib/postgresql/17/bin
         run: bash tests/run-tests.sh --strict rag-service </dev/null
+
+  # The Memora service (services/memora) against the Memora commit that
+  # targets/memora/install-target.sh pins and a real Chroma, with fake models.
+  memora-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Fetch pinned Memora source
+        run: |
+          git init -q "$RUNNER_TEMP/memora"
+          git -C "$RUNNER_TEMP/memora" fetch --depth 1 https://github.com/microsoft/Memora.git dec3f8f2444eace7004fc084abe1be9f3d88270e
+          git -C "$RUNNER_TEMP/memora" checkout -q --detach FETCH_HEAD
+
+      - name: Memora venv
+        run: |
+          python -m venv .venv-memora
+          .venv-memora/bin/pip install --require-hashes --no-deps -r services/memora/requirements.lock
+
+      - name: Service tests
+        run: |
+          MEMORA_PYTHON="$PWD/.venv-memora/bin/python" MEMORA_SOURCE="$RUNNER_TEMP/memora/src" \
+            bash tests/run-tests.sh --strict memora-service </dev/null

@@ -15,7 +15,7 @@ bash /path/to/clone/tools/upgrade-all.sh             # asks before starting
 It finds, on every node of the cluster, the router CT (tag `osr-router`),
 each target CT (tag `osr-target` plus the target's name) and each CT with
 hcom, then upgrades them in dependency order: router, Open WebUI, Gitea and Mattermost, model targets,
-ComfyUI and Open Terminal, Honcho, RAG, Mem0, the agents, MQTT, Circuit Breaker, monitoring (whose
+ComfyUI and Open Terminal, Honcho, RAG, Memora, Mem0, the agents, MQTT, Circuit Breaker, monitoring (whose
 reconfigure rediscovers the targets), hcom (agents before the observer). Once an upgrade run starts, it adds the `hcom` tag to each detected
 hcom CT that lacks it, keeping its other tags. `--list` and `--dry-run` leave
 tags alone. Finding hcom means running a check inside each CT, so with `--only`
@@ -166,7 +166,7 @@ what broke and asks:
 
 A component may restore its own files after a failed upgrade; check its log.
 A target installer or the router updater restores what it changed; a
-provisioner (Honcho, RAG, Mem0, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Gitea,
+provisioner (Honcho, RAG, Memora, Mem0, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Gitea,
 Mattermost, MQTT, hcom) can stop after it has changed the CT, so after its failure rolling
 back is the default, and `--on-failure rollback` rolls back even when every
 check still passes. A failed upgrade that is skipped keeps its snapshot, and
@@ -179,7 +179,7 @@ after success unless `--keep-snapshots`, and after a verified rollback.
 `--yes` runs unattended: provisioners get `NONINTERACTIVE=true`, and failures
 are handled with `--on-failure rollback` (default), `skip` or `abort`.
 
-**Open WebUI admin token.** Honcho, RAG, Mem0, and Hermes, OpenClaw and OpenCode with an
+**Open WebUI admin token.** Honcho, RAG, Memora, Mem0, and Hermes, OpenClaw and OpenCode with an
 Open WebUI connection, register with Open WebUI again when reconfigured, and
 Open Terminal's connection is enabled for all users after its upgrade (without
 a token Open Terminal is still upgraded and its access is left alone). When

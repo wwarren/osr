@@ -16,6 +16,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../open-terminal/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../honcho/client-lib.sh"
 # shellcheck source=targets/rag-mcp/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
+# shellcheck source=targets/memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 # shellcheck source=targets/mem0/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../mem0/client-lib.sh"
 note() { printf '%s\n' "$*" >&2; }
@@ -100,6 +102,8 @@ CT:       BRIDGE=vmbr0, CT_HOSTNAME=opencode, CORES=2, MEMORY_MB=4096,
 
 RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
 with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
+MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
+long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
 a memory of the agent's own.
 USAGE
@@ -669,6 +673,7 @@ OPENCODE_PORT=${OPENCODE_PORT:-$(recorded_or OPENCODE_PORT 4096)}
 OPENCODE_WEB=${OPENCODE_WEB:-true}
 OPENCODE_FREE_MODELS=${OPENCODE_FREE_MODELS:-$(recorded_or OPENCODE_FREE_MODELS false)}
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || mem0_ask "$mode" "$CT_ID"
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCODE_API_PORT=${OPENCODE_API_PORT:-$(recorded_or OPENCODE_API_PORT 4097)}
@@ -1095,6 +1100,7 @@ pve_row 'Egress' "$model_egress"
 pve_row 'Honcho memory' "${HONCHO_URL:-off}"
 pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
 pve_row 'RAG' "$(rag_label "$mode")"
+pve_row 'Memora' "$(memora_label "$mode")"
 pve_row 'Mem0' "$(mem0_label "$mode")"
 case $mode in
   create) pve_confirm "Create OpenCode CT $CT_ID?" ;;
@@ -1282,6 +1288,7 @@ fi
 register_webui
 
 [[ $mode == integrate ]] || rag_apply opencode "$CT_ID" "$mode"
+[[ $mode == integrate ]] || memora_apply opencode "$CT_ID" "$mode"
 [[ $mode == integrate ]] || mem0_apply opencode "$CT_ID" "$mode"
 oc_cli="pct exec $CT_ID -- sh -c 'runuser -u opencode -- env -C /home/opencode/workspace HOME=/home/opencode OPENCODE_PASSWORD=\"\$(cat /etc/opencode-target/password)\" opencode --server http://127.0.0.1:$OPENCODE_PORT'"
 printf 'OpenCode CT %s discovers via %s and dispatches model osr/%s directly.\n' "$CT_ID" "$ROUTER_URL" "$OPENCODE_MODEL"

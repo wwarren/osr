@@ -15,7 +15,8 @@ The installer's menu has three groups:
   (Proxmox VE 9.1 and `skopeo` needed).
 - **Agent harnesses:** Hermes, OpenClaw, DeepSeek Harness and OpenCode.
 - **Accessories:** Gitea, Mattermost, Honcho memory, Open Terminal, RAG
-  document search (`rag-mcp`) and Mem0 memory.
+  document search (`rag-mcp`), Memora memory (`memora`)
+  and Mem0 memory (`mem0`).
 
 Enter names or menu numbers (comma-separated), or Enter for none. The menu's
 order is not the install order: Gitea and Mattermost are created before the
@@ -42,10 +43,10 @@ preset `CT_ID` / `<NAME>_CT_ID`, to override). Addresses are never chosen;
 presets prefill prompts. It then checks the host GPU, creates
 the selected service CTs (a failure stops the install before the router is
 built), verifies the Gitea token, creates the router, provisions model targets,
-then Honcho, RAG, Mem0, the agents and tools. Choose **Default** in the Gitea, Mattermost,
+then Honcho, RAG, Memora, Mem0, the agents and tools. Choose **Default** in the Gitea, Mattermost,
 Ollama and ComfyUI community-script menus. Companions that register with Open
 WebUI (Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Open Terminal,
-RAG, Mem0, ComfyUI) need an Open WebUI admin API key: create the first admin account in
+RAG, Memora, Mem0, ComfyUI) need an Open WebUI admin API key: create the first admin account in
 the browser, enable API keys and create one when prompted (without a key,
 DeepSeek Harness is installed without its Open WebUI endpoint and the others
 are skipped). A failed model or companion target leaves the router running
@@ -60,7 +61,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 
 | LXC | Default | Other supported releases |
 |---|---|---|
-| Router, Gitea, ComfyUI, Honcho, RAG, Mem0 | Debian 13 | — |
+| Router, Gitea, ComfyUI, Honcho, RAG, Memora, Mem0 | Debian 13 | — |
 | Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode | Debian 13 | Debian 12 |
 | MQTT broker | Debian 13 | Debian 12 |
 | Monitoring | Debian 13 (amd64) | — |

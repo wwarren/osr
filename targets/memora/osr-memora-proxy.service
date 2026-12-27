@@ -1,0 +1,28 @@
+[Unit]
+Description=OSR Memora chat model proxy (loopback)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The only account that can read the router's and the model servers' keys.
+User=osr-memora-proxy
+Group=osr-memora-proxy
+EnvironmentFile=/etc/osr-memora/proxy.settings
+ExecStart=/usr/bin/python3 /opt/osr-memora/current/proxy/memora-proxy.py --serve /etc/osr-memora
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

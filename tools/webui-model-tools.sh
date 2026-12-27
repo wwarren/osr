@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Run on any Proxmox node: switch the Honcho, RAG and Mem0 tools on, in Open
-# WebUI, for the router's models that support tool calling (tools/webui-model-tools.py,
-# run in the router CT). Their provisioners do this themselves; run
+# Run on any Proxmox node: switch the Honcho, RAG, Memora and Mem0 tools on, in Open WebUI,
+# for the router's models that support tool calling (tools/webui-model-tools.py,
+# run in the router CT). The Honcho, RAG, Memora and Mem0 provisioners do this themselves; run
 # it again after adding models. A tool an administrator switched off stays off.
 #
-#   bash tools/webui-model-tools.sh [--dry-run] [honcho|osr-rag|mem0 ...]
+#   bash tools/webui-model-tools.sh [--dry-run] [honcho|osr-rag|osr-memora|mem0 ...]
 #
 # --dry-run asks Open WebUI and the router, and shows what would change.
 # ROUTER_CT_ID picks the router CT (default: the one CT tagged osr-router in the
@@ -19,7 +19,7 @@ script=$here/webui-model-tools.py
 args=()
 for arg in "$@"; do
     case $arg in
-        --dry-run|honcho|osr-rag|mem0) args+=("$arg") ;;
+        --dry-run|honcho|osr-rag|osr-memora|mem0) args+=("$arg") ;;
         --help|-h) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "Unknown option: $arg (see --help)" ;;
     esac
