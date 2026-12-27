@@ -43,12 +43,17 @@ def json_content(content):
 # HONCHO_CONTEXT_TOKENS=auto: the least a model must report to be selected;
 # the budgets then follow the window it is served with.
 AUTO_MIN_CONTEXT = 32768
+# The smallest served window budgets.py can fit them to, and the one that holds
+# Honcho's own budgets, which never grow past it.
+AUTO_MIN_SERVED = 8192
+FULL_BUDGET_CONTEXT = 131072
 
 
-def no_model_error(min_context):
+def no_model_error(min_context, min_served):
     return ValueError(
         "router inventory has no reachable model that reports tool support and at least "
-        f"{min_context} context tokens. Set HONCHO_CONTEXT_TOKENS to auto or to the context window "
+        f"{min_context} context tokens, and is not served with fewer than {min_served}. "
+        "Choose another HONCHO_MODEL, set HONCHO_CONTEXT_TOKENS to auto or to the context window "
         "your model server gives the model (it is 131072 when unset), or serve a tool-capable model "
         "that reports its context (Ollama, the llama.cpp bridge with tools in "
         "MODEL_CAPABILITIES, or LM Studio)")
@@ -134,13 +139,21 @@ class HonchoDispatcher(direct.Dispatcher):
                          assumed_context=direct.AUTO_ASSUMED_CONTEXT if auto else None)
         self.alias = config["HONCHO_MODEL"]
         self.resolved_model = config.get("RESOLVED_MODEL", "")
+        # The window in use must hold the budgets: under auto those were sized
+        # for RESOLVED_CONTEXT, which the installer records after the probe.
+        self.min_served = self.min_context
+        if auto:
+            recorded = config.get("RESOLVED_CONTEXT", "")
+            self.min_served = min(int(recorded), FULL_BUDGET_CONTEXT) if recorded.isdigit() else AUTO_MIN_SERVED
 
     def usable(self, entry):
         # Honcho's background jobs use tools even when one individual request
         # does not. Unknown capability/context is not enough to trust a target.
-        context = entry.get("context_length")
-        return (entry.get("tools") is True and isinstance(context, int)
-                and context >= self.min_context)
+        # A reported active window can be smaller than the model's maximum.
+        context = direct.positive_int(entry.get("context_length"))
+        served = entry.get("served_context_length")
+        return (entry.get("tools") is True and context is not None and context >= self.min_context
+                and (served is None or (direct.positive_int(served) or 0) >= self.min_served))
 
     def candidates(self, body, unpinned=False):
         requested = body.get("model")
@@ -196,7 +209,7 @@ def chat_probe(dispatcher, model, output_mode):
                 "tools": [NOOP_TOOL]}
         candidates = dispatcher.candidates(body)
         if not candidates:
-            raise no_model_error(dispatcher.min_context)
+            raise no_model_error(dispatcher.min_context, dispatcher.min_served)
         dispatcher.resolved_model = candidates[0]["name"]
     entry = dispatcher.candidates({"model": model, "messages": []})[0]
     tool_probe(dispatcher, entry, model)
@@ -232,7 +245,7 @@ def probe(directory):
     if config.get("HONCHO_SKIP_CHAT_PROBE") == "true":
         candidates = dispatcher.candidates({"model": model, "messages": []})
         if not candidates:
-            raise no_model_error(dispatcher.min_context)
+            raise no_model_error(dispatcher.min_context, dispatcher.min_served)
         dispatcher.resolved_model = candidates[0]["name"]
     else:
         chat_probe(dispatcher, model, config.get("HONCHO_STRUCTURED_OUTPUT_MODE", ""))

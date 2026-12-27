@@ -372,11 +372,11 @@ if [[ ( $interactive == true || $check_model == true ) && -n $inventory_ip && -z
      python3 "$choices" chat "$inventory_file" 8192 > /dev/null 2>&1; then
     # The proxy's own test: tools reported and this much context (131072 for
     # Honcho's own budgets).
-    # (32768 under auto, whose budgets then follow the served window).
-    min_context=${HONCHO_CONTEXT_TOKENS-auto}
-    [[ $min_context != auto ]] || min_context=32768
+    # (32768 under auto, whose budgets then follow the served window, 8192 or more).
+    min_context=${HONCHO_CONTEXT_TOKENS-auto} min_served=
+    [[ $min_context != auto ]] || { min_context=32768; min_served=8192; }
     [[ $min_context =~ ^[1-9][0-9]*$ ]] || min_context=131072
-    mapfile -t chat_lines < <(python3 "$choices" chat "$inventory_file" "$min_context" 2> "$inventory_file.skipped")
+    mapfile -t chat_lines < <(python3 "$choices" chat "$inventory_file" "$min_context" "${min_served:-$min_context}" 2> "$inventory_file.skipped")
     if [[ $check_model == true ]] && ! inventory_lists "$inventory_file" "$model_recorded"; then
       ask_model=true
       printf "  The router does not list this CT's chat model, %s: its host is down, or the model was renamed or removed.\n" "$model_recorded" >&2

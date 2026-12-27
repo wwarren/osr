@@ -74,6 +74,19 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual("http://192.0.2.92:8080/v1", out.splitlines()[0].split("\t")[2],
                          "a kind prefix is not part of the URL")
 
+    def test_a_model_served_with_a_smaller_window_is_left_out(self):
+        entry = {"server": OLLAMA, "name": "qwen3:14b", "tools": True, "context_length": 65536}
+        for served, offered in ((4096, False), (32768, True), (None, True)):
+            with open(self.path, "w") as out:
+                json.dump({"models": [dict(entry, served_context_length=served)]}, out)
+            _, out, err = run("chat", self.path, "32768")
+            self.assertEqual(offered, out.startswith("qwen3:14b"), served)
+            self.assertEqual(not offered, "qwen3:14b (served with 4096 tokens)" in err, served)
+        with open(self.path, "w") as out:
+            json.dump({"models": [dict(entry, served_context_length=16384)]}, out)
+        self.assertEqual("", run("chat", self.path, "32768")[1])
+        self.assertTrue(run("chat", self.path, "32768", "8192")[1].startswith("qwen3:14b"), "auto fits its budgets")
+
     def test_an_empty_inventory_offers_nothing(self):
         with open(self.path, "w") as out:
             json.dump({"models": []}, out)

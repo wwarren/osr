@@ -283,6 +283,8 @@ class _SSEDone:
 
 
 class Dispatcher:
+    requires_tools = True
+
     def __init__(self, router_url, router_key, backend_keys=None, min_context=0, targets=None,
                  assumed_context=None):
         self.router_url = router_url.rstrip("/")
@@ -543,11 +545,14 @@ class Dispatcher:
         so a model known to lack tools is never used, not even for a request
         without tools (context compression, summaries); and a model reported
         to serve less context than HERMES_CONTEXT_LENGTH would silently lose
-        the start of the conversation. Unknown (None) passes both checks.
+        the start of the conversation, whether that is the model's own limit
+        or the smaller window its server runs it with. Unknown (None) passes.
         This keeps AirLLM (no tools, a 2048-token window) away from Hermes."""
         context = entry.get("context_length")
+        served = positive_int(entry.get("served_context_length"))
         return (entry.get("tools") is not False
-                and not (isinstance(context, int) and context < self.min_context))
+                and not (isinstance(context, int) and context < self.min_context)
+                and not (served is not None and served < self.min_context))
 
     def served_context(self, entries):
         """The context a client can count on from these entries (all the
@@ -1018,7 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
             self.error(503, "Could not choose a model: " + str(exc))
             return
         if not candidates:
-            self.error(503, "No available chat model with tool support and at least "
+            tools = "tool support and " if self.dispatcher.requires_tools else ""
+            self.error(503, f"No available chat model with {tools}at least "
                        f"{self.dispatcher.min_context} tokens of context")
             return
         self.last_error = ""

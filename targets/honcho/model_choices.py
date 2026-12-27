@@ -2,7 +2,10 @@
 """Chat model choices for the Honcho provisioner, from the router's inventory.
 
 Usage:
-  model_choices.py chat INVENTORY MIN_CONTEXT   chat models the proxy can use
+  model_choices.py chat INVENTORY MIN_CONTEXT [MIN_SERVED]   chat models the proxy can use
+
+MIN_SERVED is the least a model may be served with now, when its server reports
+that (MIN_CONTEXT unless given; smaller under auto, whose budgets follow it).
 
 It prints one model per line, best first, as NAME<TAB>DESCRIPTION<TAB>BASE_URL
 (the model host's OpenAI-compatible /v1), and writes the models it left out,
@@ -57,19 +60,22 @@ def ranked(groups):
                                          -(g[0].get("context_length") or 0), g[0]["name"].lower()))
 
 
-def chat(models, min_context):
+def chat(models, min_context, min_served=None):
     """(usable, left out): the proxy's own test, tools reported and enough context."""
+    min_served = min_context if min_served is None else min_served
     usable, skipped = [], []
     for entry in models:
         if entry.get("is_embedding"):
             continue
-        context = entry.get("context_length")
+        context, served = entry.get("context_length"), entry.get("served_context_length")
         if entry.get("tools") is not True:
             reason = "no tool support" if entry.get("tools") is False else "tool support not reported"
         elif not isinstance(context, int) or isinstance(context, bool):
             reason = "no reported context"
         elif context < min_context:
             reason = f"{context}-token context"
+        elif served is not None and (not isinstance(served, int) or isinstance(served, bool) or served < min_served):
+            reason = f"served with {served} tokens"
         else:
             usable.append(entry)
             continue
@@ -83,8 +89,8 @@ def print_groups(groups):
 
 
 def main(argv):
-    if len(argv) == 3 and argv[0] == "chat":
-        usable, skipped = chat(load(argv[1]), int(argv[2]))
+    if len(argv) in (3, 4) and argv[0] == "chat":
+        usable, skipped = chat(load(argv[1]), *map(int, argv[2:]))
         print_groups(usable)
         if skipped:
             print("Left out (the proxy needs reported tool support and context): "

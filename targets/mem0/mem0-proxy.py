@@ -45,6 +45,8 @@ def json_content(content):
 
 
 class Mem0Dispatcher(direct.Dispatcher):
+    requires_tools = False
+
     def __init__(self, config, key, backend_keys):
         super().__init__(config["ROUTER_URL"], key, backend_keys, MIN_CONTEXT,
                          assumed_context=direct.AUTO_ASSUMED_CONTEXT)
@@ -52,10 +54,12 @@ class Mem0Dispatcher(direct.Dispatcher):
         self.resolved_model = config.get("RESOLVED_MODEL", "")
 
     def usable(self, entry):
-        # Mem0 calls no tools, so any chat model with a large enough window
-        # does. An unknown window is not enough to trust it.
-        context = entry.get("context_length")
-        return isinstance(context, int) and not isinstance(context, bool) and context >= self.min_context
+        # Mem0 calls no tools. The model's maximum is not enough when its
+        # active server window is reported as smaller.
+        context = direct.positive_int(entry.get("context_length"))
+        served = entry.get("served_context_length")
+        return (context is not None and context >= self.min_context
+                and (served is None or (direct.positive_int(served) or 0) >= self.min_context))
 
     def candidates(self, body, unpinned=False):
         requested = body.get("model")
@@ -141,16 +145,11 @@ def probe(directory):
     wait_for_model(dispatcher, model)
     candidates = dispatcher.candidates({"model": model, "messages": []})
     if not candidates:
-        raise ValueError(f"no reachable model for {model!r} reports a context window of {MIN_CONTEXT} tokens or more, "
+        raise ValueError(f"no reachable model for {model!r} reports a model and active context window of {MIN_CONTEXT} tokens or more, "
                          "which Mem0's extraction prompt needs. Serve one, or load the model with a larger window")
     entry = candidates[0]
     if config.get("MEM0_SKIP_CHAT_PROBE") != "true":
         json_probe(dispatcher, entry, model)
-    served = dispatcher.served_context([m for m in dispatcher.inventory()["models"]
-                                        if m.get("name", "").lower() == entry["name"].lower() and dispatcher.usable(m)])
-    if served and served < MIN_CONTEXT:
-        print(f"Warning: {entry['name']} is served with a window of {served} tokens; Mem0 needs {MIN_CONTEXT} and may "
-              "miss facts in long messages.", file=sys.stderr)
     print(entry["name"])
 
 

@@ -112,11 +112,33 @@ class ProxyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "32768 tokens or more"):
                 self.probe()
         self.state.update(context=131072, served=16384)
-        try:
+        with self.assertRaisesRegex(ValueError, "active context window of 32768"):
             self.probe()
-        except ValueError:
-            return
-        self.assertIn("served with a window of 16384", self.stderr.getvalue())
+        self.assertEqual([], self.state["chat"])
+        self.state["served"] = 32768
+        self.assertEqual("chat-model", self.probe())
+        self.state["served"] = None
+        self.assertEqual("chat-model", self.probe(), "a model without a reported served window keeps the previous behavior")
+
+    def test_a_served_window_that_shrinks_after_setup_is_refused(self):
+        self.settings(RESOLVED_MODEL="chat-model")
+        dispatcher = proxy.dispatcher_for(self.directory)[1]
+        self.state["served"] = 4096
+        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+        proxy.direct.Handler.dispatcher = dispatcher
+        local = proxy.direct.DispatchServer(("127.0.0.1", 0), proxy.direct.Handler)
+        threading.Thread(target=local.serve_forever, daemon=True).start()
+        self.addCleanup(local.server_close)
+        self.addCleanup(local.shutdown)
+        body = json.dumps({"model": "fast", "messages": [{"role": "user", "content": "x"}]}).encode()
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(Request(f"http://127.0.0.1:{local.server_port}/v1/chat/completions", body,
+                            {"Content-Type": "application/json"}), timeout=10)
+        message = json.load(refused.exception)["error"]["message"]
+        refused.exception.close()
+        self.assertEqual(503, refused.exception.code)
+        self.assertIn("32768 tokens of context", message)
+        self.assertNotIn("tool support", message)
 
     def test_chat_goes_to_the_tested_model_only(self):
         self.settings(RESOLVED_MODEL="chat-model")

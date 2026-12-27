@@ -12,6 +12,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 HERE = pathlib.Path(__file__).parent
@@ -39,7 +40,7 @@ class Fake(BaseHTTPRequestHandler):
         server = "strata+" + state["model_host"]
         if self.path == "/routing/inventory":
             models = [{"name": name, "server": server, "tools": False, "context_length": state["context"], "loaded": True,
-                       "is_embedding": False} for name in state["models"]]
+                       "served_context_length": state.get("served"), "is_embedding": False} for name in state["models"]]
             return self.reply(200, {"enabled": True, "servers": [server], "server_status": {server: {"up": True}}, "models": models})
         if self.path == "/v1/models":
             return self.reply(200, {"data": [{"id": name} for name in state["listed"]]})
@@ -127,6 +128,31 @@ class ProxyTest(unittest.TestCase):
             self.router["context"] = context
             with self.assertRaisesRegex(ValueError, "at least 16384"):
                 self.probe()
+        self.router.update(context=65536, served=4096)
+        with self.assertRaisesRegex(ValueError, "active context windows"):
+            self.probe()
+        self.assertEqual([], self.model["chat"])
+        self.router["served"] = 16384
+        self.assertEqual("plain-model", self.probe())
+        self.router["served"] = None
+        self.assertEqual("plain-model", self.probe(), "a model without a reported served window keeps the previous behavior")
+
+    def test_a_served_window_that_shrinks_after_setup_is_refused(self):
+        self.settings(RESOLVED_MODEL="plain-model")
+        dispatcher = proxy.MemoraDispatcher(proxy.settings(str(self.directory)), "router-key", {})
+        self.router["served"] = 4096
+        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+        proxy.direct.Handler.dispatcher = dispatcher
+        local = proxy.direct.DispatchServer(("127.0.0.1", 0), proxy.direct.Handler)
+        base = self.serve(local)
+        body = json.dumps({"model": "fast", "messages": [{"role": "user", "content": "x"}]}).encode()
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(Request(base + "/v1/chat/completions", body, {"Content-Type": "application/json"}), timeout=10)
+        message = json.load(refused.exception)["error"]["message"]
+        refused.exception.close()
+        self.assertEqual(503, refused.exception.code)
+        self.assertIn("16384 tokens of context", message)
+        self.assertNotIn("tool support", message)
 
     def test_a_model_that_is_starting_is_waited_for(self):
         self.router["listed"] = []

@@ -169,11 +169,38 @@ class ProxyTest(unittest.TestCase):
         try:
             proxy.probe(str(self.directory))
         except ValueError as exc:
-            self.assertIn("Set HONCHO_CONTEXT_TOKENS", str(exc), "the error names the fix")
+            self.assertIn("set HONCHO_CONTEXT_TOKENS", str(exc), "the error names the fix")
         self.router_state["context"] = 65536
         self.router_state["tools"] = False
         with self.assertRaisesRegex(ValueError, "no reachable model that reports tool support"):
             proxy.probe(str(self.directory))
+
+    def test_a_served_window_below_the_minimum_is_refused(self):
+        # auto sizes the budgets for the served window, down to 8192.
+        for setting, least in (("32768", 32768), ("auto", 8192)):
+            self.write_settings(HONCHO_CONTEXT_TOKENS=setting)
+            self.model_state["chat"].clear()
+            for served in (4096, least - 1):
+                self.router_state["served"] = served
+                with self.assertRaisesRegex(ValueError, f"not served with fewer than {least}"):
+                    proxy.probe(str(self.directory))
+            self.assertEqual([], self.model_state["chat"])
+            self.router_state["served"] = least
+            self.assertEqual(self.probe_lines(), ["tool-model", str(least)])
+
+    def test_a_served_window_that_shrinks_after_setup_is_refused(self):
+        self.write_settings(RESOLVED_MODEL="tool-model")
+        dispatcher = proxy.HonchoDispatcher(proxy.settings(str(self.directory)), "router-key", {})
+        self.router_state["served"] = 4096
+        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+
+    def test_auto_keeps_to_the_window_the_budgets_were_sized_for(self):
+        entry = {"tools": True, "context_length": 262144}
+        for recorded, least in (("16384", 16384), ("65536", 65536), ("262144", 131072)):
+            self.write_settings(HONCHO_CONTEXT_TOKENS="auto", RESOLVED_MODEL="tool-model", RESOLVED_CONTEXT=recorded)
+            dispatcher = proxy.HonchoDispatcher(proxy.settings(str(self.directory)), "router-key", {})
+            for served, usable in ((least - 1, False), (least, True), (None, True)):
+                self.assertIs(dispatcher.usable(dict(entry, served_context_length=served)), usable, (recorded, served))
 
     def probe_lines(self):
         out = io.StringIO()

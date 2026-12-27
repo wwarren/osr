@@ -40,6 +40,8 @@ def router_key(directory):
 
 
 class MemoraDispatcher(direct.Dispatcher):
+    requires_tools = False
+
     def __init__(self, config, key, backend_keys):
         super().__init__(config["ROUTER_URL"], key, backend_keys, MIN_CONTEXT)
         self.alias = config["MEMORA_MODEL"]
@@ -47,8 +49,11 @@ class MemoraDispatcher(direct.Dispatcher):
 
     def usable(self, entry):
         # An unknown context is not enough to trust a model with whole texts.
-        context = entry.get("context_length")
-        return isinstance(context, int) and not isinstance(context, bool) and context >= self.min_context
+        # A reported active window can be smaller than the model's maximum.
+        context = direct.positive_int(entry.get("context_length"))
+        served = entry.get("served_context_length")
+        return (context is not None and context >= self.min_context
+                and (served is None or (direct.positive_int(served) or 0) >= self.min_context))
 
     def candidates(self, body, unpinned=False):
         if body.get("model") != self.alias:
@@ -100,7 +105,7 @@ def probe(directory):
     ranked = dispatcher.candidates(body)
     if not ranked:
         raise ValueError(f"the router has no reachable model for {dispatcher.alias!r} that reports at least {MIN_CONTEXT} "
-                         "context tokens. Serve one, or choose another MEMORA_MODEL")
+                         "tokens in its model and active context windows. Serve one, or choose another MEMORA_MODEL")
     if config.get("MEMORA_SKIP_CHAT_PROBE") == "true":
         print(ranked[0]["name"])
         return

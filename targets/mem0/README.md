@@ -59,6 +59,12 @@ proxy asks the router's inventory for that model and sends requests directly to
 its host, as Honcho's does. Run `--reconfigure` after changing the tiers, or
 after a router or model server key was replaced.
 
+The proxy rejects a reported served window below 32768 tokens. If the router
+does not know the served window, it accepts a model whose reported maximum is
+large enough. This includes Ollama models without `num_ctx` and unloaded LM
+Studio models; their actual served window may be smaller. Set the server's
+context window explicitly to make this check reliable.
+
 The embedding model is fixed: vectors of another model could not be compared
 with the stored ones.
 

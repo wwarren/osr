@@ -36,6 +36,12 @@ recommended: a usable model is picked at each upgrade or reconfigure. It needs
 16384 tokens of context and must answer in JSON, but no tool calling. If the
 check fails, try `MEMORA_STRUCTURED_OUTPUT_MODE=json_object`.
 
+The proxy rejects a reported served window below 16384 tokens. If the router
+does not know the served window, it accepts a model whose reported maximum is
+large enough. This includes Ollama models without `num_ctx` and unloaded LM
+Studio models; their actual served window may be smaller. Set the server's
+context window explicitly to make this check reliable.
+
 | Port | What | Reached by |
 |---|---|---|
 | 8095 | MCP at `/mcp`, REST at `/osr/v1`, `/health` | The router and `MEMORA_CLIENT_IPS` (agent CTs) |

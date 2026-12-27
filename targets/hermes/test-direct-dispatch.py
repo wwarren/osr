@@ -834,6 +834,27 @@ class TestDirect(unittest.TestCase):
         self.assertIn("small-ctx", [m["name"] for m in direct.Handler.dispatcher.candidates(
             {"model": "auto", "messages": [{"role": "user", "content": "y"}]})])
 
+    def test_a_model_served_with_too_little_context_is_never_used(self):
+        dispatcher = direct.Handler.dispatcher
+        dispatcher.min_context = 64000
+        self.add_unusable("small-window", tools=True, context_length=131072, served_context_length=4096)
+        entry = Router.inventory["models"][0]
+        attempts = self.spy_backends()
+        _, answer = self.post({"model": "auto", "messages": [{"role": "user", "content": "x"}]})
+        self.assertNotEqual(answer["model"], "small-window")
+        self.assertTrue(attempts)
+        self.assertNotIn("small-window", {m["id"] for m in dispatcher.model_list()["data"]})
+        del attempts[:]
+        with self.assertRaises(HTTPError) as refused:
+            self.post({"model": "small-window", "messages": [{"role": "user", "content": "x"}]})
+        self.assertEqual(refused.exception.code, 503)
+        refused.exception.close()
+        self.assertEqual(attempts, [])
+        # The minimum itself, and a server that does not report its window, are usable.
+        for served, usable in ((63999, False), (64000, True), (None, True)):
+            entry["served_context_length"] = served
+            self.assertIs(dispatcher.usable(entry), usable, served)
+
     def test_naming_an_unusable_model_is_refused_not_rerouted(self):
         self.add_unusable("airllm-72b", tools=False)
         attempts = self.spy_backends()

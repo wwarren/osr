@@ -56,7 +56,9 @@ get both ports (an agent's MCP rule is tagged `# osr-honcho-client-mcp`). See
   otherwise the model server silently truncates. A first install without it
   uses `auto` ([below](#auto-budgets-follow-the-served-window)). The proxy
   only picks a model whose reported context is at least `HONCHO_CONTEXT_TOKENS`
-  (32768 with `auto`, 131072 when blank).
+  (32768 with `auto`, 131072 when blank), and that is not reported as served
+  with less right now (with `auto`: less than 8192, or, once installed, than the
+  window the budgets were sized for).
 - **Both reported in the inventory.** Ollama, the llama.cpp bridge (with
   `tools` in `MODEL_CAPABILITIES`), tool-trained LM Studio models, and Strata,
   Basalt, Maya, Xolotl, Avalon, Kindi and Colibri (`tool_kinds`) report tools and
