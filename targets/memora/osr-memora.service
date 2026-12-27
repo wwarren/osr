@@ -1,0 +1,37 @@
+[Unit]
+Description=OSR Memora memory service (MCP and REST, port 8095)
+After=network-online.target osr-memora-embedding.service osr-memora-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=osr-memora
+Group=osr-memora
+# Defaults, then this CT's choices.
+EnvironmentFile=/etc/osr-memora/memora.env
+EnvironmentFile=/etc/osr-memora/site.env
+Environment=ANONYMIZED_TELEMETRY=False
+ExecStart=/opt/osr-memora/current/venv/bin/python -m osr_memora.server
+StateDirectory=osr-memora
+StateDirectoryMode=0700
+# Memora prints the memories it works on; the service itself logs to stderr.
+StandardOutput=null
+StandardError=journal
+MemoryMax=3G
+TimeoutStopSec=30
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

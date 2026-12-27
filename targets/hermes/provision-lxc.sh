@@ -15,6 +15,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../open-terminal/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../honcho/client-lib.sh"
 # shellcheck source=targets/rag-mcp/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
+# shellcheck source=targets/memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 note() { printf '%s\n' "$*" >&2; }
 usage() {
   cat <<'USAGE'
@@ -80,6 +82,8 @@ CT:       BRIDGE=vmbr0, CT_HOSTNAME=hermes-agent, CORES=2, MEMORY_MB=4096,
 
 RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
 with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
+MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
+long-term memory of the agent's own.
 USAGE
 }
 
@@ -649,6 +653,7 @@ if [[ $mode != integrate ]]; then
   fi
 fi
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 OPENWEBUI=${OPENWEBUI:-true}
 HERMES_MODEL=${HERMES_MODEL:-auto}
 HERMES_CONTEXT_LENGTH=${HERMES_CONTEXT_LENGTH:-auto}
@@ -996,6 +1001,7 @@ if [[ $mode != integrate ]]; then
   pve_row 'Honcho memory' "${HONCHO_URL:-off}"
   pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
   pve_row 'RAG' "$(rag_label "$mode")"
+  pve_row 'Memora' "$(memora_label "$mode")"
 fi
 case $mode in
   create) pve_confirm "Create Hermes CT $CT_ID?" ;;
@@ -1237,6 +1243,7 @@ if [[ $OPENWEBUI == true ]]; then
 fi
 
 [[ $mode == integrate ]] || rag_apply hermes "$CT_ID" "$mode"
+[[ $mode == integrate ]] || memora_apply hermes "$CT_ID" "$mode"
 printf 'Hermes CT %s discovers via %s and dispatches model %s directly.\n' "$CT_ID" "$ROUTER_URL" "$HERMES_MODEL"
 if [[ $OPENWEBUI == true ]]; then
   printf 'Open WebUI: choose "%s" in the model list. Check its visibility under Admin Settings > Models before sharing it:\n' "$HERMES_API_MODEL_NAME"

@@ -123,6 +123,13 @@ add_suite rag-mcp-save-button       python "${ROOT}/targets/rag-mcp/test-webui-a
 # packages the other suites do not, so it is registered only when RAG_PYTHON
 # names its venv; CI runs it in a job of its own (rag-service).
 [[ -z ${RAG_PYTHON:-} ]] || add_suite rag-service python "${ROOT}/tests/rag/test_rag.py" "$RAG_PYTHON"
+add_suite memora-integration        python "${ROOT}/targets/memora/test-integration.py"        python3
+add_suite memora-agent-connection   python "${ROOT}/targets/memora/test-connect-agent.py"      python3
+add_suite memora-proxy              python "${ROOT}/targets/memora/test-proxy.py"              python3
+# The Memora service against the pinned Memora commit, in the venv of its hash
+# lock (MEMORA_PYTHON) and with Memora's source (MEMORA_SOURCE); CI runs it in a
+# job of its own (memora-service).
+[[ -z ${MEMORA_PYTHON:-} ]] || add_suite memora-service python "${ROOT}/tests/memora/test_memora.py" "$MEMORA_PYTHON"
 add_suite hcom-integration          python "${ROOT}/targets/hcom/test-integration.py"          python3
 add_suite skip-report               python "${HERE}/test-skip-report.py"                       python3
 add_suite litellm-retries           python "${HERE}/test-litellm-retries.py"                   "$LITELLM_PYTHON"

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run in the router CT: switch the Honcho and RAG tools on, in Open WebUI, for
+"""Run in the router CT: switch the Honcho, RAG and Memora tools on, in Open WebUI, for
 the router's models that support tool calling.
 
-  webui-model-tools.py [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag ...]
+  webui-model-tools.py [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag|osr-memora ...]
 
 Open WebUI starts a chat with the tools its model lists; registering a tool
 server only makes it available. Without names, both are switched on, as far as
@@ -11,7 +11,7 @@ they are registered.
 Which models: those the router's inventory reports as tool-capable, the cloud
 models, and the router's own names (auto and the tiers) while it has a
 tool-capable model for them; also Open WebUI's presets based on any of these.
-Agents (Hermes, OpenClaw, ...) are other connections, with RAG and Honcho
+Agents (Hermes, OpenClaw, ...) are other connections, with RAG, Honcho and Memora
 connections of their own, and are left alone. So is a model served with too
 small a context for the tools.
 
@@ -30,7 +30,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 # Tool server -> its name, and the smallest served context to switch it on for:
 # the descriptions of its tools (Honcho has over 40) go into every request.
-SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("OSR Knowledge", 16384)}
+SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("OSR Knowledge", 16384), "osr-memora": ("OSR Memory", 16384)}
 CLOUD = ("openai", "anthropic", "gemini")
 OFFERED = "osr_tools_offered"
 ROUTER_DIR = Path(os.environ.get("OSR_ROUTER_DIR", "/app/router"))
@@ -129,7 +129,7 @@ def main():
     dry_run = "--dry-run" in args
     args = [arg for arg in args if arg != "--dry-run"]
     if len(args) < 2 or any(name not in SERVERS for name in args[2:]):
-        raise ValueError("use [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag ...]")
+        raise ValueError("use [--dry-run] WEBUI_URL ADMIN_TOKEN_FILE [honcho|osr-rag|osr-memora ...]")
     webui, admin = args[0].rstrip("/"), Path(args[1]).read_text(encoding="utf-8").strip()
     if not admin:
         raise ValueError("missing Open WebUI admin token")

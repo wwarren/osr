@@ -962,6 +962,16 @@ eval "$(sed -n '/^tar -C "\$root\/services\/rag"/,/ osr_rag$/p' "$ROOT/targets/r
 assert_eq 'the RAG release of this clone matches its installer' \
     "$(cat "$rag_tmp/app.tar" "$ROOT/services/rag/requirements.lock" | sha256sum | cut -c1-16)" "$(tables rag_release)"
 rm -r "$rag_tmp"
+# So is Memora's, over the files its installer hashes, in that order.
+memora_tmp=$(mktemp -d)
+eval "$(sed -n '/^tar -C "\$root\/services\/memora"/,/ osr_memora$/p' "$ROOT/targets/memora/provision-lxc.sh" | sed "s#\$root#$ROOT#; s#\$stage#$memora_tmp#")"
+sed -n 's/^memora_commit=//p' "$ROOT/targets/memora/install-target.sh" > "$memora_tmp/commit"
+assert_eq 'which hashes these files' 'sources=(app.tar requirements.lock memora-proxy.py direct_dispatch.py)' \
+    "$(grep '^sources=' "$ROOT/targets/memora/install-target.sh")"
+assert_eq 'the Memora release of this clone matches its installer' \
+    "$(cat "$memora_tmp/commit" "$memora_tmp/app.tar" "$ROOT/services/memora/requirements.lock" "$ROOT/targets/memora/memora-proxy.py" \
+        "$ROOT/targets/honcho/direct_dispatch.py" | sha256sum | cut -c1-16)" "$(tables memora_release)"
+rm -r "$memora_tmp"
 
 # Hermes: k skips it.
 hermes_keep_case() {
@@ -1183,6 +1193,11 @@ run_tool '' --dry-run --only rag-mcp
 assert_contains 'RAG always registers too' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only rag-mcp
 assert_contains 'and is reconfigured with the token' 'targets/rag-mcp/provision-lxc.sh --reconfigure' "$out"
+conf 289 'ai;ai-tools;osr-target;memora'; state 289 osr-memora
+run_tool '' --dry-run --only memora
+assert_contains 'so does Memora' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only memora
+assert_contains 'also reconfigured with the token' 'targets/memora/provision-lxc.sh --reconfigure' "$out"
 rm -f "$tmp/nodes/pve1/lxc/289.conf"
 printf 'unused\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --dry-run --yes --only honcho
