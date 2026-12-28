@@ -210,7 +210,7 @@ rt() {
         COLIBRI_DIR="$tree/opt/colibri" COLIBRI_DATA_DIR="$tree/var/lib/colibri" \
         COLIBRI_ETC_DIR="$tree/etc/colibri-target" COLIBRI_STATE_DIR="$tree/var/lib/colibri-target" \
         UNIT_DIR="$tree/etc/systemd/system" COLIBRI_READY_TIMEOUT=2 \
-        GPU_NODES= DRI_NODES= COLIBRI_ICD_DIRS="$tmp_root/no-icd" COLIBRI_BACKEND=cpu \
+        GPU_NODES="$tmp_root/no-gpu*" DRI_NODES="$tmp_root/no-dri*" COLIBRI_ICD_DIRS="$tmp_root/no-icd" COLIBRI_BACKEND=cpu \
         COLIBRI_NVCC="$tmp_root/cuda/bin/nvcc" \
         FAKE_COLIBRI_DIR="$tree/opt/colibri" FAKE_DL_LOG="$dl_log" \
         FAKE_MODEL_DIR="$tree/var/lib/colibri/model" COLIBRI_MEMINFO="$tmp_root/meminfo" NONINTERACTIVE=true \

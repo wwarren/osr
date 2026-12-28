@@ -30,7 +30,7 @@ printf 'net0: name=eth0,bridge=vmbr0,ip=198.51.100.83/24,gw=198.51.100.1\ntags: 
 output=$(printf '\n' | PVE_LXC_DIR="$stage/lxc" PVE_INTERACTIVE=true CT_ID=286 \
   TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst STORAGE=local-lvm \
   IP_CIDR=192.0.2.86/24 GATEWAY=192.0.2.1 bash "$here/provision-lxc.sh" --dry-run 2>&1)
-[[ $output == *'[192.0.2.0/24]'* && $output == *'Found hermes: CT 282 at 192.0.2.82'* ]] || { echo 'FAIL: client range prompt lacks suggestion or agent list'; exit 1; }
+[[ $output == *'[192.0.2.0/24]'* && $output == *'Found hermes: CT 282, 192.0.2.82'* ]] || { echo 'FAIL: client range prompt lacks suggestion or agent list'; exit 1; }
 [[ $output == *'admit 192.0.2.0/24 to TCP 1883'* ]] || { echo 'FAIL: Enter did not take the suggested client range'; exit 1; }
-[[ $output == *'openclaw (198.51.100.83) is outside'* && $output != *'hermes (192.0.2.82) is outside'* ]] || { echo 'FAIL: wrong out-of-range agent warning'; exit 1; }
+[[ $output == *'openclaw: CT 283 (198.51.100.83) is outside'* && $output != *'hermes: CT 282 (192.0.2.82) is outside'* ]] || { echo 'FAIL: wrong out-of-range agent warning'; exit 1; }
 echo 'PASS mqtt: file rollback, failure reporting, drift detection, installer/provisioner dry runs, validation and the client range prompt'
