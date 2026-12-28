@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -215,6 +215,8 @@ done
 [[ -z ${MEMORY_MB:-} ]] || printf 'memory-env %s\n' "$MEMORY_MB" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != opencode ]] ||
   printf 'opencode-env %s|%s\n' "${OPENCODE_MODEL:-}" "${OPENCODE_ACCESS_CIDR:-}" >> "$MOCK_LOG"
+[[ $(basename "$(dirname "$0")") != pithagoras ]] ||
+  printf 'pithagoras-env %s|%s\n' "${PITHAGORAS_MODEL:-}" "${PITHAGORAS_ACCESS_CIDR:-}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != freellmapi ]] ||
   printf 'freellmapi-env %s|%s|%s\n' "${FREELLMAPI_ADMIN_EMAIL:-}" "${FREELLMAPI_ACCESS_CIDR:-}" "${OPENWEBUI_ADMIN_TOKEN:+token}" >> "$MOCK_LOG"
 [[ $(basename "$(dirname "$0")") != deepseek-harness ]] ||
@@ -242,7 +244,7 @@ unset _name
 
 describe target_table
 assert_eq "lists the twenty-eight installable targets" \
-  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi" \
+  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -260,6 +262,8 @@ assert_eq "and needs no GPU" "" "$(target_field freellmapi gpu)"
 assert_eq "OpenCode is a separate companion" companion "$(target_field opencode phase)"
 assert_eq "not a model server" "" "$(target_field opencode entry)"
 assert_eq "and needs no GPU" "" "$(target_field opencode gpu)"
+assert_eq "so is Pithagoras" companion "$(target_field pithagoras phase)"
+assert_eq "not a model server either" "" "$(target_field pithagoras entry)"
 assert_eq "Honcho is a CPU memory companion" companion "$(target_field honcho phase)"
 assert_eq "and has no GPU requirement" "" "$(target_field honcho gpu)"
 assert_eq "RAG is a companion, outside the model pool" "companion|" "$(target_field rag-mcp phase)|$(target_field rag-mcp entry)"
@@ -873,19 +877,20 @@ assert_fail "Hermes uses the router's" target_needs_template hermes
 assert_fail "OpenClaw uses the router's" target_needs_template openclaw
 assert_fail "DeepSeek Harness uses the router's" target_needs_template deepseek-harness
 assert_fail "OpenCode uses the router's" target_needs_template opencode
+assert_fail "Pithagoras uses the router's" target_needs_template pithagoras
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "rag-mcp" "memora" "mem0" "agentic-memora" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "rag-mcp" "memora" "mem0" "agentic-memora" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode" "pithagoras"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 29 bogus "ollama,bogus"; do
+for _sel in 0 30 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
 
 describe normalize_target_selection
-assert_eq "names and numbers, in menu order" "ollama kindi strata hermes gitea" "$(normalize_target_selection 'hermes,3, 7,1,21')"
+assert_eq "names and numbers, in menu order" "ollama kindi strata hermes gitea" "$(normalize_target_selection 'hermes,3, 7,1,22')"
 assert_eq "each target once" ollama "$(normalize_target_selection '1,ollama')"
 assert_eq "none is empty" "" "$(normalize_target_selection none)"
 assert_eq "blank is empty" "" "$(normalize_target_selection '')"
@@ -906,7 +911,7 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'29\n6,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'30\n6,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
 assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
 assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
@@ -922,14 +927,15 @@ assert_contains "Hermes is an agent harness" "17) hermes" "$(cat "$_out")"
 assert_contains "OpenClaw follows Hermes" "18) openclaw" "$(cat "$_out")"
 assert_contains "DeepSeek Harness has its own menu choice" "19) deepseek-harness" "$(cat "$_out")"
 assert_contains "OpenCode follows the other agents" "20) opencode" "$(cat "$_out")"
-assert_contains "Gitea is an accessory" "21) gitea" "$(cat "$_out")"
-assert_contains "Mattermost follows Gitea" "22) mattermost" "$(cat "$_out")"
-assert_contains "Honcho is an accessory" "23) honcho" "$(cat "$_out")"
-assert_contains "Open Terminal is an accessory" "24) open-terminal" "$(cat "$_out")"
-assert_contains "RAG follows the other accessories" "25) rag-mcp" "$(cat "$_out")"
-assert_contains "and Memora follows RAG" "26) memora" "$(cat "$_out")"
-assert_contains "and Mem0 follows Memora" "27) mem0" "$(cat "$_out")"
-assert_contains "and Agentic Memora follows Mem0" "28) agentic-memora" "$(cat "$_out")"
+assert_contains "and Pithagoras follows OpenCode" "21) pithagoras" "$(cat "$_out")"
+assert_contains "Gitea is an accessory" "22) gitea" "$(cat "$_out")"
+assert_contains "Mattermost follows Gitea" "23) mattermost" "$(cat "$_out")"
+assert_contains "Honcho is an accessory" "24) honcho" "$(cat "$_out")"
+assert_contains "Open Terminal is an accessory" "25) open-terminal" "$(cat "$_out")"
+assert_contains "RAG follows the other accessories" "26) rag-mcp" "$(cat "$_out")"
+assert_contains "and Memora follows RAG" "27) memora" "$(cat "$_out")"
+assert_contains "and Mem0 follows Memora" "28) mem0" "$(cat "$_out")"
+assert_contains "and Agentic Memora follows Mem0" "29) agentic-memora" "$(cat "$_out")"
 assert_contains "standalone accessories are explained" "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately" "$(cat "$_out")"
 assert_contains "inference heading" "Inference engines (model, image, and cloud):" "$(cat "$_out")"
 assert_contains "agent heading" "Agent harnesses:" "$(cat "$_out")"
@@ -1504,6 +1510,7 @@ assert_eq "service accessory" "$(target_menu_group honcho)" "$(target_menu_group
 assert_eq "the agents" "$(target_menu_group hermes)" "$(target_menu_group openclaw)"
 assert_eq "DeepSeek Harness is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group deepseek-harness)"
 assert_eq "OpenCode is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group opencode)"
+assert_eq "Pithagoras is grouped with agents" "$(target_menu_group hermes)" "$(target_menu_group pithagoras)"
 _groups=""
 while IFS='|' read -r _name _; do _groups+="$(target_menu_group "$_name")"$'\n'; done < <(target_menu_table)
 assert_eq "every target has a group, and each group is one run of the menu" 3 \
@@ -1755,9 +1762,10 @@ TARGETS=""
 describe context_agent_needs
 TARGETS="ollama open-terminal"
 assert_eq "nothing without agents" "" "$(context_agent_needs)"
-TARGETS="ollama honcho hermes openclaw deepseek-harness opencode"
+TARGETS="ollama honcho hermes openclaw deepseek-harness opencode pithagoras"
 _out="$(context_agent_needs)"
 assert_contains "OpenCode's" "OpenCode needs 32768 tokens or more" "$_out"
+assert_contains "Pithagoras's" "Pithagoras needs 32768 tokens or more" "$_out"
 assert_contains "Hermes's minimum" "Hermes needs 64000 tokens or more" "$_out"
 assert_contains "OpenClaw's" "OpenClaw needs 32768 tokens or more" "$_out"
 assert_contains "Honcho's budgets" "131072 or more runs its full budgets" "$_out"
@@ -1773,6 +1781,9 @@ assert_contains "but not 16384" "OpenClaw will not fit" "$(context_shortfall 163
 TARGETS="ollama opencode"
 assert_eq "OpenCode fits 32768" "" "$(context_shortfall 32768)"
 assert_contains "but not 16384" "OpenCode will not use this server" "$(context_shortfall 16384)"
+TARGETS="ollama pithagoras"
+assert_eq "Pithagoras fits 32768" "" "$(context_shortfall 32768)"
+assert_contains "but not 16384" "Pithagoras will not use this server" "$(context_shortfall 16384)"
 TARGETS="ollama"
 assert_eq "no agents, no notes" "" "$(context_shortfall 8192)"
 TARGETS=""
@@ -2218,6 +2229,7 @@ HERMES_CT_ID=914; HERMES_IP_CIDR=192.0.2.94/24; HERMES_STORAGE=t-store
 OPENCLAW_CT_ID=918; OPENCLAW_IP_CIDR=192.0.2.98/24; OPENCLAW_STORAGE=t-store
 DEEPSEEK_HARNESS_CT_ID=921; DEEPSEEK_HARNESS_IP_CIDR=192.0.2.101/24; DEEPSEEK_HARNESS_STORAGE=t-store
 OPENCODE_CT_ID=922; OPENCODE_IP_CIDR=192.0.2.102/24; OPENCODE_STORAGE=t-store
+PITHAGORAS_CT_ID=927; PITHAGORAS_IP_CIDR=192.0.2.107/24; PITHAGORAS_STORAGE=t-store
 HONCHO_CT_ID=920; HONCHO_IP_CIDR=192.0.2.100/24; HONCHO_STORAGE=t-store
 TARGET_ADMIN_TOKEN=owui-admin-secret; export EXPECT_TOKEN=owui-admin-secret
 mock_reset_log
@@ -2565,6 +2577,14 @@ mock_reset_log
 OPENCODE_MODEL=fast API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner opencode
 assert_contains "the chosen model, and the router's API range for the web UI" "opencode-env fast|192.0.2.0/24" "$(mock_calls)"
 mock_reset_log
+run_target_provisioner pithagoras
+assert_eq "Pithagoras gets its own CT and router, its model and portal range, and the token (Open WebUI)" \
+  "provision pithagoras|927|192.0.2.107/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|
+pithagoras-env auto|192.0.2.107/24" "$(mock_calls)"
+mock_reset_log
+PITHAGORAS_MODEL=fast API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner pithagoras
+assert_contains "the chosen model, and the router's API range for the portal" "pithagoras-env fast|192.0.2.0/24" "$(mock_calls)"
+mock_reset_log
 STRATA_CONTEXT=131072 run_target_provisioner strata
 assert_contains "a model target gets its chosen window" "context-env ||131072||unset|" "$(mock_calls)"
 mock_reset_log
@@ -2622,13 +2642,13 @@ mock_reset_log
 LLAMACPP_CONTEXT=65536 PARALLEL_SLOTS=2 run_target_provisioner llamacpp
 assert_contains "llama.cpp as CONTEXT_SIZE for all its slots" "context-env |131072|||unset|" "$(mock_calls)"
 
-TARGETS="honcho hermes openclaw deepseek-harness opencode"; HONCHO_READY=false
+TARGETS="honcho hermes openclaw deepseek-harness opencode pithagoras"; HONCHO_READY=false
 mock_reset_log
 run_target_provisioner honcho
 assert_contains "Honcho reuses the router's Debian 13 template" \
   "provision honcho|920|192.0.2.100/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst" "$(mock_calls)"
 assert_contains "Honcho gets every selected agent address" \
-  "honcho-env 192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102||" "$(mock_calls)"
+  "honcho-env 192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107||" "$(mock_calls)"
 assert_not_contains "and no embedding settings: it embeds in its own CT" "embedding-env" "$(mock_calls)"
 assert_contains "Honcho gets the router IP entered earlier" "router-ip 192.0.2.80" "$(mock_calls)"
 assert_contains "Honcho gets the selected router chat model" "chat-model fast" "$(mock_calls)"
@@ -2639,7 +2659,7 @@ RAG_MCP_MEMORY_MB=12288 run_target_provisioner rag-mcp
 assert_contains "RAG reuses the Debian 13 template and gets the admin key" \
   "provision rag-mcp|923|192.0.2.103/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent's address and its own memory" \
-  "rag-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|12288" "$(mock_calls)"
+  "rag-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|12288" "$(mock_calls)"
 assert_contains "without an access range the provisioner chooses the REST networks" "rag-admins unset" "$(mock_calls)"
 mock_reset_log
 API_ALLOW_CIDR=198.51.100.0/24 run_target_provisioner rag-mcp
@@ -2654,21 +2674,21 @@ MEMORA_MEMORY_MB=9216 run_target_provisioner memora
 assert_contains "Memora reuses the Debian 13 template and gets the admin key" \
   "provision memora|924|192.0.2.104/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent, its memory and a model tier" \
-  "memora-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|9216|fast" "$(mock_calls)"
+  "memora-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|9216|fast" "$(mock_calls)"
 mock_reset_log
 MEM0_CT_ID=925; MEM0_IP_CIDR=192.0.2.105/24; MEM0_STORAGE=t-store
 MEM0_MEMORY_MB=12288 run_target_provisioner mem0
 assert_contains "Mem0 reuses the Debian 13 template and gets the admin key" \
   "provision mem0|925|192.0.2.105/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent's address, a model and its own memory" \
-  "mem0-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|fast|12288" "$(mock_calls)"
+  "mem0-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|fast|12288" "$(mock_calls)"
 mock_reset_log
 AGENTIC_MEMORA_CT_ID=926; AGENTIC_MEMORA_IP_CIDR=192.0.2.106/24; AGENTIC_MEMORA_STORAGE=t-store
 AGENTIC_MEMORA_MEMORY_MB=10240 AGENTIC_MEMORA_MODEL=medium run_target_provisioner agentic-memora
 assert_contains "Agentic Memora does too" \
   "provision agentic-memora|926|192.0.2.106/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, the agents, the chosen model and its own memory" \
-  "agentic-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102|medium|10240" "$(mock_calls)"
+  "agentic-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|medium|10240" "$(mock_calls)"
 mock_reset_log
 HONCHO_CONTEXT_TOKENS=32768 run_target_provisioner honcho
 assert_contains "a chosen Honcho window is passed" "context-env ||||32768|" "$(mock_calls)"
@@ -2691,8 +2711,11 @@ mock_reset_log
 run_target_provisioner opencode
 assert_contains "and OpenCode (for Honcho's OpenCode plugin)" "honcho-env |http://192.0.2.100:8000|920" "$(mock_calls)"
 assert_not_contains "no Open Terminal before it is provisioned" "open-terminal-env" "$(mock_calls)"
+mock_reset_log
+run_target_provisioner pithagoras
+assert_contains "and Pithagoras (for Honcho's MCP server)" "honcho-env |http://192.0.2.100:8000|920" "$(mock_calls)"
 OPEN_TERMINAL_CT_ID=919; OPEN_TERMINAL_IP_CIDR=192.0.2.99/24; OPEN_TERMINAL_READY=true
-for _agent in hermes openclaw deepseek-harness opencode; do
+for _agent in hermes openclaw deepseek-harness opencode pithagoras; do
   mock_reset_log
   run_target_provisioner "$_agent"
   assert_contains "$_agent gets the provisioned Open Terminal gateway and CT" \
@@ -2703,7 +2726,7 @@ assert_not_contains "agents are not told of RAG before it is provisioned" "rag-c
 assert_not_contains "nor of Mem0" "mem0-ct " "$(mock_calls)"
 assert_not_contains "nor of Agentic Memora" "agentic-ct " "$(mock_calls)"
 RAG_READY=true MEM0_READY=true AGENTIC_MEMORA_READY=true
-for _agent in hermes openclaw deepseek-harness opencode; do
+for _agent in hermes openclaw deepseek-harness opencode pithagoras; do
   mock_reset_log
   run_target_provisioner "$_agent"
   assert_contains "$_agent gets the provisioned RAG CT, and connects itself" "rag-ct 923" "$(mock_calls)"
@@ -2719,7 +2742,7 @@ assert_not_contains "and of Agentic Memora" "agentic-ct " "$(mock_calls)"
 RAG_READY=false MEM0_READY=false AGENTIC_MEMORA_READY=false
 assert_not_contains "nor of Memora before it is provisioned" "memora-ct " "$(mock_calls)"
 MEMORA_READY=true
-for _agent in hermes openclaw deepseek-harness opencode; do
+for _agent in hermes openclaw deepseek-harness opencode pithagoras; do
   mock_reset_log
   run_target_provisioner "$_agent"
   assert_contains "$_agent gets the provisioned Memora CT" "memora-ct 924" "$(mock_calls)"
@@ -2996,6 +3019,16 @@ mock_reset_log
 FAKE_NO_TOKEN=1 provision_selected_targets > "$_out" 2>&1; _rc=$?
 assert_eq "without an admin key OpenCode is not run" "$(printf '%s\n' wait token)" "$(mock_calls)"
 assert_contains "but skipped like Hermes" "opencode       CT 922    skipped (no Open WebUI admin key)" "$(cat "$_out")"
+TARGETS="pithagoras"
+mock_reset_log
+provision_selected_targets > "$_out" 2>&1; _rc=$?
+assert_eq "Pithagoras alone succeeds" 0 "$_rc"
+assert_eq "after the Open WebUI admin setup too" "$(printf '%s\n' wait token 'run pithagoras')" "$(mock_calls)"
+TARGETS="ollama pithagoras"
+FAKE_FAIL=pithagoras provision_selected_targets > "$_out" 2>&1; _rc=$?
+assert_eq "a failed Pithagoras companion fails the run" 1 "$_rc"
+assert_contains "with its recovery command" \
+  "CT_ID=927 ROUTER_CT_ID=910 bash targets/pithagoras/provision-lxc.sh --reconfigure" "$(cat "$_out")"
 TARGETS="ollama opencode"
 FAKE_FAIL=opencode provision_selected_targets > "$_out" 2>&1; _rc=$?
 assert_eq "a failed OpenCode companion fails the run" 1 "$_rc"

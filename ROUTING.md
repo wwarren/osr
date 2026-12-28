@@ -89,7 +89,7 @@ their first. `[balancing] spill = false` turns it off.
 ## Sub-tasks of agents
 
 When an agent hands out sub-tasks, they used to run on the parent's model, one
-behind the other. Hermes, OpenClaw, OpenCode and DeepSeek Harness now ask for
+behind the other. Hermes, OpenClaw, OpenCode, Pithagoras and DeepSeek Harness now ask for
 the model `subagent` instead, and the router sends each sub-task to the least
 busy server with a capable model:
 

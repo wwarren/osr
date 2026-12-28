@@ -12,7 +12,7 @@ Usage: connect-agent.sh [--dry-run] [--all | --disconnect] [AGENTIC_MEMORA_CT_ID
        connect-agent.sh [--dry-run] --disconnect AGENTIC_MEMORA_CT_ID AGENT_KIND AGENT_CT_ID
 
 The first form finds the CTs in the whole cluster by their tags (agentic-memora;
-hermes, openclaw, deepseek-harness, opencode), shows which agents are connected
+hermes, openclaw, deepseek-harness, opencode, pithagoras), shows which agents are connected
 and asks which to connect or disconnect. --all connects every running agent
 that is not connected yet, without asking.
 USAGE
@@ -37,7 +37,7 @@ valid_ct() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]]; }
 [[ -z $agentic_memora_ct ]] || valid_ct "$agentic_memora_ct" || { echo 'Invalid CT ID' >&2; exit 2; }
 if (( $# >= 3 )); then
   valid_ct "$agentic_memora_ct" && valid_ct "$agent_ct" || { echo 'Invalid CT ID' >&2; exit 2; }
-  [[ $kind =~ ^(hermes|openclaw|opencode|deepseek-harness)$ ]] || { echo 'Invalid agent kind' >&2; exit 2; }
+  [[ $kind =~ ^(hermes|openclaw|opencode|deepseek-harness|pithagoras)$ ]] || { echo 'Invalid agent kind' >&2; exit 2; }
 fi
 agentic_memora_ip=''
 if [[ -n $url ]]; then

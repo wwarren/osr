@@ -4,7 +4,7 @@ Creates an unprivileged Debian LXC for
 [Open Terminal](https://github.com/open-webui/open-terminal) and registers it
 as a **system Open Terminal connection** in the router's Open WebUI. Every
 user gets an **isolated workspace**: each Open WebUI account, and each agent
-CT (Hermes, OpenClaw, DeepSeek Harness) connected to it, works in its own
+CT (Hermes, OpenClaw, OpenCode, Pithagoras, DeepSeek Harness) connected to it, works in its own
 open-terminal process under its own Linux account, with its own files,
 processes, `/tmp`, key and resource limits.
 

@@ -39,7 +39,7 @@ grant for. `--help` lists every setting.
 | 8092, 8766, 5432 | MCP server, embedding model, PostgreSQL | Loopback only |
 
 The provisioner finds agent CTs (tagged `hermes`, `openclaw`,
-`deepseek-harness` or `opencode`) on every node of the cluster and offers their
+`deepseek-harness`, `opencode` or `pithagoras`) on every node of the cluster and offers their
 addresses for `RAG_CLIENT_IPS`. A `--reconfigure` at a terminal asks when one is
 not admitted yet. Unattended runs and upgrades change the list only when told:
 `RAG_CLIENT_IPS=auto` adds every agent CT found. An address alone gives no
@@ -221,7 +221,7 @@ bash targets/rag-mcp/connect-agent.sh --disconnect   # asks which to disconnect
 ```
 
 It finds the RAG CT (tagged `rag-mcp`) and the agent CTs (tagged `hermes`,
-`openclaw`, `deepseek-harness` or `opencode`) on every node, and shows whether
+`openclaw`, `deepseek-harness`, `opencode` or `pithagoras`) on every node, and shows whether
 each agent is connected, including one whose key this RAG CT does not know, as
 after a reinstall. Enter takes every running agent that is not connected. With
 several RAG CTs it asks which, or takes the ID as an argument. A stopped agent
@@ -241,7 +241,7 @@ bash targets/rag-mcp/connect-agent.sh <rag CT> hermes <agent CT>
 bash targets/rag-mcp/connect-agent.sh --disconnect <rag CT> hermes <agent CT>
 ```
 
-The agent provisioners (Hermes, OpenClaw, OpenCode, DeepSeek Harness) also take
+The agent provisioners (Hermes, OpenClaw, OpenCode, Pithagoras, DeepSeek Harness) also take
 `RAG_CT_ID`, and offer a RAG CT on their node when they run interactively. The
 OSR installer sets it for agents installed in a run that includes `rag-mcp`. A
 plain `--reconfigure`, and so `tools/upgrade-all.sh`, keeps the connection;
@@ -264,7 +264,7 @@ can read. An agent connected by an earlier release gets its key at the next
 
 | Agent | Header file |
 |---|---|
-| Hermes, OpenClaw, OpenCode | `/home/<agent>/.osr-rag-upload-auth` |
+| Hermes, OpenClaw, OpenCode, Pithagoras | `/home/<agent>/.osr-rag-upload-auth` |
 | DeepSeek Harness | `/var/lib/deepseek-harness/.osr-rag-upload-auth` |
 
 The agent uses it through a command that connecting installs in its CT:

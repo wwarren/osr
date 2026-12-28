@@ -31,7 +31,7 @@ settings or rollback changes:
 | llama.cpp, AirLLM, Ollama, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI | Current files pushed to `/root/<target>-target-deploy` (both Strata variants use `/root/strata-target-deploy`; strata-avx compiles its engine again for a new Strata commit, which takes 10 to 40 minutes with the service stopped), then `install-target.sh --upgrade` (ComfyUI keeps a release newer than its pin; a llama.cpp target without the monitor dashboard gets it, as the plan and summary say). No model question, as for every other model target; with `--colibri-model`, an interactive run asks for each Colibri CT whether to serve another model afterwards (default no), and a yes shows the model menu and runs `install-target.sh --model` after its upgrade | Each target's settings record or env files; the served Colibri model unless `--colibri-model` chooses another |
 | Open Terminal | Current files pushed, installer rerun (running workspaces restart on their next request); then its Open WebUI connection is enabled for all users (needs the admin token; skipped without it) | Its recorded port, passed back; workspace limits kept by the installer; `OPEN_TERMINAL_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | Gitea, Mattermost | `provision-lxc.sh --reconfigure`, which re-applies the OSR setup; their community scripts install the newest release, which this repository does not pin, so the release stays as it is (reported `reapplied`) unless you choose the latest (`U`, or `--latest`): Gitea is replaced from its GitHub release after a checksum check, Mattermost from its apt repository | Accounts, router token and webhook are kept by their installers |
-| Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
+| Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | RAG | `provision-lxc.sh --reconfigure`: the application of this checkout, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`RAG_WEBUI_ACCESS`); needs the admin token |
 | Mem0 | `provision-lxc.sh --reconfigure`: the Mem0 release this checkout pins, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`MEM0_WEBUI_ACCESS`); needs the admin token |
 | Agentic Memora | `provision-lxc.sh --reconfigure`: the agentic-box/memora release this checkout pins, with a copy of its databases and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`AGENTIC_MEMORA_WEBUI_ACCESS`); needs the admin token |
@@ -101,6 +101,7 @@ own apt repositories offer.
 | Strata, strata-avx, PolyStrata, Xolotl, Avalon, Kindi, Colibri | the tested commit | the tip of `main` | `*_COMMIT` (both Strata variants use `STRATA_COMMIT` in their guests) |
 | Magnitude | the tested release, by SHA-256 | highest `@magnitudedev/cli@X.Y.Z` GitHub release, checked against its own manifest | `MAGNITUDE_VERSION` |
 | DeepSeek Harness, OpenCode | the provisioner's default | npm `latest` tag | `DSH_VERSION`, `OPENCODE_VERSION` |
+| Pithagoras | the provisioner's default and its commit | highest `vX.Y.Z` GitHub release | `PITHAGORAS_VERSION` |
 | FreeLLMAPI | the provisioner's tested release | highest `vX.Y.Z` GitHub release | `FREELLMAPI_VERSION` (its image tag) |
 | Hermes | none (stays at its commit) | `hermes update` | as `--update-hermes` |
 
@@ -135,7 +136,7 @@ newer release on later runs that take the pin; Ollama, llama.cpp, Strata,
 PolyStrata, Xolotl, Avalon, Kindi, Colibri and Magnitude go back to the pin then. An unreachable upstream is reported
 and the pins are used.
 
-A release you pinned yourself (`HONCHO_REF`, `DSH_VERSION`, `OPENCODE_VERSION`) is offered the
+A release you pinned yourself (`HONCHO_REF`, `DSH_VERSION`, `OPENCODE_VERSION`, `PITHAGORAS_VERSION`) is offered the
 repository's pin in an interactive run; `--yes` accepts it and `--keep-pins`
 preserves it. A `HERMES_COMMIT` pin is always kept. `latest`, `main` and releases newer than the repository's pin
 are kept. Stopped CTs are left alone unless `--include-stopped`.
@@ -167,7 +168,7 @@ what broke and asks:
 
 A component may restore its own files after a failed upgrade; check its log.
 A target installer or the router updater restores what it changed; a
-provisioner (Honcho, RAG, Memora, Mem0, Agentic Memora, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Gitea,
+provisioner (Honcho, RAG, Memora, Mem0, Agentic Memora, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras, Gitea,
 Mattermost, MQTT, hcom) can stop after it has changed the CT, so after its failure rolling
 back is the default, and `--on-failure rollback` rolls back even when every
 check still passes. A failed upgrade that is skipped keeps its snapshot, and
@@ -180,7 +181,7 @@ after success unless `--keep-snapshots`, and after a verified rollback.
 `--yes` runs unattended: provisioners get `NONINTERACTIVE=true`, and failures
 are handled with `--on-failure rollback` (default), `skip` or `abort`.
 
-**Open WebUI admin token.** Honcho, RAG, Memora, Mem0, Agentic Memora, and Hermes, OpenClaw and OpenCode with an
+**Open WebUI admin token.** Honcho, RAG, Memora, Mem0, Agentic Memora, and Hermes, OpenClaw, OpenCode and Pithagoras with an
 Open WebUI connection, register with Open WebUI again when reconfigured, and
 Open Terminal's connection is enabled for all users after its upgrade (without
 a token Open Terminal is still upgraded and its access is left alone). When

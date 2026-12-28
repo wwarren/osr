@@ -1,0 +1,59 @@
+[Unit]
+Description=Pithagoras portal (pi coding agent, web UI and HTTP API)
+Documentation=https://github.com/thecodacus/pithagoras
+After=network-online.target pithagoras-direct.service
+Wants=network-online.target
+Requires=pithagoras-direct.service
+
+[Service]
+Type=simple
+User=pithagoras
+Group=pithagoras
+WorkingDirectory=/opt/pithagoras/app
+Environment=NODE_ENV=production
+Environment=HOME=/home/pithagoras
+# Tools the agent installs for itself go in ~/bin; it comes last, so nothing
+# there stands in for node, git or pi.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/pithagoras/bin
+Environment=DATA_DIR=/home/pithagoras/portal
+Environment=SESSION_DIR=/home/pithagoras/portal/sessions
+Environment=CHANNELS_DIR=/home/pithagoras/portal/channels
+Environment=AGENT_HOME=/home/pithagoras/agent-home
+Environment=WORKSPACE_ROOT=/home/pithagoras/workspaces
+Environment=BIN_DIR=/home/pithagoras/bin
+Environment=PI_CODING_AGENT_DIR=/home/pithagoras/.pi/agent
+Environment=EXECUTOR=host
+# Releases are installed by install-target.sh (PITHAGORAS_VERSION), never by the
+# portal's own updater: /opt/pithagoras is root's.
+Environment=PORTAL_UPDATE_CHECK=off
+# PORT, PORTAL_SECRET (signs the login cookie), PORTAL_DEFAULT_EXTENSIONS, the
+# waits for silent model servers, and the keys of the MCP servers this target
+# and the memory connectors set up. Root-only file, read by systemd; providers,
+# model and MCP servers are in /home/pithagoras/.pi/agent. The portal listens on
+# every address and always asks for its password.
+EnvironmentFile=/etc/pithagoras-target/pithagoras.env
+ExecStart=/usr/bin/node core/server/dist/index.js
+# The portal exits with status 75 to be started again (Settings > restart).
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+# --- sandboxing (same model as the other target units) ---
+# The agent's shell and file tools run inside this sandbox too: they can write
+# only to the pithagoras home and a private /tmp. No MemoryDenyWriteExecute: the
+# JavaScript runtime's JIT needs writable executable memory. Pithagoras's own
+# per-agent sandbox needs root, so it stays off here.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/pithagoras
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

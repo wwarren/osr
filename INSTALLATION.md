@@ -13,7 +13,7 @@ The installer's menu has three groups:
   Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl and Avalon
   model servers; ComfyUI for images; and the FreeLLMAPI cloud gateway
   (Proxmox VE 9.1 and `skopeo` needed).
-- **Agent harnesses:** Hermes, OpenClaw, DeepSeek Harness and OpenCode.
+- **Agent harnesses:** Hermes, OpenClaw, DeepSeek Harness, OpenCode and Pithagoras.
 - **Accessories:** Gitea, Mattermost, Honcho memory, Open Terminal, RAG
   document search (`rag-mcp`), Memora memory (`memora`),
   Mem0 memory (`mem0`) and Agentic Memora memory (`agentic-memora`). See
@@ -46,7 +46,7 @@ the selected service CTs (a failure stops the install before the router is
 built), verifies the Gitea token, creates the router, provisions model targets,
 then Honcho, RAG, Memora, Mem0, Agentic Memora, the agents and tools. Choose **Default** in the Gitea, Mattermost,
 Ollama and ComfyUI community-script menus. Companions that register with Open
-WebUI (Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Open Terminal,
+WebUI (Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras, Open Terminal,
 RAG, Memora, Mem0, Agentic Memora, ComfyUI) need an Open WebUI admin API key: create the first admin account in
 the browser, enable API keys and create one when prompted (without a key,
 DeepSeek Harness is installed without its Open WebUI endpoint and the others
@@ -63,7 +63,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 | LXC | Default | Other supported releases |
 |---|---|---|
 | Router, Gitea, ComfyUI, Honcho, RAG, Memora, Mem0, Agentic Memora | Debian 13 | — |
-| Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode | Debian 13 | Debian 12 |
+| Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras | Debian 13 | Debian 12 |
 | MQTT broker | Debian 13 | Debian 12 |
 | Monitoring | Debian 13 (amd64) | — |
 | hcom | Existing agent/observer CT with Python 3.11+ | No new CT; x86_64/aarch64 |
@@ -132,12 +132,12 @@ accept `auto`; Kindi defaults to it). The recommendation weighs the GPU's
 memory (from `nvidia-smi` or amdgpu sysfs; unknown before the driver is set
 up), the engine (Xolotl's 128k needs 24 GB; Strata, Basalt and Maya keep a small
 KV cache; Ollama and llama.cpp are sized for full-attention models) and the
-agents: Hermes needs 64000+, OpenClaw and OpenCode 32768+, DeepSeek Harness 16384+, and
+agents: Hermes needs 64000+, OpenClaw, OpenCode and Pithagoras 32768+, DeepSeek Harness 16384+, and
 Honcho runs its full budgets at 131072. Too-small windows are flagged.
 Honcho's and DeepSeek Harness's windows are asked last, defaulting to `auto`.
 
 **The agents follow what the servers serve.** With `auto` (the default for a
-new agent CT) Hermes, OpenClaw, OpenCode, Honcho and DeepSeek Harness size each
+new agent CT) Hermes, OpenClaw, OpenCode, Pithagoras, Honcho and DeepSeek Harness size each
 model's window from what its server reports serving in the router's inventory
 (`served_context_length`): an LM Studio model loaded with 262144 tokens gets
 262144, Strata started with 131072 gets 131072, and a server that reports

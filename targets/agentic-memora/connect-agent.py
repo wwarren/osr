@@ -59,6 +59,13 @@ def opencode_config(config, url):
     return config
 
 
+def pithagoras_config(config, url):
+    """pi's mcp.json; pi reads the key from the portal's environment."""
+    config.setdefault("mcpServers", {})["osr-agentic-memora"] = {"url": url + "/mcp", "timeout": 120,
+                                                 "headers": {"Authorization": "Bearer ${OSR_AGENTIC_MEMORA_KEY}"}}
+    return config
+
+
 def deepseek_overlay(content, url):
     """CONTENT with the Agentic Memora block for URL, or without one when URL is None."""
     start, end = "# BEGIN OSR AGENTIC MEMORA MCP", "# END OSR AGENTIC MEMORA MCP"
@@ -108,7 +115,8 @@ def unset(user, home, binary, name):
 
 def remove(kind):
     env_files = {"hermes": "/home/hermes/.hermes/.env", "openclaw": "/home/openclaw/.openclaw/.env",
-                 "opencode": "/etc/opencode-target/opencode.env", "deepseek-harness": "/etc/deepseek-harness/service.env"}
+                 "opencode": "/etc/opencode-target/opencode.env", "deepseek-harness": "/etc/deepseek-harness/service.env",
+                 "pithagoras": "/etc/pithagoras-target/pithagoras.env"}
     env = env_files[kind]
     if os.path.exists(env):
         environment(env, None)
@@ -126,6 +134,13 @@ def remove(kind):
             config.get("mcp", {}).get("servers", {}).pop("osr-agentic-memora", None)
             replace(path, json.dumps(config, indent=2) + "\n")
         unit = "opencode.service"
+    elif kind == "pithagoras":
+        path = pathlib.Path("/home/pithagoras/.pi/agent/mcp.json")
+        if path.exists():
+            config = json.loads(path.read_text(encoding="utf-8"))
+            config.get("mcpServers", {}).pop("osr-agentic-memora", None)
+            replace(path, json.dumps(config, indent=2) + "\n")
+        unit = "pithagoras.service"
     else:
         path = pathlib.Path("/etc/deepseek-harness/osr.patch.yml")
         if path.exists():
@@ -181,6 +196,12 @@ def configure(kind, url, key):
         path = pathlib.Path("/etc/deepseek-harness/osr.patch.yml")
         replace(path, deepseek_overlay(path.read_text(encoding="utf-8"), url))
         unit = "deepseek-harness.service"
+    elif kind == "pithagoras":
+        environment("/etc/pithagoras-target/pithagoras.env", key)
+        path = pathlib.Path("/home/pithagoras/.pi/agent/mcp.json")
+        config = json.loads(path.read_text(encoding="utf-8"))
+        replace(path, json.dumps(pithagoras_config(config, url), indent=2) + "\n")
+        unit = "pithagoras.service"
     else:
         raise ValueError("unknown agent kind")
     subprocess.run(["systemctl", "try-restart", unit], check=True)

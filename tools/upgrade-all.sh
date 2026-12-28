@@ -53,13 +53,14 @@ then upgrades them in dependency order:
 
   router -> Open WebUI -> Gitea, Mattermost -> model targets -> ComfyUI,
   Open Terminal -> Honcho, RAG, Memora, Mem0, Agentic Memora -> Hermes, OpenClaw,
-  DeepSeek Harness, OpenCode -> MQTT -> monitoring -> hcom
+  DeepSeek Harness, OpenCode, Pithagoras -> MQTT -> monitoring -> hcom
 
 Settings are kept. The router updater never touches env/*.env, tiers,
 litellm_config.yaml, router.ini, monitor.ini or secrets; target installers
 reuse their settings records; provisioners take their recorded answers. Only
 versions move to this repository's pins; an interactive run asks before moving
-a Honcho, DeepSeek Harness or OpenCode release you pinned, and --yes accepts the move.
+a Honcho, DeepSeek Harness, OpenCode or Pithagoras release you pinned, and --yes
+accepts the move.
 Open WebUI and ComfyUI are
 never downgraded. Gitea, Mattermost and OpenClaw releases are not pinned here:
 their setup is re-applied (accounts, token and webhook kept) and their version
@@ -171,10 +172,11 @@ declare -A OWN_PORTS=(
     [hermes]='/etc/hermes-target/settings HERMES_API_PORT=8642 8765 9119'
     [openclaw]='/etc/openclaw-target/settings OPENCLAW_PORT=18789 8765'
     [opencode]='/etc/opencode-target/settings OPENCODE_PORT=4096 OPENCODE_API_PORT=4097 8765'
+    [pithagoras]='/etc/pithagoras-target/settings PITHAGORAS_PORT=4100 PITHAGORAS_API_PORT=4101 8765'
     [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
 )
 TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
-              freellmapi comfyui open-terminal honcho rag-mcp memora mem0 agentic-memora hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
+              freellmapi comfyui open-terminal honcho rag-mcp memora mem0 agentic-memora hermes openclaw deepseek-harness opencode pithagoras mqtt circuitbreaker monitoring)
 MODEL_TARGETS=" llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
 
 # Services and sockets that must be active afterwards if they were active before.
@@ -216,6 +218,7 @@ declare -A UNITS=(
     # is not checked afterwards.
     [deepseek-harness]='deepseek-harness deepseek-harness-api deepseek-harness-acp.socket'
     [opencode]='opencode opencode-direct opencode-api'
+    [pithagoras]='pithagoras pithagoras-direct pithagoras-api'
     [gitea]='gitea'
     [mattermost]='mattermost'
     [mqtt]='mosquitto'
@@ -267,7 +270,7 @@ method_of() {
         router) echo router ;;
         open-webui) echo webui ;;
         hcom) echo hcom ;;
-        gitea|mattermost|honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|mqtt|circuitbreaker|monitoring|freellmapi) echo reconfigure ;;
+        gitea|mattermost|honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|pithagoras|mqtt|circuitbreaker|monitoring|freellmapi) echo reconfigure ;;
         *) if [[ -n ${GUEST_DIR[$1]:-} ]]; then echo guest; else echo unknown; fi ;;
     esac
 }
@@ -537,12 +540,13 @@ has() { systemctl list-unit-files --no-legend "$1.service" 2>/dev/null | grep -q
 has osr-hcom-relay || exit 3
 t=$(cat "$r/etc/osr-hcom/target" 2>/dev/null | tr -d "[:space:]")
 case $t in
-  hermes|openclaw|deepseek-harness|opencode|observer) ;;
+  hermes|openclaw|deepseek-harness|opencode|pithagoras|observer) ;;
   *) if has osr-hcom-mattermost; then t=observer
      elif has hermes-gateway; then t=hermes
      elif has openclaw-gateway; then t=openclaw
      elif has deepseek-harness; then t=deepseek-harness
      elif has opencode; then t=opencode
+     elif has pithagoras; then t=pithagoras
      else t=observer; fi ;;
 esac
 echo "target=$t"
@@ -558,6 +562,7 @@ case $t in
   openclaw) d=$r/home/openclaw/.openclaw/workspace/AGENTS.md ;;
   deepseek-harness) d=$r/var/lib/deepseek-harness/home/AGENTS.md ;;
   opencode) d=$r/home/opencode/.config/opencode/AGENTS.md ;;
+  pithagoras) d=$r/home/pithagoras/.pi/agent/AGENTS.md ;;
   *) d= ;;
 esac
 if [ -n "$d" ] && ! grep -qsF "<!-- osr-hcom:start -->" "$d"; then
@@ -772,7 +777,7 @@ check_nodes() {
         if ! node_usable "${I_CT[$i]}"; then
             I_RESULT[i]=not-run; I_NOTE[i]=$(node_problem "${I_CT[$i]}")
         elif [[ -n $ROUTER_CT ]] && ! node_usable "$ROUTER_CT" &&
-             [[ $t == honcho || $t == rag-mcp || $t == memora || $t == mem0 || $t == agentic-memora || $t == hermes || $t == openclaw || $t == deepseek-harness || $t == opencode ]]; then
+             [[ $t == honcho || $t == rag-mcp || $t == memora || $t == mem0 || $t == agentic-memora || $t == hermes || $t == openclaw || $t == deepseek-harness || $t == opencode || $t == pithagoras ]]; then
             I_RESULT[i]=not-run; I_NOTE[i]="needs the router CT $ROUTER_CT: $(node_problem "$ROUTER_CT")"
         fi
     done
@@ -1144,7 +1149,7 @@ open_terminal_access() {
 # Does the router URL this CT recorded point at the router CT found here?
 uses_router_ct() {
     local url host ip
-    url=$(pct exec "$1" -- sh -c 'cat /etc/hermes-target/settings /etc/openclaw-target/settings /etc/deepseek-harness/settings /etc/opencode-target/settings /etc/honcho-target/proxy.settings /etc/honcho-target/settings.env /etc/osr-rag/provision /etc/osr-memora/provision /etc/mem0-target/proxy.settings /etc/agentic-memora-target/proxy.settings 2>/dev/null' |
+    url=$(pct exec "$1" -- sh -c 'cat /etc/hermes-target/settings /etc/openclaw-target/settings /etc/deepseek-harness/settings /etc/opencode-target/settings /etc/pithagoras-target/settings /etc/honcho-target/proxy.settings /etc/honcho-target/settings.env /etc/osr-rag/provision /etc/osr-memora/provision /etc/mem0-target/proxy.settings /etc/agentic-memora-target/proxy.settings 2>/dev/null' |
           sed -n 's/^\(DSH_\)\{0,1\}ROUTER_URL=//p' | head -n 1 | tr -d '"'\''\r')
     [[ -n $url ]] || return 0
     host=${url#*://}; host=${host%%[:/]*}
@@ -1190,13 +1195,13 @@ run_reconfigure() {  # run_reconfigure ITEM MODE
         auto) envs+=(PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false) ;;
     esac
     case $t in
-        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode)
+        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|pithagoras)
             if [[ -n $ROUTER_CT ]] && uses_router_ct "$id"; then envs+=("ROUTER_CT_ID=$ROUTER_CT"); fi ;;
     esac
     # Through the environment, not env's arguments, which ps would show.
     # run_item runs in its own subshell, so this export ends with it.
     case $t in
-        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode)
+        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|pithagoras)
             if [[ -n $WEBUI_TOKEN ]]; then
                 export OPENWEBUI_ADMIN_TOKEN=$WEBUI_TOKEN
                 note "Open WebUI admin token: the one this run was given (${#WEBUI_TOKEN} characters); $t is not asked for it."
@@ -1205,7 +1210,7 @@ run_reconfigure() {  # run_reconfigure ITEM MODE
             fi ;;
     esac
     for word in ${I_INFO[$i]}; do
-        case $word in DSH_VERSION=*|HONCHO_REF=*|OPENCODE_VERSION=*|FREELLMAPI_VERSION=*|GITEA_VERSION=*|MATTERMOST_VERSION=*|OPENCLAW_VERSION=*) envs+=("$word") ;; esac
+        case $word in DSH_VERSION=*|HONCHO_REF=*|OPENCODE_VERSION=*|PITHAGORAS_VERSION=*|FREELLMAPI_VERSION=*|GITEA_VERSION=*|MATTERMOST_VERSION=*|OPENCLAW_VERSION=*) envs+=("$word") ;; esac
     done
     # FreeLLMAPI's provisioner moves a CT that follows the tested release to it
     # when no release is named. When this run keeps the CT's release (the same
@@ -1379,7 +1384,7 @@ describe_item() {  # what run_item does, for the plan
             elif unpinned_service "$t"; then
                 echo "targets/$t/provision-lxc.sh --reconfigure (re-applies its setup; this repository does not pin the $t release, so it stays as it is)"
             else
-                echo "$(grep -oE '(DSH_VERSION|HONCHO_REF|OPENCODE_VERSION|FREELLMAPI_VERSION)=[^ ]*' <<< "${I_INFO[$i]}" | tr '\n' ' ')targets/$t/provision-lxc.sh --reconfigure$([[ $t != hermes ]] || echo "; $(hermes_plan "$i")")"
+                echo "$(grep -oE '(DSH_VERSION|HONCHO_REF|OPENCODE_VERSION|PITHAGORAS_VERSION|FREELLMAPI_VERSION)=[^ ]*' <<< "${I_INFO[$i]}" | tr '\n' ' ')targets/$t/provision-lxc.sh --reconfigure$([[ $t != hermes ]] || echo "; $(hermes_plan "$i")")"
             fi ;;
         hcom) echo "targets/hcom/provision-lxc.sh as $(info_value "$i" target) (broker CT ${HCOM_MQTT_CT:-?})" ;;
     esac
@@ -1414,11 +1419,12 @@ hermes_outcome() {
 
 # --- Decisions made before anything changes ------------------------------------------
 
-repo_default() {  # repo_default dsh|honcho|opencode|freellmapi
+repo_default() {  # repo_default dsh|honcho|opencode|pithagoras|freellmapi
     case $1 in
         freellmapi) sed -n 's/^DEFAULT_FREELLMAPI_VERSION=//p' "$REPO_ROOT/targets/freellmapi/provision-lxc.sh" | head -n 1 ;;
         dsh) sed -n 's/^DEFAULT_DSH_VERSION=//p' "$REPO_ROOT/targets/deepseek-harness/provision-lxc.sh" | head -n 1 ;;
         opencode) sed -n 's/^DEFAULT_OPENCODE_VERSION=//p' "$REPO_ROOT/targets/opencode/provision-lxc.sh" | head -n 1 ;;
+        pithagoras) sed -n 's/^DEFAULT_PITHAGORAS_VERSION=//p' "$REPO_ROOT/targets/pithagoras/provision-lxc.sh" | head -n 1 ;;
         honcho) sed -n 's/^HONCHO_REF=\${HONCHO_REF:-\([^}]*\)}$/\1/p' "$REPO_ROOT/targets/honcho/provision-lxc.sh" | head -n 1 ;;
     esac
 }
@@ -1459,6 +1465,7 @@ declare -A UPSTREAM=(
     [honcho]='gh-release plastic-labs/honcho'
     [deepseek-harness]='npm @deepseek-ai/dsh'
     [opencode]='npm @opencode/cli'
+    [pithagoras]='gh-release thecodacus/pithagoras v'   # its provisioner takes the version without the v
     [freellmapi]='gh-release tashfeenahmed/freellmapi'
 )
 # Components without a pin here: their existing upgrade step can be run or skipped.
@@ -1525,7 +1532,7 @@ pinned_release() {
         polystrata) sed -n 's/^POLYSTRATA_DEFAULT_COMMIT=//p' "$f" ;;
         magnitude) sed -n 's/^version=//p' "$REPO_ROOT/targets/magnitude/magnitude-release.txt" ;;
         xolotl|avalon|kindi) cat -- "$REPO_ROOT/targets/$1/upstream-commit.txt" ;;
-        honcho|opencode|freellmapi) repo_default "$1" ;;
+        honcho|opencode|pithagoras|freellmapi) repo_default "$1" ;;
         deepseek-harness) repo_default dsh ;;
         router) sed -n 's/^litellm\[proxy\]==//p' "$REPO_ROOT/services/litellm-proxy/requirements.txt" ;;
         airllm) sed -n 's/^airllm==//p' "$REPO_ROOT/targets/airllm/requirements.txt" ;;
@@ -1632,6 +1639,7 @@ case $1 in
     deepseek-harness) json_version /opt/deepseek-harness/current/node_modules/@deepseek-ai/dsh/package.json ;;
     # releases/<version>-<platform>, the platform being linux-<arch>[-variant].
     opencode) n=$(readlink /opt/opencode/current 2>/dev/null) && n=${n##*/} && echo "${n%%-linux*}" ;;
+    pithagoras) kv /opt/pithagoras/app/SOURCE VERSION ;;
     # ~/.local/bin/openclaw links into nvm's node_modules/openclaw.
     openclaw)
         d=$(readlink -f /home/openclaw/.local/bin/openclaw 2>/dev/null) || exit 0
@@ -1908,7 +1916,7 @@ release_status() {
 # its upgrade (true), or replaced by the pin (false)?
 keeps_newer() {
     case $1 in
-        open-webui|comfyui|open-terminal|honcho|deepseek-harness|opencode|freellmapi) return 0 ;;
+        open-webui|comfyui|open-terminal|honcho|deepseek-harness|opencode|pithagoras|freellmapi) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -2210,7 +2218,7 @@ decide_webui() {
 # needs_webui_token ITEM: does this item's reconfigure register with Open
 # WebUI, and so stop without OPENWEBUI_ADMIN_TOKEN when nobody can be asked?
 # Honcho, RAG, Memora, Mem0 and Agentic Memora always register their MCP servers; Hermes, OpenClaw,
-# DeepSeek Harness and OpenCode do when their API server (the Open WebUI connection) is on.
+# DeepSeek Harness, OpenCode and Pithagoras do when their API server (the Open WebUI connection) is on.
 needs_webui_token() {
     local id=${I_CT[$1]}
     case ${I_TARGET[$1]} in
@@ -2219,6 +2227,7 @@ needs_webui_token() {
         openclaw) pct exec "$id" -- grep -qx 'OPENCLAW_API=true' /etc/openclaw-target/settings 2>/dev/null ;;
         deepseek-harness) pct exec "$id" -- grep -qx 'DSH_API=true' /etc/deepseek-harness/settings 2>/dev/null ;;
         opencode) pct exec "$id" -- grep -qx 'OPENCODE_API=true' /etc/opencode-target/settings 2>/dev/null ;;
+        pithagoras) pct exec "$id" -- grep -qx 'PITHAGORAS_API=true' /etc/pithagoras-target/settings 2>/dev/null ;;
         *) return 1 ;;
     esac
 }
@@ -2277,6 +2286,9 @@ prepare() {
             opencode)
                 recorded=$(pct exec "$id" -- sed -n 's/^OPENCODE_VERSION=//p' /etc/opencode-target/settings 2>/dev/null | head -n 1 | tr -d '"'\''\r')
                 decide_pin "$i" OPENCODE_VERSION "$recorded" "$(repo_default opencode)" "$(release_pick opencode)" ;;
+            pithagoras)
+                recorded=$(pct exec "$id" -- sed -n 's/^PITHAGORAS_VERSION=//p' /etc/pithagoras-target/settings 2>/dev/null | head -n 1 | tr -d '"'\''\r')
+                decide_pin "$i" PITHAGORAS_VERSION "$recorded" "$(repo_default pithagoras)" "$(release_pick pithagoras)" ;;
             freellmapi)
                 recorded=$(pct exec "$id" -- sed -n 's/^FREELLMAPI_VERSION=//p' /app/server/data/osr-target/settings 2>/dev/null | head -n 1 | tr -d '"'\''\r')
                 decide_pin "$i" FREELLMAPI_VERSION "$recorded" "$(repo_default freellmapi)" "$(release_pick freellmapi)" ;;
@@ -2350,7 +2362,7 @@ check_webui_token() {
 token_needed() {
     local i
     for i in "${!I_TARGET[@]}"; do
-        case ${I_TARGET[$i]} in honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|open-terminal) ;; *) continue ;; esac
+        case ${I_TARGET[$i]} in honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|pithagoras|open-terminal) ;; *) continue ;; esac
         [[ -z ${I_RESULT[$i]} ]] && ct_running "${I_CT[$i]}" || continue
         if [[ ${I_TARGET[$i]} == open-terminal ]]; then open_terminal_opens "${I_CT[$i]}" && return 0
         else needs_webui_token "$i" && return 0; fi

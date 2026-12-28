@@ -437,7 +437,7 @@ pve_scan_agents() {
             /^net0:/ { sub(/^net0:[[:space:]]*/, ""); net = $0 }
             END { if (!template) { print tags; print net } }' "$file") || continue
         kind='' order=0
-        for name in hermes openclaw deepseek-harness opencode; do
+        for name in hermes openclaw deepseek-harness opencode pithagoras; do
             order=$((order + 1))
             if [[ " ${tags//[;,]/ } " == *" $name "* ]]; then kind=$name; break; fi
         done

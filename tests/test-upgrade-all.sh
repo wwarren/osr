@@ -84,6 +84,8 @@ describe 'repository pins are found'
 assert_ne 'DeepSeek Harness pin' '' "$(tables repo_default dsh)"
 assert_ne 'Honcho pin' '' "$(tables repo_default honcho)"
 assert_eq 'OpenCode pin' "$(sed -n 's/^DEFAULT_OPENCODE_VERSION=//p' "$ROOT/targets/opencode/install-target.sh")" "$(tables repo_default opencode)"
+assert_eq 'Pithagoras pin' "$(sed -n 's/^DEFAULT_PITHAGORAS_VERSION=//p' "$ROOT/targets/pithagoras/install-target.sh")" "$(tables repo_default pithagoras)"
+assert_ne 'which is set' '' "$(tables repo_default pithagoras)"
 assert_ne 'LiteLLM pin (the router row)' '' "$(tables pinned_release router)"
 assert_ne 'AirLLM pin' '' "$(tables pinned_release airllm)"
 assert_ne 'hcom pin' '' "$(tables pinned_release hcom)"
@@ -670,6 +672,8 @@ state 286 openclaw-gateway; listen 286 8765 8888 18789
 assert_eq 'OpenClaw' '22 8765 18789' "$(ports_of openclaw 286)"
 state 287 opencode; listen 287 4096 4097 8765 8888
 assert_eq 'OpenCode' '22 4096 4097 8765' "$(ports_of opencode 287)"
+state 289 pithagoras; listen 289 4100 4101 8765 8888
+assert_eq 'Pithagoras' '22 4100 4101 8765' "$(ports_of pithagoras 289)"
 state 288 deepseek-harness; listen 288 3080 3081 8888
 echo DSH_API_PORT=3082 > "$tmp/mock/288.ports"; listen 288 3082
 assert_eq 'DeepSeek Harness' '22 3080 3082' "$(ports_of deepseek-harness 288)"
@@ -742,6 +746,12 @@ opencode_pin_case() {
 }
 assert_contains 'an older OpenCode pin moves' 'OPENCODE_VERSION=2.6.6' "$(in_tool opencode_pin_case 2.2.7)"
 assert_contains 'OpenCode on latest stays there' 'keeps OPENCODE_VERSION=latest' "$(in_tool opencode_pin_case latest)"
+pithagoras_pin_case() {
+    add_item pithagoras 284
+    decide_pin 0 PITHAGORAS_VERSION "$1" 0.3.0
+    echo "${I_INFO[0]}|${I_NOTE[0]}"
+}
+assert_contains 'an older Pithagoras pin moves' 'PITHAGORAS_VERSION=0.3.0' "$(in_tool pithagoras_pin_case 0.2.0)"
 latest_pin_case() {  # latest_pin_case RECORDED KEEP_PINS: the latest upstream 0.3.0 was chosen
     # shellcheck disable=SC2034  # read by decide_pin
     KEEP_PINS=${2:-false}
@@ -1046,6 +1056,11 @@ upstream https://registry.npmjs.org/-/package/@opencode%2Fcli/dist-tags '{"lates
 conf 284 'ai;ai-tools;osr-target;opencode'; state 284 opencode
 run_tool '' --dry-run --only opencode --latest opencode
 assert_contains 'npm: the scoped package'"'"'s latest tag' 'OPENCODE_VERSION=9.0.0 targets/opencode/provision-lxc.sh --reconfigure' "$out"
+# Pithagoras is released on GitHub only.
+upstream 'https://api.github.com/repos/thecodacus/pithagoras/releases?per_page=50' '[{"tag_name": "v9.1.0", "draft": false, "prerelease": false}]'
+conf 288 'ai;ai-tools;osr-target;pithagoras'; state 288 pithagoras
+run_tool '' --dry-run --only pithagoras --latest pithagoras
+assert_contains 'Pithagoras moves to the latest GitHub release' 'PITHAGORAS_VERSION=9.1.0 targets/pithagoras/provision-lxc.sh --reconfigure' "$out"
 # Hermes: no pin here; the choice is hermes update.
 reset_mock
 conf 282 'ai;ai-tools;osr-target;hermes'; state 282 hermes-gateway
@@ -1159,6 +1174,12 @@ out=$(probe osr-hcom-relay opencode)
 assert_contains 'OpenCode from the target record' 'target=opencode' "$out"
 assert_not_contains 'its global AGENTS.md is the default instructions file' 'instructions=' "$out"
 reset_probe
+assert_contains 'so is a Pithagoras CT' 'target=pithagoras' "$(probe osr-hcom-relay pithagoras)"
+echo pithagoras > "$probe_root/etc/osr-hcom/target"
+mkdir -p "$probe_root/home/pithagoras/.pi/agent"
+printf '<!-- osr-hcom:start -->\nblock\n<!-- osr-hcom:end -->\n' > "$probe_root/home/pithagoras/.pi/agent/AGENTS.md"
+assert_not_contains 'whose global AGENTS.md is its default too' 'instructions=' "$(probe osr-hcom-relay pithagoras)"
+reset_probe
 echo observer > "$probe_root/etc/osr-hcom/target"; touch "$probe_root/etc/osr-hcom/mattermost-webhook"
 out=$(probe osr-hcom-relay)
 assert_contains 'an observer' 'target=observer' "$out"
@@ -1182,6 +1203,10 @@ assert_contains 'OpenCode with its chat endpoint on needs the token too' 'not-ru
 rm "$tmp/mock/284.webui-api"
 run_tool '' --dry-run --only opencode
 assert_contains 'OpenCode without it (or made before it existed) runs without one' 'provision-lxc.sh --reconfigure' "$out"
+conf 288 'ai;ai-tools;osr-target;pithagoras'; state 288 pithagoras pithagoras-direct
+touch "$tmp/mock/288.webui-api"
+run_tool '' --dry-run --only pithagoras
+assert_contains 'Pithagoras with its chat endpoint on needs the token too' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 conf 286 'ai;ai-tools;osr-target;deepseek-harness'; state 286 deepseek-harness deepseek-harness-api
 touch "$tmp/mock/286.webui-api"
 run_tool '' --dry-run --only deepseek-harness

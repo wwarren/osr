@@ -1,7 +1,7 @@
 # Agent memory and knowledge
 
 Five optional targets give Open WebUI users and the agents (Hermes, OpenClaw,
-OpenCode and DeepSeek Harness) something to look things up in:
+OpenCode, Pithagoras and DeepSeek Harness) something to look things up in:
 
 - **[RAG](targets/rag-mcp/README.md)** searches documents you give it.
 - **[Memora](targets/memora/README.md)**, **[Agentic Memora](targets/agentic-memora/README.md)**,
@@ -98,7 +98,7 @@ The agent provisioners also take `RAG_CT_ID`, `MEMORA_CT_ID`,
 
 RAG, Memora, Agentic Memora and Mem0 reach every agent as MCP tools. Honcho reaches Hermes,
 OpenClaw and OpenCode through their memory plugins, which capture conversations,
-and DeepSeek Harness through MCP tools.
+and DeepSeek Harness and Pithagoras through MCP tools.
 
 ## Who sees what
 

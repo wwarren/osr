@@ -17,7 +17,7 @@ ordinary inference. It is separate from conversation memory
 ```mermaid
 flowchart LR
   ow[Open WebUI] -->|MCP and users' files, client key| gw[RAG MCP gateway :8091]
-  agents[Hermes / OpenClaw / DeepSeek Harness / OpenCode] -->|MCP, per-agent key| gw
+  agents[Hermes / OpenClaw / DeepSeek Harness / OpenCode / Pithagoras] -->|MCP, per-agent key| gw
   admin[Administrator] -->|REST, admin key| api[RAG API :8090]
   gw --> mcp[MCP server 127.0.0.1:8092]
   mcp --> core[Shared application services]

@@ -1,0 +1,37 @@
+[Unit]
+Description=Pithagoras OpenAI-compatible chat endpoint (for Open WebUI)
+Documentation=https://github.com/thecodacus/pithagoras
+After=network-online.target pithagoras.service
+Wants=network-online.target
+Requires=pithagoras.service
+
+[Service]
+Type=simple
+# Its own account: it holds the portal password and its bearer key (from the
+# root-only environment file, read by systemd), and nothing of the agent's or
+# the dispatcher's.
+User=pithagoras-api
+Group=pithagoras-api
+# PITHAGORAS_PASSWORD, PITHAGORAS_API_KEY, PITHAGORAS_PORT, PITHAGORAS_API_PORT and
+# PITHAGORAS_API_PERMISSIONS, written by install-target.sh. Root-only.
+EnvironmentFile=/etc/pithagoras-target/api.env
+Environment=PITHAGORAS_API_STATE=/var/lib/pithagoras-api/sessions.json
+StateDirectory=pithagoras-api
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/local/lib/pithagoras-api.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

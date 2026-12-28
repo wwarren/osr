@@ -112,6 +112,7 @@ agent_conf pve1/lxc/210 ip=192.0.2.82/24 'ai;osr-target;openclaw'
 agent_conf pve2/lxc/220 ip=192.0.2.83/24 'osr-target;hermes'
 agent_conf pve2/lxc/209 ip=192.0.2.84/24 'hermes'
 agent_conf pve2/lxc/230 ip=dhcp 'osr-target;opencode'
+agent_conf pve1/lxc/215 ip=192.0.2.86/24 'osr-target;pithagoras'
 agent_conf pve1/lxc/240 ip=192.0.2.90/24 'osr-target;honcho'
 agent_conf pve1/lxc/241 ip=192.0.2.91/24 'hermes-backup'
 agent_conf pve1/lxc/242 ip=192.0.2.92/24 'hermes'
@@ -127,16 +128,17 @@ chmod +x "$fake/pvesh"
 # shellcheck disable=SC2034  # read by the sourced pve-select.sh
 saved_path=$PATH PATH=$fake:$PATH PVE_NODES_DIR=$cluster dry_run=0
 pve_scan_agents <<< 'an answer'
-[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85' ]] || die "scan by kind then CT ID: $PVE_AGENT_IPS"
-[[ ${PVE_AGENTS[0]} == 'hermes: CT 209 on pve2, 192.0.2.84' && ${#PVE_AGENTS[@]} == 4 ]] || die "scan labels: ${PVE_AGENTS[*]}"
+[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85 192.0.2.86' ]] || die "scan by kind then CT ID: $PVE_AGENT_IPS"
+[[ ${PVE_AGENTS[0]} == 'hermes: CT 209 on pve2, 192.0.2.84' && ${#PVE_AGENTS[@]} == 5 ]] || die "scan labels: ${PVE_AGENTS[*]}"
 [[ ${PVE_AGENTS[3]} == 'opencode: CT 230 on pve2, 192.0.2.85 (DHCP'* ]] || die "DHCP label: ${PVE_AGENTS[3]}"
+[[ ${PVE_AGENTS[4]} == 'pithagoras: CT 215 on pve1, 192.0.2.86' ]] || die "Pithagoras: ${PVE_AGENTS[4]}"
 [[ $(cat "$fake/asked") == /nodes/pve2/lxc/230/interfaces ]] || die 'only the DHCP CT is asked about, on its node'
-[[ $(pve_with_agents '192.0.2.50 auto' 192.0.2.60) == '192.0.2.60 192.0.2.50 192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85' ]] ||
+[[ $(pve_with_agents '192.0.2.50 auto' 192.0.2.60) == '192.0.2.60 192.0.2.50 192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.85 192.0.2.86' ]] ||
     die 'auto adds the agents to what was there'
 pve_wants_agents 'auto' && pve_wants_agents '192.0.2.1 auto' && ! pve_wants_agents 'automatic' || die 'the word auto'
 printf '#!/bin/sh\nexit 2\n' > "$fake/pvesh"
 pve_scan_agents
-[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82' && -z ${PVE_AGENT_ADDRS[3]} ]] || die 'a stopped DHCP CT has no address'
+[[ $PVE_AGENT_IPS == '192.0.2.84 192.0.2.83 192.0.2.82 192.0.2.86' && -z ${PVE_AGENT_ADDRS[3]} ]] || die 'a stopped DHCP CT has no address'
 [[ ${PVE_AGENTS[3]} == *'address unknown'* ]] || die 'and says so'
 rm -f "$fake/asked"; printf '#!/bin/sh\necho x > "%s/asked"\n' "$fake" > "$fake/pvesh"
 # shellcheck disable=SC2034  # read by the sourced pve-select.sh

@@ -26,6 +26,14 @@ class Connector(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(env.stat().st_mode & 0o777, 0o600)
 
+    def test_pithagoras_preserves_other_mcp_servers(self):
+        config = {"mcpServers": {"open-terminal": {"url": "http://terminal/mcp"}}, "note": 1}
+        updated = module.pithagoras_config(config, "http://192.0.2.70:9")
+        self.assertEqual(updated["mcpServers"]["open-terminal"]["url"], "http://terminal/mcp")
+        self.assertEqual(updated["note"], 1)
+        self.assertEqual(updated["mcpServers"]["osr-mem0"]["url"], "http://192.0.2.70:9/mcp")
+        self.assertEqual(updated["mcpServers"]["osr-mem0"]["headers"]["Authorization"], "Bearer ${OSR_MEM0_KEY}")
+
     def test_opencode_preserves_other_mcp_servers(self):
         config = {"mcp": {"servers": {"open-terminal": {"url": "old"}}}, "model": "osr/test"}
         updated = module.opencode_config(config, "http://192.0.2.70:8888")

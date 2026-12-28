@@ -368,10 +368,10 @@ assert_fail "the unit names no key file" grep -q '/api-key' <(grep -v '^#' "${co
 assert_fail "the launcher never puts the key on a command line" grep -qE -- '--api-key "\$api_key"|\( *--api-key' "${colibri}/install-target.sh"
 assert_ok "the router knows the colibri kind" grep -q '"colibri": {"prefix": "colibri+", "key_env": "COLIBRI_API_KEY"' "${ROOT}/services/osr-router/router.py"
 assert_ok "the installer offers the target with its key" grep -q "'colibri|model|.*|colibri+http://@IP@:@PORT@|colibri|optional:nvidia,amd,intel'" "$INSTALLER"
-for agent in hermes openclaw opencode; do
+for agent in hermes openclaw opencode pithagoras; do
   assert_ok "${agent} reaches colibri servers" grep -q '"kindi", "colibri"' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
-for agent in hermes openclaw opencode honcho; do
+for agent in hermes openclaw opencode pithagoras honcho; do
   assert_ok "${agent} copies the Colibri key" grep -q 'KINDI_API_KEY|COLIBRI_API_KEY' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 
@@ -397,14 +397,29 @@ assert_fail "the unit names no key" grep -q 'api-key\|API_KEY' "${polystrata}/po
 assert_ok "the router knows the polystrata kind" grep -q '"polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY"' "${ROOT}/services/osr-router/router.py"
 assert_ok "the monitor knows it" grep -q '"polystrata": {"prefix": "polystrata+", "key_env": "POLYSTRATA_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
 assert_ok "the installer offers the target with its key" grep -q "'polystrata|model|.*|polystrata+http://@IP@:@PORT@|polystrata|required:nvidia'" "$INSTALLER"
-for agent in hermes openclaw opencode; do
+for agent in hermes openclaw opencode pithagoras; do
   assert_ok "${agent} reaches polystrata servers" grep -q '"colibri", "polystrata"' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
-for agent in hermes openclaw opencode honcho; do
+for agent in hermes openclaw opencode pithagoras honcho; do
   assert_ok "${agent} copies the PolyStrata key" grep -q 'COLIBRI_API_KEY|POLYSTRATA_API_KEY' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
   assert_ok "${dispatch} sends PolyStrata its key" grep -q '"polystrata": "POLYSTRATA_API_KEY"' "${ROOT}/targets/${dispatch}"
+done
+
+describe pithagoras_target
+# The Pithagoras target builds a pinned release from source, checked against
+# the commit its tag must name, and every connector knows the agent.
+pithagoras="${ROOT}/targets/pithagoras"
+pin="$(sed -n 's/^DEFAULT_PITHAGORAS_VERSION=//p' "${pithagoras}/install-target.sh")"
+assert_ok "the pinned release is exact" grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$pin"
+assert_eq "the provisioner pins the same release" "$pin" \
+  "$(sed -n 's/^DEFAULT_PITHAGORAS_VERSION=//p' "${pithagoras}/provision-lxc.sh")"
+pin_commit="$(sed -n 's/^DEFAULT_PITHAGORAS_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' "${pithagoras}/install-target.sh")"
+assert_ok "its commit is a full one" test "${#pin_commit}" -eq 40
+assert_ok "the README names both" grep -qF "$pin_commit" "${pithagoras}/README.md"
+for target in honcho rag-mcp memora mem0 agentic-memora; do
+  assert_ok "${target} connects Pithagoras" grep -qF '(hermes|openclaw|opencode|deepseek-harness|pithagoras)' "${ROOT}/targets/${target}/connect-agent.sh"
 done
 
 describe magnitude_target
@@ -430,10 +445,10 @@ assert_fail "the service cannot write its release" grep -q '^ReadWritePaths=.*/o
 assert_ok "the router knows the magnitude kind" grep -q '"magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY"' "${ROOT}/services/osr-router/router.py"
 assert_ok "the monitor knows it" grep -q '"magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
 assert_ok "the installer offers the target with its key and API path" grep -q "'magnitude|model|.*|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel'" "$INSTALLER"
-for agent in hermes openclaw opencode; do
+for agent in hermes openclaw opencode pithagoras; do
   assert_ok "${agent} reaches magnitude servers" grep -q '"polystrata", "magnitude")' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
-for agent in hermes openclaw opencode honcho; do
+for agent in hermes openclaw opencode pithagoras honcho; do
   assert_ok "${agent} copies the Magnitude key" grep -q 'POLYSTRATA_API_KEY|MAGNITUDE_API_KEY)' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
@@ -654,7 +669,7 @@ listed="${sentence#*(}"; listed=", ${listed%%)*},"
 for name in $companions; do
   case $name in
     honcho) label='Honcho' ;; hermes) label='Hermes' ;; openclaw) label='OpenClaw' ;;
-    deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;;
+    deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;; pithagoras) label='Pithagoras' ;;
     open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; memora) label='Memora' ;; mem0) label='Mem0' ;; agentic-memora) label='Agentic Memora' ;; comfyui) label='ComfyUI' ;;
     *) label="(no installation guide name for ${name})" ;;
   esac

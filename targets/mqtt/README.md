@@ -38,7 +38,7 @@ their addresses, and warns about any outside the range you give.
 **Firewall.** The CT's firewall drops inbound traffic except `MQTT_CLIENT_CIDR`
 on the MQTT port; the Proxmox host/datacenter firewall must be enabled for it
 to apply. Choose one range, in `a.b.c.d/nn` form, that contains every CT
-whose hcom relay connects: Hermes, OpenClaw, DeepSeek Harness, and an observer
+whose hcom relay connects: Hermes, OpenClaw, OpenCode, Pithagoras, DeepSeek Harness, and an observer
 on any other CT (an observer on the broker CT itself needs no entry):
 
 | Agents are… | Enter |

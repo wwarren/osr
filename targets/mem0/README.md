@@ -102,7 +102,7 @@ bash targets/mem0/connect-agent.sh --disconnect   # pick which to disconnect
 
 It admits the agent's address, issues its key, adds the `osr_mem0` MCP server
 (`osr-mem0` in OpenClaw) to its configuration and checks the connection from
-inside the agent CT. The provisioners of Hermes, OpenClaw, OpenCode and DeepSeek
+inside the agent CT. The provisioners of Hermes, OpenClaw, OpenCode, Pithagoras and DeepSeek
 Harness do the same when given `MEM0_CT_ID`. Disconnecting revokes the key and
 keeps the memories.
 

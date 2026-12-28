@@ -95,6 +95,10 @@ CATALOG = {
         ("opencode-web", "http_alive", 4096, "/", True),
         ("opencode-api", "http_alive", 4097, "/", False),
     ],
+    "pithagoras": [
+        ("pithagoras-web", "http_alive", 4100, "/", True),
+        ("pithagoras-api", "http_alive", 4101, "/", False),
+    ],
     "mqtt": [
         ("mqtt", "tcp_connect", 1883, "", False),
         ("mqtts", "tcp_connect", 8883, "", False),

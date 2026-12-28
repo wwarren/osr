@@ -64,7 +64,7 @@ the `repo` suite fails if a `test-*.sh` file lacks it.
 
 The runner also registers target Python tests for the llama.cpp bridge and
 monitor dashboard,
-AirLLM, Open Terminal, Hermes, OpenClaw, OpenCode, DeepSeek Harness, ComfyUI,
+AirLLM, Open Terminal, Hermes, OpenClaw, OpenCode, Pithagoras, DeepSeek Harness, ComfyUI,
 Honcho, RAG, Memora, Mem0, Agentic Memora and hcom. The complete
 suite list is the `add_suite` registry in `tests/run-tests.sh`; use `--list`
 for exact names. Network-dependent pinned-upstream tests run in separate CI

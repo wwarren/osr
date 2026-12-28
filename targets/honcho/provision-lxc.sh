@@ -192,7 +192,7 @@ medium, large, xlarge) is recommended over one model's name: the proxy then
 picks a usable model again at each upgrade or reconfigure. HONCHO_REF
 (default v3.9.0) may select another upstream tag, main, or a commit.
 HONCHO_CLIENT_IPS is a space-separated list of agent CT addresses (Hermes,
-OpenClaw, DeepSeek Harness, OpenCode) allowed to the API and MCP ports through
+OpenClaw, DeepSeek Harness, OpenCode, Pithagoras) allowed to the API and MCP ports through
 the Proxmox firewall; "auto" adds every agent CT in the cluster. The router CT
 is always allowed.
 
@@ -413,7 +413,7 @@ fi
 [[ -z ${inventory_file:-} ]] || rm -f -- "$inventory_file" "$inventory_file.skipped"
 
 pve_section 'Agents allowed to Honcho'
-pve_note 'Hermes, OpenClaw, DeepSeek Harness and OpenCode CTs reach Honcho through its firewall.'
+pve_note 'Hermes, OpenClaw, DeepSeek Harness, OpenCode and Pithagoras CTs reach Honcho through its firewall.'
 # "auto": every agent CT in the cluster, beside those admitted already.
 if pve_wants_agents "$HONCHO_CLIENT_IPS"; then
   admitted=''
