@@ -18,7 +18,8 @@ that is not connected yet, without asking.
 
 An agent gets two keys: one for the MCP tools, which only read, and one for the
 REST API (8090) that may add, replace and delete documents of the first
-collection. RAG_AGENT_UPLOAD=false leaves the second out, or revokes it; the
+collection. The osr-rag-upload command uses the second one, and a block in the
+agent's AGENTS.md tells it when to. RAG_AGENT_UPLOAD=false leaves the second out, or revokes it; the
 choice is recorded in the agent CT. RAG_AGENT_UPLOAD=true gives it back.
 USAGE
   exit "${1:-2}"
@@ -347,5 +348,6 @@ else
   fw_rules "$rag_ct" osr-rag-upload "$agent_ip/32" \
     "IN ACCEPT -source $agent_ip/32 -p tcp -dport 8090 -log nolog # osr-rag-upload"
   record upload true
-  agent_python upload "$kind" "http://$rag_ip:8090"
+  pct push "$agent_ct" "$source_dir/osr_rag_upload.py" /usr/local/bin/osr-rag-upload --perms 0755
+  agent_python upload "$kind" "http://$rag_ip:8090" "$name"
 fi

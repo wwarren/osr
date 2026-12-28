@@ -117,6 +117,7 @@ add_suite honcho-model-choices      python "${ROOT}/targets/honcho/test-model-ch
 add_suite rag-mcp-integration       python "${ROOT}/targets/rag-mcp/test-integration.py"       python3
 add_suite rag-mcp-agent-connection  python "${ROOT}/targets/rag-mcp/test-connect-agent.py"      python3
 add_suite honcho-connector          shell "${ROOT}/targets/honcho/test-connect-agent.sh"
+add_suite rag-mcp-upload-command   python "${ROOT}/targets/rag-mcp/test-upload.py"            python3
 add_suite rag-mcp-connector         shell "${ROOT}/targets/rag-mcp/test-connect-agent.sh"
 add_suite rag-mcp-save-button       python "${ROOT}/targets/rag-mcp/test-webui-action.py"    python3
 add_suite mem0-integration          python "${ROOT}/targets/mem0/test-integrate.py"            python3

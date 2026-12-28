@@ -267,16 +267,23 @@ can read. An agent connected by an earlier release gets its key at the next
 | Hermes, OpenClaw, OpenCode | `/home/<agent>/.osr-rag-upload-auth` |
 | DeepSeek Harness | `/var/lib/deepseek-harness/.osr-rag-upload-auth` |
 
-The agent is not told about it: ask it to add a file and give it the command.
+The agent uses it through a command that connecting installs in its CT:
 
 ```bash
-curl -sS -H @$HOME/.osr-rag-upload-auth --data-binary @guide.md \
-  "http://<RAG IP>:8090/v1/documents?collection_id=shared&filename=guide.md&source_uri=upload://hermes/guide.md"
-curl -sS -H @$HOME/.osr-rag-upload-auth "http://<RAG IP>:8090/v1/jobs/<job_id>"
+osr-rag-upload guide.md notes/*.md      # adds files, waits, prints the result of each
+osr-rag-upload --as docs/guide.md guide.md
+osr-rag-upload --job <job_id>           # one that was still being indexed
 ```
 
-A `source_uri` of its own keeps a common file name from replacing another
-document. The key can also replace and delete documents of the collection, which
+Connecting also writes a block between `osr-rag-upload` markers into the
+agent's `AGENTS.md`, where hcom puts its own, so just ask the agent to add a
+document. Chats that were already open may not know yet. The block says to upload
+only when the user asks, and no credentials or private data. The other text of the file
+is kept, and disconnecting removes the block, the command and the key.
+
+A file is known by the agent's name and its path in the CT, or by `--as`: the
+same one again replaces that document, and a common file name does not replace
+another agent's. The command refuses hidden files and cannot delete. The key can also replace and delete documents of the collection, which
 every Open WebUI user may read, and an agent may be talked into using it by text
 it reads. To limit that:
 
@@ -286,6 +293,7 @@ rag-clients grant hermes-282-upload tool-docs write      # in the RAG CT: anothe
 rag-clients ungrant hermes-282-upload shared             # instead of the first
 ```
 
+After changing grants, connect the agent again so that its instructions match.
 `RAG_AGENT_UPLOAD=false` revokes the key and is recorded in the agent CT, so
 upgrades keep it; `true` undoes it. The agent provisioners take it too. Grants
 changed by hand are kept. `rag-clients list` shows them all.

@@ -58,7 +58,8 @@ sessions to it. The key must remain server-side in Open WebUI: its holder can
 assert another user ID. Each user gets a private collection; shared collections
 use the `openwebui-users` group. Agents keep dedicated keys and principals: one
 that only reads, for MCP, and one for the REST API that may write to the first
-collection (`RAG_AGENT_UPLOAD=false` leaves it out).
+collection (`RAG_AGENT_UPLOAD=false` leaves it out), used through the
+`osr-rag-upload` command that a block in the agent's `AGENTS.md` describes.
 
 ## Canonical document metadata
 

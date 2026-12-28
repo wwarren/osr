@@ -4,6 +4,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import tempfile
@@ -83,18 +84,56 @@ class Connector(unittest.TestCase):
             with mock.patch.object(pwd, "getpwnam", side_effect=KeyError):
                 self.assertIsNone(module.upload_header("hermes", None))
 
-    def test_an_upload_key_without_a_grant_is_reported(self):
-        def upload(permission):
-            answer = {"collections": [{"collection_id": "shared", "permission": permission}]}
-            out, err = io.StringIO(), io.StringIO()
-            with mock.patch.object(module, "read_key", return_value="k"), mock.patch.object(module, "ask", return_value=answer), \
-                    mock.patch.object(module, "upload_header", return_value="/h"), \
-                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                module.upload("hermes", "http://192.0.2.70:8090")
-            return out.getvalue(), err.getvalue()
+    @unittest.skipIf(os.name == "nt", "needs POSIX accounts")
+    def test_an_agent_is_told_about_uploading_only_while_it_may(self):
+        import pwd
+        with tempfile.TemporaryDirectory() as folder:
+            account = mock.Mock(pw_dir=folder, pw_uid=os.getuid(), pw_gid=os.getgid())
+            agents = pathlib.Path(folder, "workspace", "AGENTS.md")
+            command, settings = pathlib.Path(folder, "command"), pathlib.Path(folder, "settings")
 
-        self.assertIn("may add documents to shared", upload("write")[0])
-        self.assertIn("may write to no collection", upload("read")[1])
+            def upload(permission):
+                command.write_text("")
+                answer = {"collections": [{"collection_id": "shared", "permission": permission}]}
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(module, "read_key", return_value="sekrit"), \
+                        mock.patch.object(module, "ask", return_value=answer), \
+                        mock.patch.object(module, "INSTRUCTIONS", {"hermes": str(agents)}), \
+                        mock.patch.object(module, "UPLOAD_COMMAND", str(command)), \
+                        mock.patch.object(module, "UPLOAD_SETTINGS", str(settings)), \
+                        mock.patch.object(pwd, "getpwnam", return_value=account), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    module.upload("hermes", "http://192.0.2.70:8090", "hermes-1")
+                return out.getvalue(), err.getvalue()
+
+            self.assertIn("may add documents to shared", upload("write")[0])
+            first = agents.read_text()
+            self.assertIn("osr-rag-upload FILE", first)
+            self.assertNotIn("sekrit", first + settings.read_text())
+            self.assertEqual(json.loads(settings.read_text())["agent"], "hermes-1")
+            upload("write")
+            self.assertEqual(agents.read_text(), first)
+            agents.write_text(first + module.START)
+            out, err = upload("write")
+            self.assertIn("were not changed", err)
+            self.assertIn("tell the agent", out)
+            agents.write_text(first)
+            self.assertIn("grant hermes-1-upload", upload("read")[1])
+            self.assertEqual(agents.read_text(), "")
+            self.assertEqual(sorted(os.listdir(folder)), ["workspace"])
+
+    def test_the_guide_leaves_other_instructions_alone(self):
+        block = module.guide(["shared"])
+        mine = "# Mine\n\n<!-- osr-hcom:start -->\nbus\n<!-- osr-hcom:end -->\n"
+        told = module.with_guide(mine, block)
+        self.assertTrue(told.startswith(mine))
+        self.assertEqual(module.with_guide(told, block), told)
+        self.assertEqual(module.with_guide(told, None), mine)
+        self.assertEqual(module.with_guide(mine, None), mine)
+        self.assertEqual(module.with_guide(told + "\nafter\n", None), mine + "\nafter\n")
+        self.assertIn("--collection NAME", module.guide(["a", "b"]))
+        with self.assertRaises(ValueError):
+            module.with_guide(mine + module.START, block)
 
     def openclaw_calls(self, action, active=True, fail=False):
         """The commands ACTION runs for an OpenClaw whose Gateway is ACTIVE."""
@@ -107,7 +146,7 @@ class Connector(unittest.TestCase):
             return mock.Mock(returncode=0 if command[1] != "is-active" or active else 3)
 
         with mock.patch.object(module.subprocess, "run", side_effect=run), \
-                mock.patch.object(module, "environment"), mock.patch.object(module, "upload_header"), \
+                mock.patch.object(module, "environment"), mock.patch.object(module, "remove_upload"), \
                 mock.patch.object(module.os.path, "exists", return_value=True):
             try:
                 action()
