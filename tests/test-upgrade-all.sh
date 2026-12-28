@@ -942,6 +942,9 @@ assert_eq 'another RAG release' 'differs from pin' "$(tables status_case rag-mcp
 assert_eq "Mem0's release is this clone's pin" "$(sed -n 's/^mem0_ref=//p' "$ROOT/targets/mem0/install-target.sh")" "$(tables pinned_release mem0)"
 assert_eq 'Mem0 at the pin' 'up to date' "$(tables status_case mem0 2.2.1 v2.2.1 '' '')"
 assert_eq 'Mem0 behind it' 'update available' "$(tables status_case mem0 2.1.0 v2.2.1 '' '')"
+assert_eq "Agentic Memora's release is this clone's pin" "$(sed -n 's/^memora_ref=//p' "$ROOT/targets/agentic-memora/install-target.sh")" "$(tables pinned_release agentic-memora)"
+assert_eq 'Agentic Memora at the pin' 'up to date' "$(tables status_case agentic-memora 0.5.7.21 v0.5.7.21 '' '')"
+assert_eq 'Agentic Memora behind it' 'update available' "$(tables status_case agentic-memora 0.5.7.6 v0.5.7.21 '' '')"
 assert_eq 'nothing to compare with' unknown "$(tables status_case mqtt 2.0.21 '' '' '')"
 assert_eq 'the Debian package its repository offers' 'up to date' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1 '')"
 assert_eq 'a Debian security update of the same release' 'update available' "$(tables status_case mqtt 2.0.21-1 '' 2.0.21-1+deb13u1 '')"
@@ -1206,6 +1209,11 @@ run_tool '' --dry-run --only mem0
 assert_contains 'and so does Mem0' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only mem0
 assert_contains 'reconfigured with the token too' 'targets/mem0/provision-lxc.sh --reconfigure' "$out"
+conf 289 'ai;ai-tools;osr-target;agentic-memora'; state 289 agentic-memora-server
+run_tool '' --dry-run --only agentic-memora
+assert_contains 'and Agentic Memora' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+OPENWEBUI_ADMIN_TOKEN=t run_tool '' --dry-run --only agentic-memora
+assert_contains 'which is reconfigured as itself, not as Memora' 'targets/agentic-memora/provision-lxc.sh --reconfigure' "$out"
 rm -f "$tmp/nodes/pve1/lxc/289.conf"
 printf 'unused\n' > "$tmp/tty"
 OSR_UPGRADE_TTY=$tmp/tty run_tool '' --dry-run --yes --only honcho

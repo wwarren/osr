@@ -1,0 +1,11 @@
+# What agentic-box/memora needs (dependencies in its pyproject.toml, at the
+# release install-target.sh checks out). Memora itself is not on this list: it
+# runs from that checkout. requirements.lock's first lines say how to rebuild it.
+mcp>=1.27,<1.28
+Pillow>=10.4.0
+boto3>=1.28.0
+filelock>=3.12.0
+openai>=1.6.0
+starlette>=0.37.0
+sse-starlette>=2.1.0
+uvicorn>=0.30.0

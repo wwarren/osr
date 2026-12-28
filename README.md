@@ -34,7 +34,7 @@ New users should follow the [first-time installation guide](INSTALLATION-GUIDE.m
 | [First-time installation](INSTALLATION-GUIDE.md) | Step-by-step setup and verification for a new user |
 | [Deployment](DEPLOYMENT.md) | Router container defaults, services, ports, and request path |
 | [Inference targets](INFERENCE_TARGETS.md) | Model server options, Proxmox tags, and provisioner questions; links to each target's own guide |
-| [Agent memory](AGENT_MEMORY.md) | Choosing, connecting and sharing the optional memory and document search targets: [Honcho](targets/honcho/README.md), [RAG](targets/rag-mcp/README.md) ([design](RAG_ARCHITECTURE.md)), [Memora](targets/memora/README.md) and [Mem0](targets/mem0/README.md) |
+| [Agent memory](AGENT_MEMORY.md) | Choosing, connecting and sharing the optional memory and document search targets: [Honcho](targets/honcho/README.md), [RAG](targets/rag-mcp/README.md) ([design](RAG_ARCHITECTURE.md)), [Memora](targets/memora/README.md), [Mem0](targets/mem0/README.md) and [Agentic Memora](targets/agentic-memora/README.md) |
 | [Agent coordination](AGENT_COORDINATION.md) | MQTT broker, hcom relay, and optional Mattermost observer |
 | [Monitoring](targets/monitoring/README.md) | Prometheus, Grafana and ntfy in their own CT: every service and target probed, router and Proxmox metrics, phone alerts |
 | [Circuit Breaker](targets/circuitbreaker/README.md) | Optional infrastructure map and native service checks in its own CT; monitored by the OSR monitoring target |

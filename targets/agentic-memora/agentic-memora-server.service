@@ -1,0 +1,34 @@
+[Unit]
+Description=Agentic Memora MCP server (agentic-box/memora; loopback, clients reach it through agentic-memora-gateway)
+After=network-online.target agentic-memora-proxy.service agentic-memora-embedding.service
+Wants=network-online.target agentic-memora-proxy.service agentic-memora-embedding.service
+
+[Service]
+Type=simple
+User=agentic-memora
+Group=agentic-memora
+# Memora takes settings from a .mcp.json in or above its working directory: this
+# one is root's.
+WorkingDirectory=/opt/agentic-memora/current/server
+# The key the gateway sends: root's file, read by systemd.
+EnvironmentFile=/etc/agentic-memora-target/server.env
+# stores/: a SQLite database for each agent and each Open WebUI user.
+StateDirectory=agentic-memora
+StateDirectoryMode=0700
+ExecStart=/opt/agentic-memora/current/venv/bin/python /opt/agentic-memora/current/osr/agentic-memora-server.py /opt/agentic-memora/current/server
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

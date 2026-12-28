@@ -15,7 +15,7 @@ bash /path/to/clone/tools/upgrade-all.sh             # asks before starting
 It finds, on every node of the cluster, the router CT (tag `osr-router`),
 each target CT (tag `osr-target` plus the target's name) and each CT with
 hcom, then upgrades them in dependency order: router, Open WebUI, Gitea and Mattermost, model targets,
-ComfyUI and Open Terminal, Honcho, RAG, Memora, Mem0, the agents, MQTT, Circuit Breaker, monitoring (whose
+ComfyUI and Open Terminal, Honcho, RAG, Memora, Mem0, Agentic Memora, the agents, MQTT, Circuit Breaker, monitoring (whose
 reconfigure rediscovers the targets), hcom (agents before the observer). Once an upgrade run starts, it adds the `hcom` tag to each detected
 hcom CT that lacks it, keeping its other tags. `--list` and `--dry-run` leave
 tags alone. Finding hcom means running a check inside each CT, so with `--only`
@@ -34,6 +34,7 @@ settings or rollback changes:
 | Honcho, Hermes, OpenClaw, DeepSeek Harness, OpenCode | `provision-lxc.sh --reconfigure`; interactive runs use `PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false`, unattended runs use `NONINTERACTIVE=true`. Honcho's Open WebUI connection is enabled for all users | Recorded answers; an Open WebUI admin key is requested once when needed; `HONCHO_WEBUI_ACCESS=keep`, once recorded, leaves its access alone |
 | RAG | `provision-lxc.sh --reconfigure`: the application of this checkout, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`RAG_WEBUI_ACCESS`); needs the admin token |
 | Mem0 | `provision-lxc.sh --reconfigure`: the Mem0 release this checkout pins, with a database dump and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`MEM0_WEBUI_ACCESS`); needs the admin token |
+| Agentic Memora | `provision-lxc.sh --reconfigure`: the agentic-box/memora release this checkout pins, with a copy of its databases and rollback in the CT | Recorded in the CT and its firewall file; Open WebUI access stays as recorded (`AGENTIC_MEMORA_WEBUI_ACCESS`); needs the admin token |
 | Hermes Agent itself | Not pinned here: the reconfigure upgrades its integration (units, dispatcher, settings) and Hermes stays at its installed version. `--update-hermes` also runs `hermes update` as the hermes user and restarts `hermes-gateway` (and `hermes-dashboard` on a Hermes still without the gateway's Webapp), unless `HERMES_COMMIT` pins it | The plan and summary say which: Hermes stayed, was updated (old and new commit), or stays at its pin |
 | MQTT | `provision-lxc.sh --reconfigure` | Address, client CIDR, host, port and TLS files read back from the broker |
 | Monitoring | `provision-lxc.sh --reconfigure`: the pinned Prometheus, blackbox exporter and ntfy, Grafana's newest (or `GRAFANA_VERSION`), the CTs rediscovered and the router key read again | Access range, ntfy port and topic, sources and extra probes read back from the CT; its Proxmox token is reused |
@@ -124,7 +125,7 @@ SQLite database and `app.ini` back if the new release fails. Mattermost and
 OpenClaw migrate data the old release cannot use, so they move only when the CT
 can be snapshotted; roll back to that snapshot if the new release fails. For
 Hermes, `R` upgrades its integration and `U` also runs `hermes update`. For
-RAG, `U` installs this clone's service, and for Mem0 the release it pins.
+RAG, `U` installs this clone's service, and for Mem0 and Agentic Memora the release it pins.
 To keep one CT of several, or to keep a component unattended, use
 `--skip`. `--latest ollama,comfyui` (or `all`) takes the latest without asking,
 and `--pinned` takes every pin. The latest is untested here, and a commit the
@@ -166,7 +167,7 @@ what broke and asks:
 
 A component may restore its own files after a failed upgrade; check its log.
 A target installer or the router updater restores what it changed; a
-provisioner (Honcho, RAG, Memora, Mem0, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Gitea,
+provisioner (Honcho, RAG, Memora, Mem0, Agentic Memora, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Gitea,
 Mattermost, MQTT, hcom) can stop after it has changed the CT, so after its failure rolling
 back is the default, and `--on-failure rollback` rolls back even when every
 check still passes. A failed upgrade that is skipped keeps its snapshot, and
@@ -179,7 +180,7 @@ after success unless `--keep-snapshots`, and after a verified rollback.
 `--yes` runs unattended: provisioners get `NONINTERACTIVE=true`, and failures
 are handled with `--on-failure rollback` (default), `skip` or `abort`.
 
-**Open WebUI admin token.** Honcho, RAG, Memora, Mem0, and Hermes, OpenClaw and OpenCode with an
+**Open WebUI admin token.** Honcho, RAG, Memora, Mem0, Agentic Memora, and Hermes, OpenClaw and OpenCode with an
 Open WebUI connection, register with Open WebUI again when reconfigured, and
 Open Terminal's connection is enabled for all users after its upgrade (without
 a token Open Terminal is still upgraded and its access is left alone). When

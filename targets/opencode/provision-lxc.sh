@@ -20,6 +20,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 # shellcheck source=targets/mem0/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../mem0/client-lib.sh"
+# shellcheck source=targets/agentic-memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../agentic-memora/client-lib.sh"
 note() { printf '%s\n' "$*" >&2; }
 usage() {
   cat <<'USAGE'
@@ -105,7 +107,8 @@ with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
 MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
 long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
-a memory of the agent's own.
+a memory of the agent's own. So does AGENTIC_MEMORA_CT_ID=<id> for the Agentic
+Memora CT (targets/agentic-memora).
 USAGE
 }
 
@@ -675,6 +678,7 @@ OPENCODE_FREE_MODELS=${OPENCODE_FREE_MODELS:-$(recorded_or OPENCODE_FREE_MODELS 
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || mem0_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || agentic_memora_ask "$mode" "$CT_ID"
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCODE_API_PORT=${OPENCODE_API_PORT:-$(recorded_or OPENCODE_API_PORT 4097)}
 OPENCODE_API_PERMISSIONS=${OPENCODE_API_PERMISSIONS:-$(recorded_or OPENCODE_API_PERMISSIONS allow)}
@@ -1102,6 +1106,7 @@ pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
 pve_row 'RAG' "$(rag_label "$mode")"
 pve_row 'Memora' "$(memora_label "$mode")"
 pve_row 'Mem0' "$(mem0_label "$mode")"
+pve_row 'Agentic Memora' "$(agentic_memora_label "$mode")"
 case $mode in
   create) pve_confirm "Create OpenCode CT $CT_ID?" ;;
   *) pve_confirm "Reconfigure OpenCode CT $CT_ID?" ;;
@@ -1290,6 +1295,7 @@ register_webui
 [[ $mode == integrate ]] || rag_apply opencode "$CT_ID" "$mode"
 [[ $mode == integrate ]] || memora_apply opencode "$CT_ID" "$mode"
 [[ $mode == integrate ]] || mem0_apply opencode "$CT_ID" "$mode"
+[[ $mode == integrate ]] || agentic_memora_apply opencode "$CT_ID" "$mode"
 oc_cli="pct exec $CT_ID -- sh -c 'runuser -u opencode -- env -C /home/opencode/workspace HOME=/home/opencode OPENCODE_PASSWORD=\"\$(cat /etc/opencode-target/password)\" opencode --server http://127.0.0.1:$OPENCODE_PORT'"
 printf 'OpenCode CT %s discovers via %s and dispatches model osr/%s directly.\n' "$CT_ID" "$ROUTER_URL" "$OPENCODE_MODEL"
 if [[ $OPENCODE_WEB == true ]]; then

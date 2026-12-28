@@ -19,6 +19,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 # shellcheck source=targets/mem0/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../mem0/client-lib.sh"
+# shellcheck source=targets/agentic-memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../agentic-memora/client-lib.sh"
 note() { printf '%s\n' "$*" >&2; }
 usage() {
   cat <<'USAGE'
@@ -87,7 +89,8 @@ with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
 MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
 long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
-a memory of the agent's own.
+a memory of the agent's own. So does AGENTIC_MEMORA_CT_ID=<id> for the Agentic
+Memora CT (targets/agentic-memora).
 USAGE
 }
 
@@ -595,6 +598,7 @@ fi
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || mem0_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || agentic_memora_ask "$mode" "$CT_ID"
 OPENWEBUI=${OPENWEBUI:-true}
 OPENCLAW_MODEL=${OPENCLAW_MODEL:-auto}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-auto}
@@ -939,6 +943,7 @@ if [[ $mode != integrate ]]; then
   pve_row 'RAG' "$(rag_label "$mode")"
   pve_row 'Memora' "$(memora_label "$mode")"
   pve_row 'Mem0' "$(mem0_label "$mode")"
+  pve_row 'Agentic Memora' "$(agentic_memora_label "$mode")"
 fi
 case $mode in
   create) pve_confirm "Create OpenClaw CT $CT_ID?" ;;
@@ -1178,6 +1183,7 @@ fi
 [[ $mode == integrate ]] || rag_apply openclaw "$CT_ID" "$mode"
 [[ $mode == integrate ]] || memora_apply openclaw "$CT_ID" "$mode"
 [[ $mode == integrate ]] || mem0_apply openclaw "$CT_ID" "$mode"
+[[ $mode == integrate ]] || agentic_memora_apply openclaw "$CT_ID" "$mode"
 oc_shell="pct exec $CT_ID -- runuser -u openclaw -- env -C /home/openclaw HOME=/home/openclaw PATH=/home/openclaw/.local/bin:/usr/bin:/bin openclaw"
 printf 'OpenClaw CT %s discovers via %s and dispatches model osr/%s directly.\n' "$CT_ID" "$ROUTER_URL" "$OPENCLAW_MODEL"
 if [[ $OPENWEBUI == true ]]; then

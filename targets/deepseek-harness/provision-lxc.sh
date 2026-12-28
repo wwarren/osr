@@ -18,6 +18,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../rag-mcp/client-lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../memora/client-lib.sh"
 # shellcheck source=targets/mem0/client-lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../mem0/client-lib.sh"
+# shellcheck source=targets/agentic-memora/client-lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../agentic-memora/client-lib.sh"
 usage() {
   cat <<'USAGE'
 Usage: bash provision-lxc.sh [--dry-run] [--reconfigure | --integrate-only]
@@ -67,7 +69,8 @@ with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
 MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
 long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
-a memory of the agent's own.
+a memory of the agent's own. So does AGENTIC_MEMORA_CT_ID=<id> for the Agentic
+Memora CT (targets/agentic-memora).
 USAGE
 }
 
@@ -417,6 +420,7 @@ fi
 [[ $mode == integrate ]] || rag_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || memora_ask "$mode" "$CT_ID"
 [[ $mode == integrate ]] || mem0_ask "$mode" "$CT_ID"
+[[ $mode == integrate ]] || agentic_memora_ask "$mode" "$CT_ID"
 # --- Checks ---------------------------------------------------------------------
 for name in CORES MEMORY_MB ROOTFS_GB; do positive "$name" "${!name}"; done
 [[ $SWAP_MB =~ ^(0|[1-9][0-9]{0,8})$ && $ONBOOT =~ ^[01]$ ]] || die 'Invalid SWAP_MB or ONBOOT.'
@@ -717,6 +721,7 @@ pve_row 'Open Terminal' "${OPEN_TERMINAL_URL:-off}"
 pve_row 'RAG' "$(rag_label "$mode")"
 pve_row 'Memora' "$(memora_label "$mode")"
 pve_row 'Mem0' "$(mem0_label "$mode")"
+pve_row 'Agentic Memora' "$(agentic_memora_label "$mode")"
 pve_row 'Open WebUI' "$( [[ $OPENWEBUI == true ]] &&
   printf 'offered as deepseek-harness (chat endpoint port %s, from %s; permissions: %s)' "$DSH_API_PORT" "$router_ip" "$DSH_API_PERMISSIONS" ||
   printf 'not offered')"
@@ -937,6 +942,7 @@ fi
 [[ $mode == integrate ]] || rag_apply deepseek-harness "$CT_ID" "$mode"
 [[ $mode == integrate ]] || memora_apply deepseek-harness "$CT_ID" "$mode"
 [[ $mode == integrate ]] || mem0_apply deepseek-harness "$CT_ID" "$mode"
+[[ $mode == integrate ]] || agentic_memora_apply deepseek-harness "$CT_ID" "$mode"
 printf 'DeepSeek Harness CT %s: http://%s:%s/\n' "$CT_ID" "${IP_CIDR%/*}" "$DSH_PORT"
 [[ -z $honcho_mcp ]] || printf 'Honcho memory: %s (its own workspace; peers user and deepseek-harness).\n' "$honcho_mcp"
 [[ -z $OPEN_TERMINAL_URL ]] || printf 'Open Terminal workspace: %s (MCP tools mcp__open_terminal__*).\n' "$OPEN_TERMINAL_URL"

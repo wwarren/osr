@@ -1,0 +1,31 @@
+[Unit]
+Description=Agentic Memora client gateway (MCP and REST, a key per client, a memory per Open WebUI user)
+After=network-online.target agentic-memora-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agentic-memora-gateway
+Group=agentic-memora-gateway
+# The key the server expects: root's file, read by systemd.
+EnvironmentFile=/etc/agentic-memora-target/gateway.env
+# Which user each per-user scope is (agentic-memora-clients users).
+StateDirectory=agentic-memora-gateway
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/agentic-memora/current/osr/agentic-memora-gateway.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

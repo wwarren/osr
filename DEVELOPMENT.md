@@ -12,5 +12,5 @@ root (`--strict` fails on skipped root-only tests). `.github/workflows/tests.yml
 is the same file for GitHub Actions, where the suites run through `sudo`;
 `tests/test-repo.sh` keeps the two identical. The `strata-upstream`,
 `maya-upstream`, `xolotl-upstream`, `avalon-upstream`, `kindi-upstream`, `colibri-upstream`, `polystrata-upstream`, `magnitude-upstream`, `freellmapi-upstream`,
-`honcho-upstream`, `mem0-upstream` and `memora-service` jobs also need GitHub (and PyPI) access, and `rag-service`
+`honcho-upstream`, `mem0-upstream`, `agentic-memora-upstream` and `memora-service` jobs also need GitHub (and PyPI) access, and `rag-service`
 apt.postgresql.org.

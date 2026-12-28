@@ -52,8 +52,8 @@ CT (tag osr-target plus the target's name) and every CT with hcom installed,
 then upgrades them in dependency order:
 
   router -> Open WebUI -> Gitea, Mattermost -> model targets -> ComfyUI,
-  Open Terminal -> Honcho, RAG, Memora, Mem0 -> Hermes, OpenClaw, DeepSeek Harness, OpenCode ->
-  MQTT -> monitoring -> hcom
+  Open Terminal -> Honcho, RAG, Memora, Mem0, Agentic Memora -> Hermes, OpenClaw,
+  DeepSeek Harness, OpenCode -> MQTT -> monitoring -> hcom
 
 Settings are kept. The router updater never touches env/*.env, tiers,
 litellm_config.yaml, router.ini, monitor.ini or secrets; target installers
@@ -145,8 +145,8 @@ Environment: ROUTER_CT_ID (when the cluster has several router CTs and --node
 does not narrow them to one), MQTT_CT_ID
 and MATTERMOST_CT_ID (when not exactly one CT carries that tag),
 OPENWEBUI_ADMIN_TOKEN (otherwise asked once, and checked against Open WebUI,
-when Honcho, RAG, Memora, Mem0, or Hermes or OpenClaw with an Open WebUI connection, will be
-reconfigured, or Open Terminal's connection enabled for all users: with --yes
+when Honcho, RAG, Memora, Mem0, Agentic Memora, or Hermes or OpenClaw with an Open WebUI
+connection, will be reconfigured, or Open Terminal's connection enabled for all users: with --yes
 or without stdin at the start of the run, on the terminal; with no terminal at
 all, as under cron, those are not run without it, and Open Terminal is
 upgraded without changing its access), HONCHO_WEBUI_ACCESS and
@@ -174,7 +174,7 @@ declare -A OWN_PORTS=(
     [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
 )
 TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
-              freellmapi comfyui open-terminal honcho rag-mcp memora mem0 hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
+              freellmapi comfyui open-terminal honcho rag-mcp memora mem0 agentic-memora hermes openclaw deepseek-harness opencode mqtt circuitbreaker monitoring)
 MODEL_TARGETS=" llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
 
 # Services and sockets that must be active afterwards if they were active before.
@@ -205,6 +205,7 @@ declare -A UNITS=(
     [rag-mcp]='postgresql osr-rag-api osr-rag-mcp osr-rag-gateway osr-rag-worker osr-rag-embedding'
     [memora]='osr-memora osr-memora-proxy osr-memora-embedding'
     [mem0]='postgresql mem0-api mem0-gateway mem0-proxy mem0-embedding'
+    [agentic-memora]='agentic-memora-server agentic-memora-gateway agentic-memora-proxy agentic-memora-embedding'
     # The gateway's Webapp replaces hermes-dashboard.service on port 9119
     # (Hermes 1.0 deprecated the dashboard; the reconfigure moves it), so a
     # gateway active afterwards counts as the dashboard. Port 9119 itself is
@@ -266,7 +267,7 @@ method_of() {
         router) echo router ;;
         open-webui) echo webui ;;
         hcom) echo hcom ;;
-        gitea|mattermost|honcho|rag-mcp|memora|mem0|hermes|openclaw|deepseek-harness|opencode|mqtt|circuitbreaker|monitoring|freellmapi) echo reconfigure ;;
+        gitea|mattermost|honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|mqtt|circuitbreaker|monitoring|freellmapi) echo reconfigure ;;
         *) if [[ -n ${GUEST_DIR[$1]:-} ]]; then echo guest; else echo unknown; fi ;;
     esac
 }
@@ -771,7 +772,7 @@ check_nodes() {
         if ! node_usable "${I_CT[$i]}"; then
             I_RESULT[i]=not-run; I_NOTE[i]=$(node_problem "${I_CT[$i]}")
         elif [[ -n $ROUTER_CT ]] && ! node_usable "$ROUTER_CT" &&
-             [[ $t == honcho || $t == rag-mcp || $t == memora || $t == mem0 || $t == hermes || $t == openclaw || $t == deepseek-harness || $t == opencode ]]; then
+             [[ $t == honcho || $t == rag-mcp || $t == memora || $t == mem0 || $t == agentic-memora || $t == hermes || $t == openclaw || $t == deepseek-harness || $t == opencode ]]; then
             I_RESULT[i]=not-run; I_NOTE[i]="needs the router CT $ROUTER_CT: $(node_problem "$ROUTER_CT")"
         fi
     done
@@ -941,6 +942,9 @@ collect_state() {
     if [[ $t == mem0 ]] && pct exec "$id" -- curl -fsS --max-time 15 -o /dev/null http://127.0.0.1:8888/health 2>/dev/null; then
         echo http:mem0-health
     fi
+    if [[ $t == agentic-memora ]] && pct exec "$id" -- curl -fsS --max-time 15 -o /dev/null http://127.0.0.1:8096/health 2>/dev/null; then
+        echo http:agentic-memora-health
+    fi
     # Hermes's own HTTP checks: an active unit with a listening port can still
     # answer errors (for example after hcom restarts the gateway).
     if [[ $t == hermes || ( $t == hcom && ${agent:-} == hermes ) ]]; then
@@ -965,6 +969,7 @@ describe_missing() {
             http:rag-ready) echo "  - the RAG service's /readyz no longer answers 200 (its database, pgvector or embedding endpoint)" ;;
             http:memora-ready) echo "  - the Memora service, its chat model proxy or its embedding model no longer answers its health check" ;;
             http:mem0-health) echo "  - Mem0's gateway /health no longer answers 200 (Mem0's server or its database)" ;;
+            http:agentic-memora-health) echo "  - Agentic Memora's gateway /health no longer answers 200 (its server or a database)" ;;
             http:hermes-gateway) echo "  - Hermes's API server /health (on its API port) no longer answers \"status\": \"ok\"" ;;
             http:hermes-direct) echo "  - Hermes's direct dispatcher (127.0.0.1:8765/healthz) no longer answers" ;;
             http:hermes-dashboard) echo "  - the Hermes web UI (port 9119, /api/status) no longer answers 200" ;;
@@ -1139,7 +1144,7 @@ open_terminal_access() {
 # Does the router URL this CT recorded point at the router CT found here?
 uses_router_ct() {
     local url host ip
-    url=$(pct exec "$1" -- sh -c 'cat /etc/hermes-target/settings /etc/openclaw-target/settings /etc/deepseek-harness/settings /etc/opencode-target/settings /etc/honcho-target/proxy.settings /etc/honcho-target/settings.env /etc/osr-rag/provision /etc/osr-memora/provision /etc/mem0-target/proxy.settings 2>/dev/null' |
+    url=$(pct exec "$1" -- sh -c 'cat /etc/hermes-target/settings /etc/openclaw-target/settings /etc/deepseek-harness/settings /etc/opencode-target/settings /etc/honcho-target/proxy.settings /etc/honcho-target/settings.env /etc/osr-rag/provision /etc/osr-memora/provision /etc/mem0-target/proxy.settings /etc/agentic-memora-target/proxy.settings 2>/dev/null' |
           sed -n 's/^\(DSH_\)\{0,1\}ROUTER_URL=//p' | head -n 1 | tr -d '"'\''\r')
     [[ -n $url ]] || return 0
     host=${url#*://}; host=${host%%[:/]*}
@@ -1185,13 +1190,13 @@ run_reconfigure() {  # run_reconfigure ITEM MODE
         auto) envs+=(PVE_ACCEPT_DEFAULTS=true PVE_CONFIRM=false) ;;
     esac
     case $t in
-        honcho|rag-mcp|memora|mem0|hermes|openclaw|deepseek-harness|opencode)
+        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode)
             if [[ -n $ROUTER_CT ]] && uses_router_ct "$id"; then envs+=("ROUTER_CT_ID=$ROUTER_CT"); fi ;;
     esac
     # Through the environment, not env's arguments, which ps would show.
     # run_item runs in its own subshell, so this export ends with it.
     case $t in
-        honcho|rag-mcp|memora|mem0|hermes|openclaw|deepseek-harness|opencode)
+        honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode)
             if [[ -n $WEBUI_TOKEN ]]; then
                 export OPENWEBUI_ADMIN_TOKEN=$WEBUI_TOKEN
                 note "Open WebUI admin token: the one this run was given (${#WEBUI_TOKEN} characters); $t is not asked for it."
@@ -1465,6 +1470,7 @@ declare -A UPSTREAM_UNPINNED=(
     [rag-mcp]="this repository's own service (services/rag)"
     [memora]="this repository's own service (services/memora) on the Memora commit its installer pins"
     [mem0]='the release this repository pins (targets/mem0), with its locked packages'
+    [agentic-memora]='the release this repository pins (targets/agentic-memora), with its locked packages'
     [gitea]="the community script's newest at install; moves only when you choose the latest"
     [mattermost]="the community script's newest at install; moves only when you choose the latest"
     [mqtt]="the CT's Debian package (apt, at each reconfigure)"
@@ -1529,6 +1535,7 @@ pinned_release() {
         rag-mcp) rag_release ;;
         memora) memora_release ;;
         mem0) sed -n 's/^mem0_ref=//p' "$f" ;;
+        agentic-memora) sed -n 's/^memora_ref=//p' "$f" ;;
     esac 2>/dev/null | head -n 1 | tr -d '\r'
 }
 
@@ -1619,6 +1626,8 @@ case $1 in
     rag-mcp) n=$(readlink /opt/osr-rag/current 2>/dev/null) && echo "${n##*/}" ;;
     memora) n=$(readlink /opt/osr-memora/current 2>/dev/null) && echo "${n##*/}" ;;
     mem0) pyver /opt/mem0/current/venv/bin/python mem0ai ;;
+    # It runs from its checkout, so no package of that name is installed.
+    agentic-memora) sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /opt/agentic-memora/current/server/pyproject.toml 2>/dev/null | head -n 1 ;;
     hermes) rev /home/hermes/.hermes/hermes-agent ;;
     deepseek-harness) json_version /opt/deepseek-harness/current/node_modules/@deepseek-ai/dsh/package.json ;;
     # releases/<version>-<platform>, the platform being linux-<arch>[-variant].
@@ -1996,7 +2005,7 @@ choose_release() {
             # One step, which installs the newest there is.
             elif all_up_to_date "$t"; then
                 ask_choice "$t" r r 're-apply its setup'
-            elif [[ $t == rag-mcp || $t == memora || $t == mem0 ]]; then
+            elif [[ $t == rag-mcp || $t == memora || $t == mem0 || $t == agentic-memora ]]; then
                 ask_choice "$t" u u "upgrade to this clone's $(pinned_label "$t")"
             else
                 text='upgrade to latest'
@@ -2086,7 +2095,7 @@ decide_releases() {
             latest_of[$t]=$latest
         else
             pinned_of[$t]='-'
-            if [[ $t == rag-mcp || $t == memora || $t == mem0 ]]; then
+            if [[ $t == rag-mcp || $t == memora || $t == mem0 || $t == agentic-memora ]]; then
                 REL_PINNED[$t]=$(pinned_release "$t")
                 pinned_of[$t]=$(pinned_label "$t")
             fi
@@ -2200,12 +2209,12 @@ decide_webui() {
 
 # needs_webui_token ITEM: does this item's reconfigure register with Open
 # WebUI, and so stop without OPENWEBUI_ADMIN_TOKEN when nobody can be asked?
-# Honcho, RAG, Memora and Mem0 always register their MCP servers; Hermes, OpenClaw, DeepSeek Harness
-# and OpenCode do when their API server (the Open WebUI connection) is on.
+# Honcho, RAG, Memora, Mem0 and Agentic Memora always register their MCP servers; Hermes, OpenClaw,
+# DeepSeek Harness and OpenCode do when their API server (the Open WebUI connection) is on.
 needs_webui_token() {
     local id=${I_CT[$1]}
     case ${I_TARGET[$1]} in
-        honcho|rag-mcp|memora|mem0) return 0 ;;
+        honcho|rag-mcp|memora|mem0|agentic-memora) return 0 ;;
         hermes) pct exec "$id" -- grep -qx 'HERMES_API_SERVER=true' /etc/hermes-target/settings 2>/dev/null ;;
         openclaw) pct exec "$id" -- grep -qx 'OPENCLAW_API=true' /etc/openclaw-target/settings 2>/dev/null ;;
         deepseek-harness) pct exec "$id" -- grep -qx 'DSH_API=true' /etc/deepseek-harness/settings 2>/dev/null ;;
@@ -2315,8 +2324,8 @@ prepare() {
 
 # --- The Open WebUI admin token --------------------------------------------------------
 
-# Honcho, RAG, Memora, Mem0, and agents with an Open WebUI connection, register with Open WebUI
-# again when they are reconfigured, which needs an admin token.
+# Honcho, RAG, Memora, Mem0, Agentic Memora, and agents with an Open WebUI connection, register
+# with Open WebUI again when they are reconfigured, which needs an admin token.
 # It is asked once and kept in OPENWEBUI_ADMIN_TOKEN for the whole run, as an
 # unexported variable: it is never written to disk or put on a command line,
 # and only those provisioners get it (run_reconfigure exports it in their own
@@ -2341,7 +2350,7 @@ check_webui_token() {
 token_needed() {
     local i
     for i in "${!I_TARGET[@]}"; do
-        case ${I_TARGET[$i]} in honcho|rag-mcp|memora|mem0|hermes|openclaw|deepseek-harness|opencode|open-terminal) ;; *) continue ;; esac
+        case ${I_TARGET[$i]} in honcho|rag-mcp|memora|mem0|agentic-memora|hermes|openclaw|deepseek-harness|opencode|open-terminal) ;; *) continue ;; esac
         [[ -z ${I_RESULT[$i]} ]] && ct_running "${I_CT[$i]}" || continue
         if [[ ${I_TARGET[$i]} == open-terminal ]]; then open_terminal_opens "${I_CT[$i]}" && return 0
         else needs_webui_token "$i" && return 0; fi
@@ -2384,8 +2393,8 @@ drop_typeahead() {
 read_token() {
     local fd=$1 enter=$2 token='' tries=0 empties=0 kept=''
     note ''
-    note 'Honcho, RAG, Memora, Mem0, and agents with an Open WebUI connection, register with Open WebUI'
-    note 'again when they are reconfigured, which needs an admin token. So does'
+    note 'Honcho, RAG, Memora, Mem0, Agentic Memora, and agents with an Open WebUI connection, register'
+    note 'with Open WebUI again when they are reconfigured, which needs an admin token. So does'
     note "enabling Open Terminal's connection for all users (it is upgraded either way)."
     while (( tries < 3 )); do
         drop_typeahead "$fd"

@@ -118,7 +118,7 @@ INSTALL_GITEA="${INSTALL_GITEA:-false}"
 INSTALL_METRICS="${INSTALL_METRICS:-true}"
 INSTALL_MATTERMOST="${INSTALL_MATTERMOST:-false}"
 # Optional targets from targets/ (the Gitea and Mattermost services, model
-# servers, Honcho, Memora and Mem0 memory, RAG document search, the Hermes / OpenClaw / DeepSeek / OpenCode agents and the
+# servers, Honcho, Memora, Mem0 and Agentic Memora memory, RAG document search, the Hermes / OpenClaw / DeepSeek / OpenCode agents and the
 # Open Terminal / ComfyUI tools), each in its own LXC. Interactive installs ask which to create
 # (names or menu numbers). INSTALL_TARGETS pre-fills the answer with target
 # names, comma-separated, e.g. INSTALL_TARGETS=ollama,hermes; menu numbers are
@@ -1059,6 +1059,7 @@ target_table() {
     'rag-mcp|companion|RAG: search your documents and Git repositories from Open WebUI and the agents (MCP), with its own database and embedding model|||' \
     'memora|companion|Memora: long-term memory for Open WebUI users and the agents (MCP), by Microsoft Research; facts extracted by an OSR model|||' \
     'mem0|companion|Mem0: long-term memory for each Open WebUI user and each agent (MCP and REST), with its own database and embedding model|||' \
+    'agentic-memora|companion|Agentic Memora (agentic-box/memora): linked notes, to-dos, issues and documents for each Open WebUI user and each agent (MCP)|||' \
     'comfyui|companion|ComfyUI: image generation for Open WebUI (NVIDIA, AMD or Intel Arc GPU when present)|||optional:nvidia,amd,intel' \
     'freellmapi|gateway|FreeLLMAPI: free cloud tiers behind one key, used only when named; prompts leave your network (needs Proxmox VE 9.1)|||'
 }
@@ -1698,7 +1699,7 @@ target_category() {
     ollama|airllm|kindi|colibri|magnitude|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
       echo inference-engines ;;
     hermes|openclaw|deepseek-harness|opencode) echo agent-harnesses ;;
-    gitea|mattermost|honcho|open-terminal|rag-mcp|memora|mem0) echo accessories ;;
+    gitea|mattermost|honcho|open-terminal|rag-mcp|memora|mem0|agentic-memora) echo accessories ;;
     *) return 1 ;;
   esac
 }
@@ -1990,6 +1991,11 @@ prompt_target_settings() {
       echo "    A chat model from OSR picks the facts out of what Mem0 is told; it needs a 32768-token window."
       echo "    A tier (fast, medium, large, xlarge) follows the router; a model name pins that one model."
       prompt_until_valid "    Chat model or tier" MEM0_MODEL "${MEM0_MODEL:-fast}" valid_honcho_model || return 1
+    fi
+    if [[ $name == agentic-memora ]]; then
+      echo "    A chat model from OSR compares new facts with the known ones; it needs a 16384-token window."
+      echo "    A tier (fast, medium, large, xlarge) follows the router; a model name pins that one model."
+      prompt_until_valid "    Chat model or tier" AGENTIC_MEMORA_MODEL "${AGENTIC_MEMORA_MODEL:-fast}" valid_honcho_model || return 1
     fi
     if [[ $name == freellmapi ]]; then
       freellmapi_host_ready || return 1
@@ -2809,7 +2815,7 @@ run_target_provisioner() {
   image_variant="$(target_setting "$name" IMAGE_VARIANT)"
   # Only ComfyUI's gated klein-9b weights need the Hugging Face token.
   if [[ $name == comfyui && $image_variant == klein-9b ]]; then hf_token="${TARGET_HF_TOKEN:-}"; fi
-  if [[ $name == honcho || $name == rag-mcp || $name == memora || $name == mem0 ]]; then
+  if [[ $name == honcho || $name == rag-mcp || $name == memora || $name == mem0 || $name == agentic-memora ]]; then
     for client in hermes openclaw deepseek-harness opencode; do
       if [[ " ${TARGETS:-} " == *" ${client} "* ]]; then
         client_ips+="${client_ips:+ }$(target_setting "$client" IP_CIDR | cut -d/ -f1)"
@@ -2821,7 +2827,7 @@ run_target_provisioner() {
     ollama|airllm) flags=(--install-target) ;;
     llamacpp) if llamacpp_model_given; then flags=(--install-target); fi ;;
     open-terminal|hermes|openclaw|deepseek-harness|opencode) template="${template:-${TEMPLATE_REF:-}}" ;;
-    honcho|rag-mcp|memora|mem0)
+    honcho|rag-mcp|memora|mem0|agentic-memora)
       if [[ -z $template && ${TEMPLATE_REF:-} == *:vztmpl/debian-13-* ]]; then
         template=$TEMPLATE_REF
       fi ;;
@@ -2977,6 +2983,11 @@ run_target_provisioner() {
         [[ -z ${MEM0_MEMORY_MB:-} ]] || export MEMORY_MB="$MEM0_MEMORY_MB"
         [[ -z ${MEM0_ROOTFS_GB:-} ]] || export ROOTFS_GB="$MEM0_ROOTFS_GB"
       fi
+      if [[ "$name" == agentic-memora ]]; then
+        export ROUTER_IP="$router_ip" AGENTIC_MEMORA_MODEL="${AGENTIC_MEMORA_MODEL:-fast}" AGENTIC_MEMORA_CLIENT_IPS="${client_ips:-${AGENTIC_MEMORA_CLIENT_IPS:-}}"
+        [[ -z ${AGENTIC_MEMORA_MEMORY_MB:-} ]] || export MEMORY_MB="$AGENTIC_MEMORA_MEMORY_MB"
+        [[ -z ${AGENTIC_MEMORA_ROOTFS_GB:-} ]] || export ROOTFS_GB="$AGENTIC_MEMORA_ROOTFS_GB"
+      fi
       # Only the agents use Honcho, and only once its CT was provisioned.
       if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${HONCHO_READY:-false}" == true ]]; then
         local honcho_ct
@@ -2997,6 +3008,11 @@ run_target_provisioner() {
         local mem0_ct
         mem0_ct="$(target_setting mem0 CT_ID)"
         export MEM0_CT_ID="$mem0_ct"
+      fi
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${AGENTIC_MEMORA_READY:-false}" == true ]]; then
+        local agentic_memora_ct
+        agentic_memora_ct="$(target_setting agentic-memora CT_ID)"
+        export AGENTIC_MEMORA_CT_ID="$agentic_memora_ct"
       fi
       # The same for Open Terminal: each agent gets its own workspace there,
       # with a client key the terminal CT issues.
@@ -3216,7 +3232,7 @@ provision_selected_targets() {
   local name id companions=false webui_companions=false webui_ready=true slots_set=false status=0
   local -a key_targets=()
   declare -A result=()
-  HONCHO_READY=false OPEN_TERMINAL_READY=false RAG_READY=false MEMORA_READY=false MEM0_READY=false TARGET_WEBUI_READY=true
+  HONCHO_READY=false OPEN_TERMINAL_READY=false RAG_READY=false MEMORA_READY=false MEM0_READY=false AGENTIC_MEMORA_READY=false TARGET_WEBUI_READY=true
   [[ -n "${TARGETS:-}" ]] || return 0
   for name in $TARGETS; do
     case "$(target_field "$name" phase)" in
@@ -3275,9 +3291,9 @@ provision_selected_targets() {
     if $webui_companions && ! { wait_for_openwebui && prompt_openwebui_admin_token; }; then
       webui_ready=false TARGET_WEBUI_READY=false
     fi
-    # Memory, terminal, RAG, Memora and Mem0 first: agents connect after these are healthy.
+    # Memory, terminal, RAG, Memora, Mem0 and Agentic Memora first: agents connect after these are healthy.
     local ordered=""
-    for name in honcho open-terminal rag-mcp memora mem0 $TARGETS; do
+    for name in honcho open-terminal rag-mcp memora mem0 agentic-memora $TARGETS; do
       [[ " ${TARGETS} " == *" ${name} "* && " ${ordered} " != *" ${name} "* ]] || continue
       ordered+="${ordered:+ }${name}"
     done
@@ -3298,6 +3314,7 @@ provision_selected_targets() {
         [[ "$name" != rag-mcp ]] || RAG_READY=true
         [[ "$name" != memora ]] || MEMORA_READY=true
         [[ "$name" != mem0 ]] || MEM0_READY=true
+        [[ "$name" != agentic-memora ]] || AGENTIC_MEMORA_READY=true
       else result[$name]=failed; fi
     done
     TARGET_ADMIN_TOKEN=""
@@ -3332,6 +3349,15 @@ provision_selected_targets() {
         echo "WARNING: not every agent was connected to Mem0 (above); rerun bash targets/mem0/connect-agent.sh" >&2
     fi
   fi
+  if $AGENTIC_MEMORA_READY; then
+    echo
+    if [[ ${NONINTERACTIVE:-false} == true || ! -t 0 ]]; then
+      echo "To connect other agent CTs to Agentic Memora: bash targets/agentic-memora/connect-agent.sh"
+    else
+      bash "${TARGETS_DIR}/agentic-memora/connect-agent.sh" "$(target_setting agentic-memora CT_ID)" ||
+        echo "WARNING: not every agent was connected to Agentic Memora (above); rerun bash targets/agentic-memora/connect-agent.sh" >&2
+    fi
+  fi
   echo
   echo "=============================================================================="
   echo "Targets:"
@@ -3342,13 +3368,14 @@ provision_selected_targets() {
       status=1
       if [[ "${result[$name]}" == "failed (OSR key apply)" ]]; then
         echo "                 run pct exec ${CT_ID} -- /usr/local/bin/manage-model-servers apply"
-      elif [[ ( "$name" == honcho || "$name" == rag-mcp || "$name" == memora || "$name" == mem0 || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${result[$name]}" == failed ]]; then
+      elif [[ ( "$name" == honcho || "$name" == rag-mcp || "$name" == memora || "$name" == mem0 || "$name" == agentic-memora || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode ) && "${result[$name]}" == failed ]]; then
         echo "                 see targets/${name}/README.md; if CT ${id} exists, resume on the Proxmox host with:"
         local rag_setting=""
-        if [[ "$name" != honcho && "$name" != rag-mcp && "$name" != memora && "$name" != mem0 ]]; then
+        if [[ "$name" != honcho && "$name" != rag-mcp && "$name" != memora && "$name" != mem0 && "$name" != agentic-memora ]]; then
           ! $RAG_READY || rag_setting=" RAG_CT_ID=$(target_setting rag-mcp CT_ID)"
           ! $MEMORA_READY || rag_setting+=" MEMORA_CT_ID=$(target_setting memora CT_ID)"
           ! $MEM0_READY || rag_setting+=" MEM0_CT_ID=$(target_setting mem0 CT_ID)"
+          ! $AGENTIC_MEMORA_READY || rag_setting+=" AGENTIC_MEMORA_CT_ID=$(target_setting agentic-memora CT_ID)"
         fi
         echo "                 CT_ID=${id} ROUTER_CT_ID=${CT_ID}${rag_setting} bash targets/${name}/provision-lxc.sh --reconfigure"
       else

@@ -3,7 +3,7 @@
 # image. .github/workflows/tests.yml is the same file, for GitHub Actions;
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
-# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream", "mem0-upstream" and "memora-service" jobs each fetch one pinned commit from
+# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream", "mem0-upstream", "agentic-memora-upstream" and "memora-service" jobs each fetch one pinned commit from
 # GitHub, and "mem0-upstream" and "rag-service" install PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
@@ -382,6 +382,31 @@ jobs:
         run: |
           python -m pip install --require-hashes --no-deps -r targets/mem0/requirements.lock
           python targets/mem0/test-pinned-upstream.py "$RUNNER_TEMP/mem0"
+
+  # The agentic-box/memora release the Agentic Memora target pins, for real,
+  # behind this target's launcher and gateway, with fake models. Needs GitHub
+  # and PyPI.
+  agentic-memora-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the pinned agentic-box/memora release
+        run: |
+          commit=$(sed -n 's/^memora_commit=//p' targets/agentic-memora/install-target.sh)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/agentic-memora"
+          git -C "$RUNNER_TEMP/agentic-memora" fetch -q --depth 1 https://github.com/agentic-box/memora.git "$commit"
+          git -C "$RUNNER_TEMP/agentic-memora" checkout -q FETCH_HEAD
+
+      - name: Pinned upstream check
+        run: |
+          python -m pip install --require-hashes --no-deps -r targets/agentic-memora/requirements.lock
+          python targets/agentic-memora/test-pinned-upstream.py "$RUNNER_TEMP/agentic-memora"
 
   # The RAG service (services/rag) against a real PostgreSQL 17 with pgvector,
   # the versions Debian 13 has, and the official MCP client. A job of its own:

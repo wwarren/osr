@@ -520,6 +520,23 @@ done
 assert_file_contains "Mem0's server is bound to loopback, by no setting" 'host="127.0.0.1"' "${ROOT}/targets/mem0/mem0-server.py"
 assert_file_contains "CI runs the pinned Mem0" 'targets/mem0/test-pinned-upstream.py' "${ROOT}/.gitea/workflows/tests.yml"
 
+describe agentic_memora_target
+am="${ROOT}/targets/agentic-memora"
+assert_ok "targets/agentic-memora/direct_dispatch.py is the same as targets/hermes/direct-dispatch.py" \
+  cmp -s "${am}/direct_dispatch.py" "${ROOT}/targets/hermes/direct-dispatch.py"
+for key in llama_ref llama_commit embedding_file embedding_file_url embedding_file_sha256; do
+  honcho_pin="$(sed -n "s/^${key}=//p" "${ROOT}/targets/honcho/install-target.sh" | sed 's/\${HONCHO_/${/')"
+  assert_eq "Agentic Memora has Honcho's ${key}" "$honcho_pin" "$(sed -n "s/^${key}=//p" "${am}/install-target.sh" | sed 's/\${AGENTIC_MEMORA_/${/')"
+done
+assert_ok "agentic-box/memora is pinned to a full commit" grep -qxE 'memora_commit=[0-9a-f]{40}' "${am}/install-target.sh"
+assert_ok "of a release" grep -qxE 'memora_ref=v[0-9.]+' "${am}/install-target.sh"
+assert_ok "its venv is built from a hash lock" grep -q -- '--require-hashes --no-deps' "${am}/install-target.sh"
+for name in $(grep -oE '^[A-Za-z0-9-]+' "${am}/requirements.in" | tr '[:upper:]' '[:lower:]'); do
+  assert_ok "the Agentic Memora lock has ${name}" grep -q "^${name}==" "${am}/requirements.lock"
+done
+assert_file_contains "its server is bound to loopback, by no setting" 'host="127.0.0.1"' "${am}/agentic-memora-server.py"
+assert_file_contains "CI runs the pinned agentic-box/memora" 'targets/agentic-memora/test-pinned-upstream.py' "${ROOT}/.gitea/workflows/tests.yml"
+
 describe litellm_venv
 req="${ROOT}/services/litellm-proxy/requirements.txt"
 assert_ok "requirements pin the [proxy] extra" grep -Eq '^litellm\[proxy\]==' "$req"
@@ -638,7 +655,7 @@ for name in $companions; do
   case $name in
     honcho) label='Honcho' ;; hermes) label='Hermes' ;; openclaw) label='OpenClaw' ;;
     deepseek-harness) label='DeepSeek Harness' ;; opencode) label='OpenCode' ;;
-    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; memora) label='Memora' ;; mem0) label='Mem0' ;; comfyui) label='ComfyUI' ;;
+    open-terminal) label='Open Terminal' ;; rag-mcp) label='RAG' ;; memora) label='Memora' ;; mem0) label='Mem0' ;; agentic-memora) label='Agentic Memora' ;; comfyui) label='ComfyUI' ;;
     *) label="(no installation guide name for ${name})" ;;
   esac
   assert_contains "installation guide lists ${name} among the admin-key companions" ", ${label}," "$listed"

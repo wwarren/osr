@@ -73,6 +73,7 @@ CATALOG = {
     ],
     "memora": [("memora", "http_2xx", 8095, "/health", True)],
     "mem0": [("mem0-gateway", "http_2xx", 8888, "/health", True)],
+    "agentic-memora": [("agentic-memora-gateway", "http_2xx", 8096, "/health", True)],
     "open-terminal": [("open-terminal", "http_alive", 8000, "/health", True)],
     # Agents: every endpoint is optional (each can be switched off).
     "hermes": [

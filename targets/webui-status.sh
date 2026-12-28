@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the RAG, Honcho and Mem0 connect-agent.sh: how Open WebUI, which is in the
+# Sourced by the RAG, Honcho, Mem0 and Agentic Memora connect-agent.sh: how Open WebUI, which is in the
 # router CT and is connected by those targets' provisioners, stands with the
-# RAG, Honcho or Mem0 CT. Only reads. pct must reach every node (tools/pct-cluster.sh).
+# RAG, Honcho, Mem0 or Agentic Memora CT. Only reads. pct must reach every node (tools/pct-cluster.sh).
 
 # webui_probe ROUTER_CT SERVER_ID: one line about SERVER_ID in Open WebUI's
 # saved tool connections, from its database: "none", or URL, enabled (yes, no),

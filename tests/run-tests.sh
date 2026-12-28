@@ -124,6 +124,11 @@ add_suite mem0-gateway              python "${ROOT}/targets/mem0/test-gateway.py
 add_suite mem0-proxy                python "${ROOT}/targets/mem0/test-proxy.py"                python3
 add_suite mem0-agent-connection     python "${ROOT}/targets/mem0/test-connect-agent.py"        python3
 add_suite mem0-connector            shell "${ROOT}/targets/mem0/test-connect-agent.sh"
+add_suite agentic-memora-integration python "${ROOT}/targets/agentic-memora/test-integrate.py" python3
+add_suite agentic-memora-gateway    python "${ROOT}/targets/agentic-memora/test-gateway.py"    python3
+add_suite agentic-memora-proxy      python "${ROOT}/targets/agentic-memora/test-proxy.py"      python3
+add_suite agentic-memora-agent-connection python "${ROOT}/targets/agentic-memora/test-connect-agent.py" python3
+add_suite agentic-memora-connector  shell "${ROOT}/targets/agentic-memora/test-connect-agent.sh"
 # The RAG service against a real PostgreSQL with pgvector. It needs system
 # packages the other suites do not, so it is registered only when RAG_PYTHON
 # names its venv; CI runs it in a job of its own (rag-service).

@@ -18,8 +18,8 @@ Harness agent frameworks, Open Terminal and ComfyUI. Standalone MQTT and hcom to
 targets coordinate the agent CTs, with optional Mattermost handoffs (§17.7), and a
 standalone monitoring target watches all of them (§17.10).
 The optional [RAG MCP target](RAG_ARCHITECTURE.md) adds document retrieval for
-Open WebUI and the agents (§17.11), and the optional Memora and Mem0 targets a
-memory of facts (§17.12, §17.13). [Agent memory](AGENT_MEMORY.md) compares them
+Open WebUI and the agents (§17.11), and the optional Memora, Mem0 and Agentic
+Memora targets a memory of facts or notes (§17.12–§17.14). [Agent memory](AGENT_MEMORY.md) compares them
 with Honcho.
 
 GPU workloads stay out of the router CT, configuration lives in a Gitea
@@ -631,6 +631,7 @@ service account before its venv is built.
 | 8090 / 8091 / 8092, 8766, 5432 | RAG REST API / MCP gateway / MCP server, embeddings, PostgreSQL | In its CT / in its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys) → gateway → MCP server; administrators (`RAG_ADMIN_CIDRS`) → API; source-restricted firewall. The url connector reads public hosts only |
 | 8095 / 8765, 8766 | Memora service (MCP, REST) / chat proxy, embeddings | In its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys; a memory per Open WebUI user) → Memora; its proxy → router inventory and model servers; source-restricted firewall |
 | 8888 / 8010, 8765, 8766, 5432 | Mem0 gateway (MCP and REST) / Mem0 server, chat proxy, embeddings, PostgreSQL | In its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys; a memory per Open WebUI user and per agent) → gateway → Mem0; source-restricted firewall |
+| 8096 / 8010, 8765, 8766 | Agentic Memora gateway (MCP and REST) / agentic-box/memora server, chat proxy, embeddings | In its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys; a database per Open WebUI user and per agent) → gateway → server; its proxy → router inventory and model servers; source-restricted firewall |
 | 8188 | ComfyUI | `0.0.0.0` in its CT | Router → ComfyUI (`/prompt`, `/history`, `/view`); Open WebUI → ComfyUI (HTTP and WebSocket) only with its direct ComfyUI engine |
 | 3001 | FreeLLMAPI dashboard and API | `0.0.0.0` in its CT | Router and `FREELLMAPI_ACCESS_CIDR` → FreeLLMAPI; FreeLLMAPI → cloud providers (outbound HTTPS) |
 | 3000 / 8065 | Gitea / Mattermost | CT addresses | Configuration repository / alerts and handoffs |
@@ -644,20 +645,20 @@ firewall sets the input policy to drop). Target CTs are created with
 `firewall=1`. Open Terminal admits the router and each connected agent CT (one
 `# osr-open-terminal-client <agent>-<ct>` rule each, kept by the agent's
 provisioner); Hermes, OpenClaw and ComfyUI admit only the router's address (ComfyUI also `UI_ALLOW_CIDR`; Hermes's web UI on 9119 and
-OpenClaw's Control UI anyone); Honcho admits the router and selected agents, as do Memora and Mem0; RAG
+OpenClaw's Control UI anyone); Honcho admits the router and selected agents, as do Memora, Mem0 and Agentic Memora; RAG
 the same, and administrators to its API;
 DeepSeek Harness `DSH_ACCESS_CIDR` and OpenCode `OPENCODE_ACCESS_CIDR` (and
 each the router to its chat endpoint); FreeLLMAPI the router and
 `FREELLMAPI_ACCESS_CIDR` to its one port; model
 targets leave rules to the operator. Hermes, OpenClaw and OpenCode also restrict egress by default to the router API, the
 registered model servers, Honcho and Open Terminal when set, DNS and internet
-HTTP(S) (§17.1, §17.4, §17.8). Honcho, Memora, Mem0 and
+HTTP(S) (§17.1, §17.4, §17.8). Honcho, Memora, Mem0, Agentic Memora and
 DeepSeek Harness keep one tagged rule each in the router CT's firewall file so
 they can reach its API. hcom adds owned outbound rules to the broker (and, for
 an observer, Mattermost) before an agent's private-address drops. The MQTT
 target installs its own inbound allowlist, effective only with the host or
 datacenter firewall enabled. Provisioners that rewrite an existing firewall
-file (Hermes, OpenClaw, OpenCode, Honcho, RAG, Memora, Mem0, DeepSeek Harness, hcom, MQTT, and the agents'
+file (Hermes, OpenClaw, OpenCode, Honcho, RAG, Memora, Mem0, Agentic Memora, DeepSeek Harness, hcom, MQTT, and the agents'
 rule in the Open Terminal CT's file) go through
 `targets/pve-firewall-swap.pl`, under the CT's lock and only if the file is
 unchanged. No agent coordination API is added to the router.
@@ -694,6 +695,7 @@ unchanged. No agent coordination API is added to the router.
 | RAG keys | `/etc/osr-rag/` in the RAG CT: `admin-api-key`, `openwebui-key`, `secrets.env` (gateway to MCP server) and `embedding.secrets.env` (0600 root); `clients.json` (hashes, 0640 root:osr-rag-keys); the Open WebUI connection; each agent's own CT | No database password (peer authentication); `--rotate-keys`; `rag-clients` issues and revokes the agents' |
 | Memora keys | `/etc/osr-memora/` in the Memora CT: `openwebui-key` (0600 root), `clients.json` (hashes, 0640 root:osr-memora), `router-api-key` and `backend-keys` (0640 root:osr-memora-proxy); the Open WebUI connection; each agent's own CT | The memory service cannot read the router's and model servers' keys; `--rotate-keys`; `memora-clients` issues and revokes the agents' |
 | Mem0 keys | `/etc/mem0-target/` in the Mem0 CT: `admin-api-key`, `openwebui-key`, `db-password`, `jwt-secret`, `mem0.env`, `gateway.env` (0600 root); `clients.json` (hashes, 0640 root:mem0-gateway); the Open WebUI connection; each agent's own CT | Mem0's administrator key never leaves the CT; `--rotate-keys` replaces it and Open WebUI's; `mem0-clients` issues and revokes the agents' |
+| Agentic Memora keys | `/etc/agentic-memora-target/` in the Agentic Memora CT: `server-key` (gateway to server), `openwebui-key`, `server.env`, `gateway.env` (0600 root); `clients.json` (hashes, 0640 root:agentic-memora-gateway); `router-api-key` and `backend-keys` (0640 root:agentic-memora-proxy); the Open WebUI connection; each agent's own CT | The memory server cannot read the router's and model servers' keys; `--rotate-keys` replaces the internal key and Open WebUI's; `agentic-memora-clients` issues and revokes the agents' |
 | Router key in the DeepSeek Harness CT | `/etc/deepseek-harness/service.env` (root-only), service environment | Readable by the agent's tools (§17.6) |
 | DeepSeek Harness chat endpoint key | `/etc/deepseek-harness/api-key` (0600), `/etc/deepseek-harness/api.env` (root-only, read by systemd); Open WebUI connection | Generated once in the CT and kept while the endpoint is off; the endpoint runs as `deepseek-harness-api`, which the agent's account cannot read |
 | OpenCode server password | `/etc/opencode-target/password` (0600), `/etc/opencode-target/opencode.env` (root-only, read by systemd; `OPENCODE_PASSWORD`) | Web UI login as `opencode`; in the server environment, so the agent's shell tool can read it |
@@ -727,7 +729,8 @@ unchanged. No agent coordination API is added to the router.
 | A model in an Open WebUI chat can save text to its user's RAG collection | It only adds, only there: no replace, delete or other collection; the tool's description limits it to what the user asks (§17.11) |
 | Open WebUI's one Memora key can assert any user's ID; text a model saves can mislead later chats | The key stays server-side in Open WebUI; memories are per user or agent and shown as notes, not instructions; `memora_forget`, `memora-clients forget` (§17.12) |
 | Open WebUI's one Mem0 key can assert any user's ID | The key stays server-side in Open WebUI; `MEM0_WEBUI_ACCESS=keep` limits the tools to admins and those granted (§17.13) |
-| A model that obeys text hidden in a page can store, change or delete memories of its own user or agent | The gateway confines each client to its own scope; deleting everything needs an explicit confirmation argument; the tools can be switched off per chat (§17.13) |
+| Open WebUI's one Agentic Memora key can assert any user's ID | The key stays server-side in Open WebUI; `AGENTIC_MEMORA_WEBUI_ACCESS=keep` limits the tools to admins and those granted (§17.14) |
+| A model that obeys text hidden in a page can store, change or delete memories of its own user or agent | The gateway confines each client to its own scope; deleting everything needs an explicit confirmation argument in Mem0 and is not offered by Agentic Memora; the tools can be switched off per chat (§17.13, §17.14) |
 | MQTT on 1883 authenticates without TLS | Trusted segment and source allowlist; `mqtts://` for untrusted networks; hcom encrypts payloads |
 | Any holder of a group's key can send hcom remote requests to every peer | Key owned by `osr-hcom`; agents use a send-only socket that stamps the sender; one group per trusted set; native Hermes mode opts in |
 | Agent memory plugins may capture bus content the agent reads | Separate stores, no bus-to-memory archive; absolute exclusion needs plugin capture-policy changes |
@@ -1431,6 +1434,33 @@ in the router's Open WebUI, for all users on a new install (`MEM0_WEBUI_ACCESS`)
 database and rolls back everything unless a memory can be stored, found and
 deleted. The monitoring target probes the gateway.
 
+### 17.14 Agentic Memora memory (`targets/agentic-memora/`)
+
+[Agentic Memora](targets/agentic-memora/README.md) is an optional companion
+outside the chat request path: the pinned release of
+[agentic-box/memora](https://github.com/agentic-box/memora), which is unrelated
+to the Microsoft Memora of §17.12. It keeps linked notes, to-dos, issues and
+documents in a CPU-only Debian 13 CT. Embeddings and the chat proxy are as for
+Mem0; the proxy asks for a 16384-token window.
+
+Upstream serves a fixed list of databases to whoever reaches its port. The
+launcher (`agentic-memora-server.py`) builds the same MCP server on loopback,
+without sessions, for the gateway only, with 18 of its tools and one SQLite
+file per scope, made on first use. It replaces upstream's reading of image files
+named in metadata, which could copy another scope's database into a memory, and
+keeps memory texts out of the log.
+
+Only the gateway (8096) is reachable from outside. It offers those tools over MCP
+and REST, checks each client's key, and picks the database: one fixed scope per
+agent, one per Open WebUI user derived from `X-User-Id`. No tool argument names a
+database. The health check has a scope of its own, which no client can be given.
+
+The OSR installer offers it as `agentic-memora`; the agent provisioners take
+`AGENTIC_MEMORA_CT_ID`, and `connect-agent.sh`, Open WebUI registration
+(`AGENTIC_MEMORA_WEBUI_ACCESS`) and monitoring work as for Mem0. `--reconfigure`
+builds the new release beside the running one, copies the databases and rolls
+back everything unless a memory can be stored, found and deleted.
+
 ## 18. Verification and CI
 
 * `tests/run-tests.sh` runs every shell and pytest suite and every
@@ -1439,7 +1469,7 @@ deleted. The monitoring target probes the gateway.
   end-to-end cases need root (or `unshare -r`) and skip otherwise; the result
   lists skips, and `--strict` (or `CI=true`) fails on any.
 * `tests/test-repo.sh` checks repository invariants: unit hardening, no secrets
-  in `env/`, UTF-8, embedded copies in sync, Honcho's and Mem0's copies of the
+  in `env/`, UTF-8, embedded copies in sync, Honcho's, Mem0's and Agentic Memora's copies of the
   Hermes dispatcher, Maya's update switch, pinned weights and commits (Xolotl, Avalon,
   Kindi, Colibri, PolyStrata, Magnitude), LiteLLM locks and the upgrade contract.
 * `.gitea/workflows/tests.yml` runs the suites with `--strict` (its job
@@ -1449,7 +1479,7 @@ deleted. The monitoring target probes the gateway.
   `.github/workflows/tests.yml` is an identical copy for GitHub Actions, where
   the suites run through `sudo`. The `strata-upstream`,
   `maya-upstream`, `xolotl-upstream`, `avalon-upstream`, `kindi-upstream`, `colibri-upstream`, `polystrata-upstream`, `magnitude-upstream`,
-  `freellmapi-upstream`, `honcho-upstream`, `mem0-upstream` and `memora-service` jobs each fetch one pinned upstream, kept separate so a
+  `freellmapi-upstream`, `honcho-upstream`, `mem0-upstream`, `agentic-memora-upstream` and `memora-service` jobs each fetch one pinned upstream, kept separate so a
   GitHub outage cannot hide the main results. The `rag-service` job runs
   `tests/rag` against PostgreSQL 17 with pgvector and the official MCP client.
 * `tests/test-upgrade-all.sh` keeps `upgrade-all.sh`'s deploy file lists equal
