@@ -103,7 +103,8 @@ and DeepSeek Harness through MCP tools.
 ## Who sees what
 
 - **Each agent has its own key** and, in the memory targets, a memory of its own.
-  In RAG it reads only the collections granted to it.
+  In RAG it reads only the collections granted to it, and adds documents to the
+  shared one with a second key (`RAG_AGENT_UPLOAD=false`: none).
 - **Open WebUI holds one key per target** and names the signed-in user with each
   request. Whoever has that key can name any user, so it must stay in Open WebUI.
 - **An administrator of the CT can read everything** in it.

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run inside an agent CT by connect-agent.sh.
 
-  KIND URL CLIENT   add the RAG MCP server, after the key has been installed
-  remove KIND       take it out again
+  KIND URL CLIENT      add the RAG MCP server, after the key has been installed
+  upload KIND API_URL  give the agent its key for adding documents over REST
+  remove-upload KIND   take that key away
+  remove KIND          take out both
 """
 
 import contextlib
@@ -15,6 +17,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+
+UPLOAD_HEADER = ".osr-rag-upload-auth"
 
 
 def replace(path, content):
@@ -106,7 +110,52 @@ def unset(user, home, binary, name):
         print(f"Could not remove {name} from {user}'s config; delete it there by hand.", file=sys.stderr)
 
 
+def upload_header(kind, key):
+    """KEY as a header file for curl -H @FILE in the agent's home, readable by
+    the agent alone; removed when KEY is None. The agents' accounts are named
+    after their kind."""
+    import pwd      # not on the machine of someone who runs the tests on Windows
+    try:
+        account = pwd.getpwnam(kind)
+    except KeyError:
+        if key is None:
+            return None
+        raise
+    path = pathlib.Path(account.pw_dir, UPLOAD_HEADER)
+    if key is None:
+        path.unlink(missing_ok=True)
+        return path
+    # Replaced, not written through: the agent owns the directory.
+    fd, temp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("Authorization: Bearer " + key + "\n")
+            os.fchown(stream.fileno(), account.pw_uid, account.pw_gid)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    return path
+
+
+def writable(answer):
+    return [c["collection_id"] for c in answer.get("collections", []) if c.get("permission") in ("write", "admin")]
+
+
+def upload(kind, url):
+    key = read_key("/etc/osr-rag-client/upload-key")
+    collections = writable(ask(url + "/v1/collections", key))
+    path = upload_header(kind, key)
+    if collections:
+        print(f"{kind}: may add documents to {', '.join(collections)} with the key in {path}")
+    else:
+        # An administrator may have withdrawn the grant: say so, do not undo it.
+        print(f"Warning: the upload key in {path} may write to no collection; in the RAG CT: "
+              "rag-clients grant NAME-upload COLLECTION write", file=sys.stderr)
+
+
 def remove(kind):
+    upload_header(kind, None)
     env_files = {"hermes": "/home/hermes/.hermes/.env", "openclaw": "/home/openclaw/.openclaw/.env",
                  "opencode": "/etc/opencode-target/opencode.env", "deepseek-harness": "/etc/deepseek-harness/service.env"}
     env = env_files[kind]
@@ -134,10 +183,15 @@ def remove(kind):
     subprocess.run(["systemctl", "try-restart", unit], check=True)
 
 
-def whoami(url, key, patience=60):
-    """The gateway's idea of KEY. Proxmox applies new firewall rules a few
-    seconds after they are written, so an unreachable gateway is tried again."""
-    request = urllib.request.Request(url + "/osr/v1/whoami", headers={"Authorization": "Bearer " + key})
+def whoami(url, key):
+    """The gateway's idea of KEY."""
+    return ask(url + "/osr/v1/whoami", key)
+
+
+def ask(url, key, patience=60):
+    """URL's answer to KEY. Proxmox applies new firewall rules a few seconds
+    after they are written, so an unreachable service is tried again."""
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + patience
     while True:
@@ -186,14 +240,26 @@ def configure(kind, url, key):
     subprocess.run(["systemctl", "try-restart", unit], check=True)
 
 
+def read_key(path):
+    key = pathlib.Path(path).read_text(encoding="utf-8").strip()
+    if not key or any(c.isspace() for c in key):
+        raise ValueError(f"the agent's RAG key in {path} is missing or invalid")
+    return key
+
+
 def main():
     if sys.argv[1] == "remove":
         remove(sys.argv[2])
         return
+    if sys.argv[1] == "remove-upload":
+        upload_header(sys.argv[2], None)
+        pathlib.Path("/etc/osr-rag-client/upload-key").unlink(missing_ok=True)
+        return
+    if sys.argv[1] == "upload":
+        upload(*sys.argv[2:])
+        return
     kind, url, client = sys.argv[1:]
-    key = pathlib.Path("/etc/osr-rag-client/key").read_text(encoding="utf-8").strip()
-    if not key or any(c.isspace() for c in key):
-        raise ValueError("the agent RAG key is missing or invalid")
+    key = read_key("/etc/osr-rag-client/key")
     who = whoami(url, key)
     if who.get("client") != client or who.get("per_user") is not False:
         raise ValueError("the RAG gateway did not identify this agent's fixed client")

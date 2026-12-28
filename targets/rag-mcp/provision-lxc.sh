@@ -8,7 +8,8 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # RAG firewall helpers
 # rag_rules ROUTER_IP ADMIN_CIDRS CLIENT_IPS: the CT's inbound rules. The router
 # (Open WebUI and checks) reaches the REST API and the MCP gateway, an agent the
-# gateway only, an administrator's network the API only.
+# gateway only, an administrator's network the API only. connect-agent.sh adds
+# the REST API for an agent with an upload key (# osr-rag-upload).
 rag_rules() {
   local router=$1 source
   printf 'IN ACCEPT -source %s/32 -p tcp -dport 8090 -log nolog # osr-rag-router\n' "$router"
@@ -21,13 +22,15 @@ rag_fw_sources() {
   awk -v tag="# $2" 'substr($0, length($0) - length(tag) + 1) == tag { sub(/\/32$/, "", $4); print $4 }' "$1" | sort -u | paste -sd' ' -
 }
 # rag_fw_update FILE RULES STAGE VMID PVE_ETC SWAP: FILE's owned rules replaced
-# by RULES, every other line kept, through the shared locked swap. 0: done or
+# by RULES, every other line kept, through the shared locked swap. An agent's
+# upload rule (connect-agent.sh) stays while RULES admit that agent. 0: done or
 # unchanged; 1: FILE changed meanwhile; 2: the copy or the write failed.
 rag_fw_update() {
   local file=$1 rules=$2 stage=$3 vmid=$4 pve_etc=$5 swap=$6
   cp -- "$file" "$stage/firewall.seen" || return 2
   awk -v rules="$rules" '
     $0 == "[RULES]" && !seen { print; print rules; seen=1; next }
+    / # osr-rag-upload$/ { if (index(rules, "-source " $4 " -p tcp -dport 8091 -log nolog # osr-rag-client")) print; next }
     $0 !~ / # osr-rag-(router|admin|client)$/ { print }
     END { if (!seen) { print ""; print "[RULES]"; print rules } }
   ' "$stage/firewall.seen" > "$stage/firewall.new" || return 2

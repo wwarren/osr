@@ -4,7 +4,8 @@ Searches your documents from Open WebUI and the agent CTs. It keeps an index of
 uploaded files, Git/Gitea repositories, a directory and web pages in its own
 CPU-only Debian 13 CT, and offers it as a REST API and as MCP tools. The tools
 only read, except that a signed-in Open WebUI user can save text and attached
-files to their own collection.
+files to their own collection. An agent adds documents through the REST API,
+with [a second key](#documents-added-by-an-agent).
 It is outside the chat path: when it is down, chat goes on without it.
 
 Choose RAG for a knowledge base of documents, not for remembering conversations.
@@ -33,7 +34,7 @@ grant for. `--help` lists every setting.
 
 | Port | What | Admitted by the CT firewall |
 |---|---|---|
-| 8090 | REST API | The router and `RAG_ADMIN_CIDRS` |
+| 8090 | REST API | The router, `RAG_ADMIN_CIDRS` and agent CTs with an upload key |
 | 8091 | Gateway: MCP at `/mcp`, users' own files | The router and `RAG_CLIENT_IPS` (agent CTs) |
 | 8092, 8766, 5432 | MCP server, embedding model, PostgreSQL | Loopback only |
 
@@ -57,6 +58,9 @@ provisioner says so when it is off.
 
 - Every agent has its own key and principal. It reads only collections granted
   to it. The CT stores only hashes of the keys.
+- Every agent also gets an upload key, a separate client named
+  `<agent>-<CT>-upload` that may write to the first collection. The MCP gateway
+  refuses it, and the REST API refuses the agent's MCP key.
 - Open WebUI holds one transport key, but sends its signed-in user's ID with
   each request. The gateway derives a separate principal and private collection
   for each user. MCP sessions are bound to that user. The transport key must
@@ -248,6 +252,43 @@ adds the egress rule to the agent CT and the admission to the RAG CT, sets the
 agent's MCP server, checks `/osr/v1/whoami` and restarts the agent. A later run
 keeps the key and whatever it has been granted. The key lives in the agent CT's
 `/etc/osr-rag-client/key` and environment file, not in its MCP configuration.
+
+### Documents added by an agent
+
+Connecting also issues the agent's upload key, opens port 8090 between the two
+CTs and checks that the API accepts the key. The key is in `.osr-rag-upload-auth`
+in the home directory of the agent's account, as a header file only that account
+can read. An agent connected by an earlier release gets its key at the next
+`--reconfigure` of the agent, so also from `tools/upgrade-all.sh`, or from
+`connect-agent.sh`, which lists it as unable to add documents.
+
+| Agent | Header file |
+|---|---|
+| Hermes, OpenClaw, OpenCode | `/home/<agent>/.osr-rag-upload-auth` |
+| DeepSeek Harness | `/var/lib/deepseek-harness/.osr-rag-upload-auth` |
+
+The agent is not told about it: ask it to add a file and give it the command.
+
+```bash
+curl -sS -H @$HOME/.osr-rag-upload-auth --data-binary @guide.md \
+  "http://<RAG IP>:8090/v1/documents?collection_id=shared&filename=guide.md&source_uri=upload://hermes/guide.md"
+curl -sS -H @$HOME/.osr-rag-upload-auth "http://<RAG IP>:8090/v1/jobs/<job_id>"
+```
+
+A `source_uri` of its own keeps a common file name from replacing another
+document. The key can also replace and delete documents of the collection, which
+every Open WebUI user may read, and an agent may be talked into using it by text
+it reads. To limit that:
+
+```bash
+RAG_AGENT_UPLOAD=false bash targets/rag-mcp/connect-agent.sh <rag CT> hermes <agent CT>   # search only
+rag-clients grant hermes-282-upload tool-docs write      # in the RAG CT: another collection
+rag-clients ungrant hermes-282-upload shared             # instead of the first
+```
+
+`RAG_AGENT_UPLOAD=false` revokes the key and is recorded in the agent CT, so
+upgrades keep it; `true` undoes it. The agent provisioners take it too. Grants
+changed by hand are kept. `rag-clients list` shows them all.
 
 ## Upgrade, keys and settings
 

@@ -65,7 +65,9 @@ is not given keep the values the CT recorded on its last run.
 (after reinstalling Open WebUI, say) and changes nothing else.
 
 RAG_CT_ID=<id> lets the agent search the RAG CT on this host (targets/rag-mcp),
-with a key of its own. A reconfigure keeps it; RAG_CT_ID=none disconnects.
+with a key of its own, and add documents to its shared collection with another
+(RAG_AGENT_UPLOAD=false: search only). A reconfigure keeps both;
+RAG_CT_ID=none disconnects.
 MEMORA_CT_ID=<id> does the same with a Memora CT (targets/memora), for a
 long-term memory of the agent's own.
 MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with

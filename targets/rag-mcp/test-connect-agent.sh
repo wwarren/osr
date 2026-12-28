@@ -26,7 +26,7 @@ guest=$FAKE/ct$ct
 mkdir -p "$guest"
 if [[ $verb == push ]]; then
   printf 'push %s %s\n' "$ct" "$2" >> "$FAKE_LOG"
-  [[ $2 != /etc/osr-rag-client/key ]] || cp "$1" "$guest/osr-rag-client/key"
+  [[ $2 != /etc/osr-rag-client/*key ]] || cp "$1" "$guest/osr-rag-client/${2##*/}"
   exit 0
 fi
 shift                                   # --
@@ -41,7 +41,7 @@ case "$*" in
     "${args[@]}" ;;
   '/usr/local/sbin/rag-clients has '*) [[ -f $FAKE/rag/$3 && $(cat "$FAKE/rag/$3") == "$4" ]] ;;
   '/usr/local/sbin/rag-clients issue '*)
-    echo "issue $3" >> "$FAKE_LOG"
+    echo "issue ${*:3}" >> "$FAKE_LOG"
     key=key-$3-$(wc -l < "$FAKE_LOG" | tr -d ' ')
     printf '%s' "$key" | sha256sum | cut -d' ' -f1 > "$FAKE/rag/$3"
     echo "$key" ;;
@@ -90,6 +90,13 @@ assert_file_contains "the agent may reach the gateway" 'OUT ACCEPT -dest 192.0.2
 assert_file_contains "its other rules stay" '# keep-me' "$agent_fw"
 assert_file_contains "and the RAG CT admits it" 'IN ACCEPT -source 192.0.2.82/32 -p tcp -dport 8091 -log nolog # osr-rag-client' "$rag_fw"
 assert_eq "the RAG CT is recorded" 280 "$(cat "$FAKE/ct281/osr-rag-client/rag-ct")"
+assert_contains "it gets a second key, for the REST API alone" "issue hermes-281-upload --surface api" "$(logged)"
+assert_contains "that may write to the shared collection" "grant hermes-281-upload shared write --if-none" "$(logged)"
+assert_not_contains "the key of its MCP tools may not" "grant hermes-281 shared write" "$(logged)"
+assert_fail "the two keys differ" cmp -s "$FAKE/ct281/osr-rag-client/key" "$FAKE/ct281/osr-rag-client/upload-key"
+assert_contains "the agent's account gets it" "guest 281 upload hermes http://192.0.2.88:8090" "$(logged)"
+assert_file_contains "the agent may reach the REST API" 'OUT ACCEPT -dest 192.0.2.88/32 -p tcp -dport 8090 -log nolog # osr-rag-upload' "$agent_fw"
+assert_file_contains "which admits it" 'IN ACCEPT -source 192.0.2.82/32 -p tcp -dport 8090 -log nolog # osr-rag-upload' "$rag_fw"
 
 describe again
 cp "$rag_fw" "$tmp/rag.before"; cp "$agent_fw" "$tmp/agent.before"
@@ -100,11 +107,43 @@ assert_not_contains "and whatever the key may reach" "grant " "$(logged)"
 assert_ok "and leaves both firewalls as they are" cmp -s "$tmp/rag.before" "$rag_fw"
 assert_ok "both" cmp -s "$tmp/agent.before" "$agent_fw"
 
+describe upload-key
+# An agent connected before there were upload keys, as an upgrade finds it.
+rm "$FAKE/ct281/osr-rag-client/upload-key" "$FAKE/ct281/osr-rag-client/upload" "$FAKE/rag/hermes-281-upload"
+sed -i '/# osr-rag-upload$/d' "$agent_fw" "$rag_fw"
+cp "$FAKE/ct281/osr-rag-client/key" "$tmp/key.before"
+: > "$FAKE_LOG"
+assert_ok "an upgrade" connect 280 hermes 281
+assert_eq "issues only the missing key" "issue hermes-281-upload --surface api" "$(grep '^issue' "$FAKE_LOG")"
+assert_ok "keeps the other" cmp -s "$tmp/key.before" "$FAKE/ct281/osr-rag-client/key"
+assert_file_contains "and opens the REST API" '# osr-rag-upload' "$rag_fw"
+echo lost > "$FAKE/rag/hermes-281-upload"
+: > "$FAKE_LOG"
+assert_ok "an upload key the RAG CT does not accept" connect 280 hermes 281
+assert_contains "is replaced" "issue hermes-281-upload" "$(logged)"
+: > "$FAKE_LOG"
+out=$(RAG_AGENT_UPLOAD=false bash "$here/connect-agent.sh" 280 hermes 281 2>&1); status=$?
+assert_eq "RAG_AGENT_UPLOAD=false succeeds" 0 "$status"
+assert_contains "revokes the upload key" "revoke hermes-281-upload --missing-ok" "$(logged)"
+assert_not_contains "and that key alone" "revoke hermes-281 " "$(logged)"
+assert_contains "takes it from the agent" "guest 281 remove-upload hermes" "$(logged)"
+assert_fail "closes the REST API in the agent's firewall" grep -q osr-rag-upload "$agent_fw"
+assert_fail "and in the RAG CT's" grep -q osr-rag-upload "$rag_fw"
+assert_file_contains "searching goes on" '# osr-rag-client' "$rag_fw"
+: > "$FAKE_LOG"
+assert_ok "the next upgrade" connect 280 hermes 281
+assert_not_contains "remembers the choice" "issue " "$(logged)"
+out=$(RAG_AGENT_UPLOAD=true bash "$here/connect-agent.sh" 280 hermes 281 2>&1)
+assert_contains "true gives a key again" "issue hermes-281-upload" "$(logged)"
+assert_status "another value is refused" 2 env RAG_AGENT_UPLOAD=yes bash "$here/connect-agent.sh" 280 hermes 281
+
 describe moved
 echo 192.0.2.83 > "$FAKE/agent-ip"
 assert_ok "a new agent address" connect 280 hermes 281
 assert_eq "replaces the old rule" 1 "$(count '# osr-rag-client' "$rag_fw")"
 assert_file_contains "with the new one" '-source 192.0.2.83/32' "$rag_fw"
+assert_eq "for the REST API too" 1 "$(count '-source 192.0.2.83/32 -p tcp -dport 8090 -log nolog # osr-rag-upload' "$rag_fw")"
+assert_not_contains "nothing is left of the old address" 192.0.2.82 "$(cat "$rag_fw")"
 
 describe disconnect
 : > "$FAKE_LOG"
@@ -123,9 +162,11 @@ rm -f "$FAKE/revoke-fails"
 : > "$FAKE_LOG"
 assert_ok "an agent is disconnected" connect --disconnect 280 hermes 281
 assert_contains "its key is revoked" "revoke hermes-281 --missing-ok" "$(logged)"
+assert_contains "and its upload key" "revoke hermes-281-upload --missing-ok" "$(logged)"
 assert_contains "its configuration removed" "guest 281 remove hermes" "$(logged)"
 assert_fail "no egress rule is left" grep -q osr-rag-mcp "$agent_fw"
 assert_fail "nor an admission" grep -q osr-rag-client "$rag_fw"
+assert_fail "nor one to the REST API" grep -q osr-rag-upload "$agent_fw" "$rag_fw"
 assert_file_contains "the router stays admitted" '# osr-rag-router' "$rag_fw"
 assert_ok "and the key is gone from the agent" test ! -e "$FAKE/ct281/osr-rag-client"
 
@@ -183,6 +224,12 @@ assert_ok "--all needs no terminal" connect --all
 assert_contains "a key the RAG CT lost is noticed" 'the RAG CT does not know its key' "$out"
 assert_contains "and replaced" 'issue hermes-281' "$(logged)"
 assert_not_contains "connected agents are not touched" 282 "$(logged)"
+rm "$FAKE/rag/hermes-281-upload"
+connect || true
+assert_contains "an agent without an upload key is named" 'connected, but it cannot add documents' "$out"
+: > "$FAKE_LOG"
+assert_ok "and offered again" connect --all
+assert_eq "for that key" "issue hermes-281-upload --surface api" "$(grep '^issue' "$FAKE_LOG")"
 echo 299 > "$FAKE/ct281/osr-rag-client/rag-ct"
 assert_ok "an agent of a RAG CT that is gone" connect --all
 assert_contains "is named" 'its RAG CT 299 is gone' "$out"
@@ -318,6 +365,7 @@ assert_contains "only plans" "connector --dry-run 280 hermes 281" "$(logged)"
 assert_fail "a CT that is not a RAG CT is refused before anything" run_lib create 0 RAG_CT_ID=299
 assert_fail "so is the agent itself" run_lib create 0 RAG_CT_ID=281
 assert_fail "and a non-number" run_lib create 0 RAG_CT_ID=rag
+assert_fail "and RAG_AGENT_UPLOAD=yes" run_lib create 0 RAG_CT_ID=280 RAG_AGENT_UPLOAD=yes
 rm -rf "$FAKE/ct281/osr-rag-client"
 assert_ok "an interactive create offers the RAG CT on the host" run_lib create 0 PVE_INTERACTIVE=true <<< ''
 assert_contains "and Enter takes it" "connector 280 hermes 281" "$(logged)"

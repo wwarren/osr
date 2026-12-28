@@ -44,7 +44,7 @@ transactional publication. A dedicated embedding endpoint uses
 
 | Port | Listener | Admitted callers |
 |---|---|---|
-| 8090 | REST API in RAG CT | Router or administrator network addresses; admin authentication for mutations |
+| 8090 | REST API in RAG CT | Router or administrator network addresses, and agent CTs with an upload key; write permission on the collection for documents, admin authentication for other mutations |
 | 8091 | MCP gateway in RAG CT | Router and explicitly selected agent CTs, each with its own client key |
 | 8092 | MCP server on `127.0.0.1` | Gateway only |
 | 5432 | PostgreSQL on `127.0.0.1` | RAG processes only |
@@ -56,7 +56,9 @@ its MCP integration. Open WebUI sends `X-User-Id: {{USER_ID}}` with its transpor
 key. The gateway validates the ID, derives an opaque principal, and binds MCP
 sessions to it. The key must remain server-side in Open WebUI: its holder can
 assert another user ID. Each user gets a private collection; shared collections
-use the `openwebui-users` group. Agents keep dedicated keys and principals.
+use the `openwebui-users` group. Agents keep dedicated keys and principals: one
+that only reads, for MCP, and one for the REST API that may write to the first
+collection (`RAG_AGENT_UPLOAD=false` leaves it out).
 
 ## Canonical document metadata
 
@@ -321,6 +323,6 @@ still open.
 | Deletion | A document deleted through the API stays deleted when its source is synchronized; uploading it again restores it |
 | Open WebUI | One transport key, a derived principal and private collection per user; a new install gives every user the tools (`RAG_WEBUI_ACCESS=keep`: admin-only) |
 | User documents | The collection is made on the first call that needs it, including an administrator's upload; its owner may write it. `rag-clients user-revoke`, `user-restore` and `user-remove` manage a user |
-| Agent setup | Each agent provisioner takes `RAG_CT_ID` (the OSR installer sets it) and runs `targets/rag-mcp/connect-agent.sh`: an own key, a shared collection grant and both firewall rules. Run without arguments, that script finds the RAG CT and the agent CTs in the whole cluster and asks which to connect; a first install ends with it |
+| Agent setup | Each agent provisioner takes `RAG_CT_ID` (the OSR installer sets it) and runs `targets/rag-mcp/connect-agent.sh`: an own key, a shared collection grant and both firewall rules, and the same for an upload key on the REST API. Run without arguments, that script finds the RAG CT and the agent CTs in the whole cluster and asks which to connect; a first install ends with it |
 | Files from chat | An Open WebUI Action (`targets/rag-mcp/webui-save-action.py`) and two gateway routes; it uses Open WebUI's internal models, written for the pinned 0.14.3 |
 | Not built | Reranking, re-embedding into another model, ODF and legacy `.doc` readers, OCR and per-user quotas |

@@ -69,6 +69,10 @@ cp "$tmp/fw" "$live"
 assert_ok "the owned rules are replaced" rag_fw_update "$live" "$(rag_rules 192.0.2.81 '' '')" "$tmp/stage" 288 "$tmp/pve" "$swap"
 assert_eq "by the new ones alone" 2 "$(grep -c '# osr-rag-' "$live")"
 assert_contains "other rules stay" 'osr-monitoring-probe' "$(cat "$live")"
+upload_rule() { printf 'IN ACCEPT -source %s/32 -p tcp -dport 8090 -log nolog # osr-rag-upload\n' "$1"; }
+cp "$tmp/fw" "$live"; { upload_rule 192.0.2.8; upload_rule 192.0.2.82; upload_rule 192.0.2.83; } >> "$live"
+assert_ok "with an agent withdrawn" rag_fw_update "$live" "$(rag_rules 192.0.2.80 '' '192.0.2.82')" "$tmp/stage" 288 "$tmp/pve" "$swap"
+assert_eq "an admitted agent may still upload, and no other" "$(upload_rule 192.0.2.82)" "$(grep '# osr-rag-upload' "$live")"
 cp "$tmp/fw" "$live"; touch "$tmp/edit"
 status=0; OSR_FW_SWAP_TEST_EDIT_FILE=$tmp/edit rag_fw_update "$live" x "$tmp/stage" 288 "$tmp/pve" "$swap" 2>/dev/null || status=$?
 assert_eq "an edit made meanwhile stops the update" 1 "$status"

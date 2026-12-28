@@ -5,7 +5,8 @@
 # searches: connect-agent.sh issues the agent a key of its own there, admits it
 # through both firewalls, configures its MCP client and records the RAG CT in
 # the agent CT, so a plain --reconfigure (and upgrade-all) keeps the
-# connection. RAG_CT_ID= (set and empty) or "none" disconnects it.
+# connection. RAG_CT_ID= (set and empty) or "none" disconnects it. The agent
+# also gets a key for adding documents, unless RAG_AGENT_UPLOAD=false.
 # The caller defines die, note and dry_run, and sources pve-select.sh.
 #
 # Not executable on its own; every function is prefixed rag_.
@@ -34,12 +35,13 @@ rag_recorded() {
 rag_ask() {
   local mode=$1 ct=$2 recorded='' offer=''
   [[ ${RAG_CT_ID:-} != none ]] || RAG_CT_ID=''
+  [[ ${RAG_AGENT_UPLOAD:-} =~ ^(true|false)?$ ]] || die 'RAG_AGENT_UPLOAD must be true or false.'
   if [[ -z ${RAG_CT_ID+set} ]] && pve_asks; then
     [[ $mode != reconfigure ]] || (( dry_run )) || recorded=$(rag_recorded "$ct")
     offer=$(pve_tagged_ct rag-mcp)
     if [[ -n $recorded$offer ]]; then
       pve_section 'Document search (RAG)'
-      pve_note 'Read access to the shared collection through a key of this agent'"'"'s own.'
+      pve_note 'Keys of this agent'"'"'s own to read the shared collection and add documents to it (RAG_AGENT_UPLOAD=false: read only).'
       if [[ -n $recorded ]]; then
         pve_ask RAG_CT_ID 'RAG CT ID (none to turn off)' "$recorded" rag_valid_ct
       else

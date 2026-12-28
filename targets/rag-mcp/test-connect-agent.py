@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The agent connector's config edits, without a Proxmox host."""
 
+import contextlib
 import importlib.util
 import io
 import os
@@ -62,6 +63,39 @@ class Connector(unittest.TestCase):
             with self.assertRaises(module.urllib.error.HTTPError):
                 module.whoami("http://192.0.2.70:8091", "k")
 
+    @unittest.skipIf(os.name == "nt", "needs POSIX accounts")
+    def test_the_upload_key_is_the_agents_alone(self):
+        import pwd
+        with tempfile.TemporaryDirectory() as folder:
+            account = mock.Mock(pw_dir=folder, pw_uid=os.getuid(), pw_gid=os.getgid())
+            other = pathlib.Path(folder, "other")
+            other.write_text("untouched")
+            path = pathlib.Path(folder, ".osr-rag-upload-auth")
+            path.symlink_to(other)
+            with mock.patch.object(pwd, "getpwnam", return_value=account):
+                self.assertEqual(module.upload_header("hermes", "k1"), path)
+                self.assertEqual(path.read_text(), "Authorization: Bearer k1\n")
+                self.assertEqual(path.lstat().st_mode & 0o777, 0o600)
+                self.assertEqual(other.read_text(), "untouched")
+                module.upload_header("hermes", None)
+                module.upload_header("hermes", None)
+            self.assertEqual(os.listdir(folder), ["other"])
+            with mock.patch.object(pwd, "getpwnam", side_effect=KeyError):
+                self.assertIsNone(module.upload_header("hermes", None))
+
+    def test_an_upload_key_without_a_grant_is_reported(self):
+        def upload(permission):
+            answer = {"collections": [{"collection_id": "shared", "permission": permission}]}
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(module, "read_key", return_value="k"), mock.patch.object(module, "ask", return_value=answer), \
+                    mock.patch.object(module, "upload_header", return_value="/h"), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                module.upload("hermes", "http://192.0.2.70:8090")
+            return out.getvalue(), err.getvalue()
+
+        self.assertIn("may add documents to shared", upload("write")[0])
+        self.assertIn("may write to no collection", upload("read")[1])
+
     def openclaw_calls(self, action, active=True, fail=False):
         """The commands ACTION runs for an OpenClaw whose Gateway is ACTIVE."""
         calls = []
@@ -73,7 +107,8 @@ class Connector(unittest.TestCase):
             return mock.Mock(returncode=0 if command[1] != "is-active" or active else 3)
 
         with mock.patch.object(module.subprocess, "run", side_effect=run), \
-                mock.patch.object(module, "environment"), mock.patch.object(module.os.path, "exists", return_value=True):
+                mock.patch.object(module, "environment"), mock.patch.object(module, "upload_header"), \
+                mock.patch.object(module.os.path, "exists", return_value=True):
             try:
                 action()
             except module.subprocess.CalledProcessError:
