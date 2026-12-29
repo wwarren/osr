@@ -80,10 +80,10 @@ that fails keeps its CT for `--reconfigure`.
 | `PITHAGORAS_API_PORT` | `4101` | Chat endpoint port, admitted from the router's address only |
 | `PITHAGORAS_API_PERMISSIONS` | `reject` | The endpoint's answer when Pithagoras asks to confirm something: `reject` or `allow` |
 | `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model for its titles and tags (blank leaves it alone) |
-| `HONCHO_URL`, `HONCHO_CT_ID` | The CT tagged `honcho` on this host | Honcho memory |
-| `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | The CT tagged `open-terminal` on this host | Open Terminal workspace |
+| `HONCHO_URL`, `HONCHO_CT_ID` | The CT tagged `honcho` in the cluster | Honcho memory |
+| `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | The CT tagged `open-terminal` in the cluster | Open Terminal workspace |
 | `RAG_CT_ID`, `MEMORA_CT_ID`, `MEM0_CT_ID`, `AGENTIC_MEMORA_CT_ID` | The CT with that target's tag in the cluster | [Memory and document targets](../../AGENT_MEMORY.md); `none` disconnects |
-| `MQTT_CT_ID` | The CT tagged `mqtt` on this host | The broker [hcom](../hcom/README.md) is installed with |
+| `MQTT_CT_ID` | The CT tagged `mqtt` in the cluster | The broker [hcom](../hcom/README.md) is installed with |
 | `PITHAGORAS_AUTO_CONNECT` | `true` for a new CT | [Which services are connected by themselves](#services-it-finds) |
 | `EGRESS` | `restricted` | See [Network](#network) |
 | `CT_HOSTNAME`, `CORES`, `MEMORY_MB`, `SWAP_MB`, `ROOTFS_GB` | `pithagoras`, 2, 4096, 1024, 32 | CT settings; `--help` lists the rest |
@@ -92,8 +92,10 @@ that fails keeps its CT for `--reconfigure`.
 
 The provisioner does not ask for the other OSR services. It takes the router from
 the CT tagged `osr-router`, and connects Honcho, Open Terminal, RAG, Memora, Mem0,
-Agentic Memora and hcom when exactly one running CT has their tag. The plan lists
-them before anything is made.
+Agentic Memora and hcom when exactly one running CT has their tag. They can be on
+any node of the Proxmox cluster, and so can a Pithagoras CT you reconfigure; a new
+one is made on the node you run this on. The plan lists what was found before
+anything is made.
 
 - **Leave one out** by setting it to `none`, for example `HONCHO_URL=none` or
   `MQTT_CT_ID=none`. The CT remembers that; naming the service turns it on again.
@@ -103,8 +105,11 @@ them before anything is made.
 - **On `--reconfigure`**, a run at a terminal also connects services added since.
   An unattended one, such as an upgrade, keeps what the CT has unless
   `PITHAGORAS_AUTO_CONNECT=true`. `--dry-run --reconfigure` does not look for any.
-- **Several CTs with one tag**, a stopped CT, or a Honcho, Open Terminal or MQTT CT
-  on another node: the run says so and goes on without it.
+- **Other nodes** are reached with root's SSH between the nodes, as Proxmox itself
+  does; `bash tools/setup-cluster-ssh.sh` checks and repairs it.
+- **Several CTs with one tag**, a stopped CT, or a node that does not answer: the
+  run says so and goes on without that service. Of several routers it takes the
+  one on this node, or asks.
 - **A service that was found but cannot be connected** is reported at the end, and
   the install still counts. One you named yourself stops the run.
 

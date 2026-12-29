@@ -3,8 +3,7 @@
 # at an existing open-smart-router with the router's API key, serves
 # Pithagoras's web UI to the access range, and adds Pithagoras to Open WebUI
 # through an OpenAI-compatible chat endpoint in the CT. The router can be a CT
-# on this host (reached with pct) or any LXC or VM that root can log in to over
-# SSH.
+# on any node of the cluster or any LXC or VM that root can log in to over SSH.
 set -Eeuo pipefail
 umask 077
 
@@ -39,13 +38,14 @@ admin API key unless OPENWEBUI_ADMIN_TOKEN is set (or
 OPENWEBUI=false).
 
 The router is given as ROUTER:
-  ROUTER=<CT ID>            a CT on this Proxmox host, reached with pct
+  ROUTER=<CT ID>            a CT on any node of this Proxmox cluster
   ROUTER=<IP or hostname>   any LXC or VM, reached as root over SSH
-When ROUTER is not set, the CT tagged osr-router on this host is used, and the
-script asks only when there is none, or more than one. ROUTER_CT_ID or
+When ROUTER is not set, the CT tagged osr-router in the cluster is used. With
+several, the one on this node is; otherwise the script asks. ROUTER_CT_ID or
 ROUTER_SSH_HOST force one kind.
 
-Other OSR services are found by their CTs' tags and connected without a
+Other OSR services are found by their CTs' tags, on any node of the cluster
+(over root's SSH between the nodes: tools/setup-cluster-ssh.sh), and connected without a
 question: Honcho, Open Terminal, RAG, Memora, Mem0, Agentic Memora and hcom
 (through the MQTT broker). The plan names them before anything is made. Leave
 one out with its setting below as "none"; that is remembered in the CT.
@@ -88,7 +88,7 @@ Network:  EGRESS=restricted (outbound to router, registered model servers,
           Model server host names are resolved inside the Pithagoras CT; a URL
           without a port means port 80 (http) or 443 (https).
 Honcho:   HONCHO_URL (the Honcho API, http://IP:8000; default: the CT tagged
-          honcho on this host) adds long-term memory through Honcho's MCP
+          honcho in the cluster) adds long-term memory through Honcho's MCP
           server (port 3000 of the same address), in a Honcho workspace of
           Pithagoras's own. With HONCHO_CT_ID (detected from the address) this
           script has the Honcho CT issue this CT's key and admits it in
@@ -96,7 +96,7 @@ Honcho:   HONCHO_URL (the Honcho API, http://IP:8000; default: the CT tagged
           uses a key issued by hand. --reconfigure keeps it; HONCHO_URL= turns
           it off and revokes.
 Open Terminal: OPEN_TERMINAL_URL (the terminal CT's gateway, http://IP:port;
-          default: the CT tagged open-terminal on this host) gives
+          default: the CT tagged open-terminal in the cluster) gives
           Pithagoras its own workspace there, as MCP server open-terminal. With
           OPEN_TERMINAL_CT_ID (detected from the address) this script issues
           the CT's client key and admits it in the terminal's firewall;
@@ -125,7 +125,7 @@ MEM0_CT_ID=<id> does the same for the Mem0 CT (targets/mem0): memory tools with
 a memory of the agent's own. So does AGENTIC_MEMORA_CT_ID=<id> for the Agentic
 Memora CT (targets/agentic-memora).
 MQTT_CT_ID=<id> installs hcom (targets/hcom), the message bus between agents,
-through that broker CT on this host. An hcom already there is left alone.
+through that broker CT. An hcom already there is left alone.
 USAGE
 }
 
@@ -401,14 +401,11 @@ for item in data["servers"]:
 PY
 }
 
-# tagged_cts TAG: the IDs of the CTs tagged TAG on every node of the cluster
-# (/etc/pve/nodes, or PVE_LXC_DIR alone when only that is set), templates left out.
+# tagged_cts TAG: the IDs of the CTs tagged TAG in PVE_LXC_DIR (every node of the
+# cluster, see "The whole cluster" below), templates left out.
 tagged_cts() {
-  local file nodes=${PVE_NODES_DIR:-}
-  local -a files
-  [[ -n $nodes || -n ${PVE_LXC_DIR:-} ]] || nodes=/etc/pve/nodes
-  if [[ -n $nodes ]]; then files=("$nodes"/*/lxc/*.conf); else files=("$PVE_LXC_DIR"/*.conf); fi
-  for file in "${files[@]}"; do
+  local file
+  for file in "${PVE_LXC_DIR:-/etc/pve/lxc}"/*.conf; do
     [[ -f $file ]] || continue
     # The first section only: later [snapshot] sections repeat old settings.
     awk -v tag="$1" '/^\[/ { exit }
@@ -534,6 +531,56 @@ PVE_ETC=${PVE_ETC:-/etc/pve}
 [[ $PVE_ETC == / ]] || PVE_ETC=${PVE_ETC%/}
 SYS_NET_DIR=${SYS_NET_DIR:-/sys/class/net}
 
+stage=$(mktemp -d "${TMPDIR:-/tmp}/pithagoras-setup.XXXXXX")
+router_stage=''
+setup_started=false own_pct=false
+cleanup() {
+  local rc=$?
+  if [[ -n $router_stage ]] && (( ! dry_run )); then
+    router_exec rm -rf -- "$router_stage" >/dev/null 2>&1 || true
+  fi
+  if [[ ${router_kind:-} == ssh ]] && (( ! dry_run )); then
+    ssh "${ssh_opts[@]}" -O exit "$ssh_dest" >/dev/null 2>&1 || true
+  fi
+  ! $own_pct || pct --osr-close </dev/null >/dev/null 2>&1 || true
+  rm -f -- "$stage/admin-token" "$stage/pithagoras-api-key" "$stage/router-api-key" "$stage/backend-keys" "$stage/router-auth" "$stage/honcho-api-key" "$stage/open-terminal-key" 2>/dev/null || true
+  rm -rf -- "$stage" 2>/dev/null || true
+  if $setup_started && (( rc != 0 && ! dry_run )); then
+    printf 'Setup stopped. CT %s, if created, is retained: fix the error and re-run with --reconfigure.\n' "$CT_ID" >&2
+    if (( ${#auto_found[@]} )); then
+      printf 'Services found by their tags were part of this run. To leave one out, add its setting as none: %s\n' \
+        "$(printf '%s=none ' "${auto_found[@]#*=}")" >&2
+    fi
+  fi
+}
+trap cleanup EXIT
+
+# --- The whole cluster ---------------------------------------------------------
+# The router, the services and an existing Pithagoras CT can be on any node.
+# tools/pct-cluster.sh stands in for pct, here and in every script this one runs:
+# it uses the real pct for a CT on this node, and root's SSH between the nodes
+# for the others. A caller that did this already (tools/upgrade-all.sh, a
+# connect-agent.sh) is left alone. A dry run makes no Proxmox calls.
+if (( ! dry_run )) && real_pct=$(command -v pct) && ! grep -q 'pct-cluster' "$real_pct"; then
+  cluster_pct=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/tools/pct-cluster.sh
+  [[ -r $cluster_pct ]] || die "Missing $cluster_pct: run this from a full checkout."
+  install -d -m 0700 "$stage/bin" "$stage/ssh"
+  printf '#!/bin/sh\nexec bash %q "$@"\n' "$cluster_pct" > "$stage/bin/pct"
+  chmod 0700 "$stage/bin/pct"
+  export OSR_REAL_PCT=$real_pct OSR_SSH_CONTROL_DIR=$stage/ssh PATH=$stage/bin:$PATH
+  export OSR_PVE_NODES_DIR=${OSR_PVE_NODES_DIR:-$PVE_ETC/nodes} OSR_PVE_MEMBERS=${OSR_PVE_MEMBERS:-$PVE_ETC/.members}
+  own_pct=true
+fi
+# Every node's CT configurations in one directory, where the helpers look a CT
+# up by its tag or address.
+if [[ -z ${PVE_LXC_DIR:-} && -d $PVE_ETC/nodes ]]; then
+  install -d -m 0700 "$stage/lxc"
+  for file in "$PVE_ETC"/nodes/*/lxc/*.conf; do
+    [[ ! -f $file ]] || ln -sfn -- "$file" "$stage/lxc/${file##*/}"
+  done
+  export PVE_LXC_DIR=$stage/lxc
+fi
+
 # --- Questions, one section at a time -----------------------------------------
 template_re='^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/debian-(12|13)-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$'
 valid_template() { [[ $1 =~ $template_re ]]; }
@@ -559,20 +606,22 @@ if [[ -n $ROUTER_CT_ID && -n $ROUTER_SSH_HOST ]] ||
    [[ -n $ROUTER && ( -n $ROUTER_CT_ID || -n $ROUTER_SSH_HOST ) ]]; then
   die 'Set only one of ROUTER, ROUTER_CT_ID, or ROUTER_SSH_HOST.'
 fi
-# ask_router: the router. A CT ID on this host, or the IP/hostname of the
+# ask_router: the router. A CT ID in the cluster, or the IP/hostname of the
 # router's LXC/VM, reached as root over SSH. Not set, it is the CT a reconfigured
-# CT already uses, or the one tagged osr-router here; asked for when neither is
+# CT already uses, or the one tagged osr-router; asked for when neither is
 # known. A CT whose router is elsewhere is never moved to one found here.
 router_elsewhere=false
 ask_router() {
   [[ -z $ROUTER_CT_ID && -z $ROUTER_SSH_HOST && -z $ROUTER ]] || return 0
   ROUTER=${PVE_ROUTER_SUGGESTION:-}
   [[ -n $ROUTER ]] || $router_elsewhere || ROUTER=$(pve_tagged_ct osr-router)
+  # Several in the cluster: the one on this node, if there is just one here.
+  [[ -n $ROUTER ]] || $router_elsewhere || ROUTER=$(PVE_LXC_DIR=$PVE_ETC/lxc pve_tagged_ct osr-router)
   if [[ -n $ROUTER ]]; then note "Found the router: CT $ROUTER."; return 0; fi
   pve_interactive ||
-    die 'Set ROUTER to the router CT ID on this host, or the IP/hostname of the router LXC/VM (root SSH login).'
+    die 'Set ROUTER to the router CT ID in this cluster, or the IP/hostname of the router LXC/VM (root SSH login).'
   pve_section 'Router'
-  pve_note "A router CT ID on this Proxmox host, or the IP/hostname of its LXC/VM (reached as $ROUTER_SSH_USER over SSH)."
+  pve_note "A router CT ID in this Proxmox cluster, or the IP/hostname of its LXC/VM (reached as $ROUTER_SSH_USER over SSH)."
   pve_suggest ROUTER 'Router CT ID or address' '' valid_router \
     'Use a CT ID (100 or more), an IPv4 address or a hostname.'
 }
@@ -599,7 +648,7 @@ else
   ask_router
 fi
 if [[ -z $ROUTER_CT_ID && -z $ROUTER_SSH_HOST ]]; then
-  [[ -n $ROUTER ]] || die 'Set ROUTER to the router CT ID on this host, or the IP/hostname of the router LXC/VM (root SSH login).'
+  [[ -n $ROUTER ]] || die 'Set ROUTER to the router CT ID in this cluster, or the IP/hostname of the router LXC/VM (root SSH login).'
   router_spec=$(classify_router "$ROUTER") ||
     die "ROUTER '$ROUTER' is neither a CT ID (100 or more) nor an IPv4 address or hostname."
   case $router_spec in
@@ -700,13 +749,11 @@ service_wanted() {
   fi
   [[ $PITHAGORAS_AUTO_CONNECT == true && " $services_off " != *" $1 "* ]]
 }
-# service_find NAME SETTING LABEL here|cluster FILE_TEST FILE: sets found_ct to the
-# one running CT tagged NAME in which FILE exists (test FILE_TEST FILE), or to
-# nothing, with a note when a tagged CT cannot be used. "here": the helpers
-# reach that service on this node only.
+# service_find NAME SETTING LABEL FILE_TEST FILE: sets found_ct to the one running
+# CT tagged NAME, on any node, in which FILE exists (test FILE_TEST FILE), or to
+# nothing, with a note when a tagged CT cannot be used.
 service_find() {
-  local name=$1 setting=$2 label=$3 where=$4 ids
-  local -a pct_cmd=(pct)
+  local name=$1 setting=$2 label=$3 ids status
   found_ct=''
   ids=$(tagged_cts "$name" | paste -sd' ' -)
   [[ -n $ids ]] || return 0
@@ -714,17 +761,16 @@ service_find() {
     note "Several CTs are tagged $name ($ids), so $label is not connected. Name one with $setting."
     return 0
   fi
-  if [[ ! -e ${PVE_LXC_DIR:-/etc/pve/lxc}/$ids.conf ]]; then
-    if [[ $where == here ]]; then
-      note "$label CT $ids is on another node, so it is not connected here. See targets/$name/README.md to connect this agent afterwards."
+  if (( ! dry_run )); then
+    status=$(pct status "$ids" </dev/null 2>/dev/null) || status=''
+    if [[ -z $status ]]; then
+      note "$label CT $ids cannot be reached: its node is offline or refuses SSH (tools/setup-cluster-ssh.sh). It is not connected; rerun --reconfigure later."
       return 0
     fi
-    pct_cmd=(rag_pct)
-  fi
-  if (( ! dry_run )) && ! { "${pct_cmd[@]}" status "$ids" </dev/null 2>/dev/null | grep -q 'status: running' &&
-       "${pct_cmd[@]}" exec "$ids" -- test "$5" "$6" </dev/null 2>/dev/null; }; then
-    note "$label CT $ids is stopped or not completely installed, so it is not connected. Start or repair it, then rerun --reconfigure."
-    return 0
+    if [[ $status != *'status: running'* ]] || ! pct exec "$ids" -- test "$4" "$5" </dev/null 2>/dev/null; then
+      note "$label CT $ids is stopped or not completely installed, so it is not connected. Start or repair it, then rerun --reconfigure."
+      return 0
+    fi
   fi
   found_ct=$ids
   auto_found+=("$name=$setting")
@@ -741,7 +787,7 @@ service_ip() {
 hcom_recorded=false
 if [[ $mode != integrate ]]; then
   if service_wanted honcho HONCHO_URL && [[ -z $(recorded_or HONCHO_URL '') ]]; then
-    service_find honcho HONCHO_URL Honcho here -x "$HC_CLIENTS"
+    service_find honcho HONCHO_URL Honcho -x "$HC_CLIENTS"
     if [[ -n $found_ct ]]; then
       service_addr=$(service_ip "$found_ct")
       if [[ -n $service_addr ]]; then HONCHO_URL=http://$service_addr:8000 HONCHO_CT_ID=$found_ct
@@ -749,7 +795,7 @@ if [[ $mode != integrate ]]; then
     fi
   fi
   if service_wanted open-terminal OPEN_TERMINAL_URL && [[ -z $(recorded_or OPEN_TERMINAL_URL '') ]]; then
-    service_find open-terminal OPEN_TERMINAL_URL 'Open Terminal' here -x /usr/local/sbin/open-terminal-clients
+    service_find open-terminal OPEN_TERMINAL_URL 'Open Terminal' -x /usr/local/sbin/open-terminal-clients
     if [[ -n $found_ct ]]; then
       service_addr=$(service_ip "$found_ct") service_port=8000
       (( dry_run )) || service_port=$(ot_terminal_port "$found_ct")
@@ -762,7 +808,7 @@ if [[ $mode != integrate ]]; then
   while read -r service setting prefix clients label; do
     service_wanted "$service" "$setting" || continue
     if [[ $mode == reconfigure ]] && (( ! dry_run )) && [[ -n $("${prefix}_recorded" "$CT_ID" </dev/null) ]]; then continue; fi
-    service_find "$service" "$setting" "$label" cluster -x "/usr/local/sbin/$clients"
+    service_find "$service" "$setting" "$label" -x "/usr/local/sbin/$clients"
     [[ -z $found_ct ]] || printf -v "$setting" '%s' "$found_ct"
   done <<'SERVICES'
 rag-mcp RAG_CT_ID rag rag-clients RAG
@@ -774,7 +820,7 @@ SERVICES
   if [[ $mode == reconfigure ]] && (( ! dry_run )) &&
      pct exec "$CT_ID" -- test -s /etc/osr-hcom/target </dev/null 2>/dev/null; then hcom_recorded=true; fi
   if service_wanted mqtt MQTT_CT_ID && [[ $hcom_recorded == false ]]; then
-    service_find mqtt MQTT_CT_ID 'MQTT broker' here -s /etc/mqtt-target/relay.json
+    service_find mqtt MQTT_CT_ID 'MQTT broker' -s /etc/mqtt-target/relay.json
     [[ -z $found_ct ]] || MQTT_CT_ID=$found_ct
   fi
   [[ ${MQTT_CT_ID:-} != none ]] || MQTT_CT_ID=''
@@ -872,8 +918,6 @@ ot_valid_url "${OPEN_TERMINAL_URL:-}" || die 'OPEN_TERMINAL_URL must be the term
 [[ -z ${OPEN_TERMINAL_KEY_FILE:-} || -s ${OPEN_TERMINAL_KEY_FILE:-} ]] || die "OPEN_TERMINAL_KEY_FILE is empty or missing: ${OPEN_TERMINAL_KEY_FILE:-}"
 deploy=/root/pithagoras-deploy
 
-stage=$(mktemp -d "${TMPDIR:-/tmp}/pithagoras-setup.XXXXXX")
-router_stage=''
 ssh_opts=(-p "$ROUTER_SSH_PORT" -o ConnectTimeout=15 -o ServerAliveInterval=15
   -o ControlMaster=auto -o "ControlPath=$stage/ssh-%C" -o ControlPersist=yes)
 ssh_dest="${ROUTER_SSH_USER}@${ROUTER_SSH_HOST:-}"
@@ -907,25 +951,7 @@ router_push() {
   fi
 }
 
-cleanup() {
-  local rc=$?
-  if [[ -n $router_stage ]] && (( ! dry_run )); then
-    router_exec rm -rf -- "$router_stage" >/dev/null 2>&1 || true
-  fi
-  if [[ $router_kind == ssh ]] && (( ! dry_run )); then
-    ssh "${ssh_opts[@]}" -O exit "$ssh_dest" >/dev/null 2>&1 || true
-  fi
-  rm -f -- "$stage/admin-token" "$stage/pithagoras-api-key" "$stage/router-api-key" "$stage/backend-keys" "$stage/router-auth" "$stage/honcho-api-key" "$stage/open-terminal-key" 2>/dev/null || true
-  rm -rf -- "$stage" 2>/dev/null || true
-  if (( rc != 0 && ! dry_run )); then
-    printf 'Setup stopped. CT %s, if created, is retained: fix the error and re-run with --reconfigure.\n' "$CT_ID" >&2
-    if (( ${#auto_found[@]} )); then
-      printf 'Services found by their tags were part of this run. To leave one out, add its setting as none: %s\n' \
-        "$(printf '%s=none ' "${auto_found[@]#*=}")" >&2
-    fi
-  fi
-}
-trap cleanup EXIT
+setup_started=true
 
 # --- the router: reachable, its key, its address and port ----------------------------
 # The router's Kindi read budget; a dry run shows where it comes from.
@@ -939,7 +965,7 @@ if (( ! dry_run )); then
   [[ -d $PVE_ETC/nodes ]] || die 'Proxmox cluster filesystem is unavailable.'
   if [[ $router_kind == ct ]]; then
     pct status "$ROUTER_CT_ID" 2>/dev/null | grep -q 'status: running' ||
-      die "Router CT ${ROUTER_CT_ID} is not a running CT on this host. For a router elsewhere, set ROUTER to its IP address or hostname."
+      die "Router CT ${ROUTER_CT_ID} is not a running CT that this node can reach (over SSH when it is on another node: tools/setup-cluster-ssh.sh). For a router outside the cluster, set ROUTER to its IP address or hostname."
   else
     command -v ssh >/dev/null || die 'Missing command: ssh'
     note "Connecting to ${router_label} over SSH..."
@@ -997,7 +1023,7 @@ if [[ $mode == create ]]; then
 elif (( dry_run )); then
   PITHAGORAS_IP='<pithagoras-eth0-ip>'
 else
-  pct status "$CT_ID" 2>/dev/null | grep -q 'status: running' || die "Pithagoras CT $CT_ID is not running on this host."
+  pct status "$CT_ID" 2>/dev/null | grep -q 'status: running' || die "Pithagoras CT $CT_ID is not running, or its node does not answer."
   if pct exec "$CT_ID" -- test -f /etc/pithagoras-target/settings; then
     :
   elif [[ $mode == reconfigure && -f $firewall_file ]] && pve_ct_described "$CT_ID" "$PITHAGORAS_CT_DESCRIPTION"; then
@@ -1037,12 +1063,12 @@ ot_valid_url "$OPEN_TERMINAL_URL" || die "The recorded OPEN_TERMINAL_URL is inva
 ot_prev_url=${ot_prev_url:-}
 honcho_prev_url=${honcho_prev_url:-}
 if [[ -n $HONCHO_URL && -z ${HONCHO_CT_ID:-} && -z ${HONCHO_API_KEY_FILE:-} ]]; then
-  # This CT's gateway key comes from the Honcho CT at that address, when it is here.
+  # This CT's gateway key comes from the Honcho CT at that address, when it is in the cluster.
   HONCHO_CT_ID=$(pve_ct_with_ip "$(hc_url_ip "$HONCHO_URL")")
 fi
 HONCHO_CT_ID=${HONCHO_CT_ID:-}
 if [[ -n $OPEN_TERMINAL_URL && -z ${OPEN_TERMINAL_CT_ID:-} && -z ${OPEN_TERMINAL_KEY_FILE:-} ]]; then
-  # The key is issued by the terminal CT at that address, when it is here.
+  # The key is issued by the terminal CT at that address, when it is in the cluster.
   OPEN_TERMINAL_CT_ID=$(pve_ct_with_ip "$(ot_url_ip "$OPEN_TERMINAL_URL")")
 fi
 OPEN_TERMINAL_CT_ID=${OPEN_TERMINAL_CT_ID:-}
@@ -1373,7 +1399,7 @@ if [[ -n $OPEN_TERMINAL_URL ]]; then
   elif (( ! dry_run )) && pct exec "$CT_ID" -- test -s "$deploy/open-terminal-key"; then
     note "Using the Open Terminal key already in CT $CT_ID; set OPEN_TERMINAL_CT_ID to connect it again."
   else
-    die 'Set OPEN_TERMINAL_CT_ID (the terminal CT on this host) or OPEN_TERMINAL_KEY_FILE with OPEN_TERMINAL_URL.'
+    die 'Set OPEN_TERMINAL_CT_ID (the terminal CT) or OPEN_TERMINAL_KEY_FILE with OPEN_TERMINAL_URL.'
   fi
 fi
 if [[ $firewall_opened == true ]]; then

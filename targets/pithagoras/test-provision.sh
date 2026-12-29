@@ -249,7 +249,8 @@ cat > "$bin/pct" <<'PCT'
 printf 'pct' >> "$FAKE_LOG"; printf ' %q' "$@" >> "$FAKE_LOG"; printf '\n' >> "$FAKE_LOG"
 cmd=$1 id=$2; shift 2
 case $cmd in
-  status) [[ -e $FAKE_DIR/ct$id || $id == 280 ]] && echo 'status: running' ;;
+  status) if [[ -e $FAKE_DIR/ct$id || $id == 280 ]]; then echo 'status: running'
+    elif [[ -e $FAKE_DIR/stopped-$id ]]; then echo 'status: stopped'; else exit 2; fi ;;
   create) printf 'pct-create-umask %s\n' "$(umask)" >> "$FAKE_LOG"; mkdir -p "$FAKE_DIR/ct$id"
     printf 'description: Pithagoras for Open Smart Router\n' > "$FAKE_DIR/ct$id/description" ;;
   config) cat "$FAKE_DIR/ct$id/description" ;;
@@ -402,13 +403,15 @@ printf 'net0: name=eth0,bridge=vmbr0,ip=192.0.2.85/24,gw=192.0.2.1\n' > "$lxc/28
 
 admin_token=owui-admin-token-0123456789
 api_key=oc-api-key-0123456789abcdef
+# The runs' staging directories, apart from any other run's on this machine.
+stages=$tmp_root/stages; mkdir -p "$stages"
 # real [VAR=value ...] [--flag]: a whole run; the admin token comes from the
 # environment, as the OSR installer gives it (NO_TOKEN=1 leaves it out).
 real() {
   split "$@"
   local -a token=("OPENWEBUI_ADMIN_TOKEN=$admin_token")
   [[ " ${vars[*]} " != *' NO_TOKEN=1 '* ]] || token=()
-  env -i "PATH=$bin:$PATH" PVE_ETC="$fake/pve" PVE_LXC_DIR="$lxc" SYS_NET_DIR="$fake/net" BRIDGE=lo FAKE_LOG="$log" FAKE_DIR="$fake" \
+  env -i "PATH=$bin:$PATH" TMPDIR="$stages" PVE_ETC="$fake/pve" PVE_LXC_DIR="$lxc" SYS_NET_DIR="$fake/net" BRIDGE=lo FAKE_LOG="$log" FAKE_DIR="$fake" \
     FAKE_ROUTER_KEY="$router_key" FAKE_API_KEY="$api_key" "${token[@]}" "${common[@]}" "${vars[@]}" bash "$provision" "${flags[@]}" 2>&1
 }
 reset_fake() {
@@ -420,7 +423,6 @@ honcho_key=honcho-osr-key-0123456789
 secrets_in_argv() { grep -E -- "$router_key|$honcho_key|ot-client-key-|sk-backend-secret|$admin_token|$api_key" "$log" || true; }
 fwfile=$fake/pve/firewall/284.fw
 
-stages_before=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'pithagoras-setup.*' | wc -l)
 reset_fake
 out=$(real) || fail "full run: $out"
 [[ $(cat "$fake/pushed-284-router-api-key") == "$router_key" ]] || fail 'the router key was not pushed to the CT'
@@ -676,7 +678,6 @@ for dir in pithagoras honcho open-terminal hermes hcom rag-mcp memora mem0 agent
 done
 cp "$here"/../*.* "$suite/targets/"
 cp "$here"/../../tools/* "$suite/tools/" 2>/dev/null || true
-printf '#!/usr/bin/env bash\nexec "$OSR_REAL_PCT" "$@"\n' > "$suite/tools/pct-cluster.sh"
 for dir in rag-mcp memora mem0 agentic-memora; do
   printf '#!/usr/bin/env bash\necho "connect %s $*" >> "$FAKE_LOG"\n[[ ${FAKE_CONNECT_FAILS:-} != %s ]]\n' "$dir" "$dir" > "$suite/targets/$dir/connect-agent.sh"
 done
@@ -742,7 +743,7 @@ pass '"none" is remembered and can be undone; an unattended reconfigure keeps wh
 # What cannot be used is named and skipped; a found service that fails to
 # connect does not fail the install, one that was asked for does.
 reset_fake; family
-rmdir "$fake/ct291"
+rmdir "$fake/ct291"; touch "$fake/stopped-291"
 cp "$lxc/292.conf" "$lxc/295.conf"
 printf '[RULES]\nIN ACCEPT -source 198.51.100.0/24 -p tcp -dport 1883 -log nolog # osr-hcom-mqtt\n' > "$fake/pve/firewall/286.fw"
 out=$(real FAKE_CONNECT_FAILS=mem0 FAKE_HONCHO_KEY=$honcho_key) || fail "unusable services failed the install: $out"
@@ -756,10 +757,60 @@ out=$(real --reconfigure MEM0_CT_ID=293 FAKE_CONNECT_FAILS=mem0) && fail 'a fail
 reset_fake; family
 out=$(real PITHAGORAS_AUTO_CONNECT=maybe) && fail 'an invalid PITHAGORAS_AUTO_CONNECT was accepted'
 grep -q 'pct create' "$log" && fail 'a CT was created with an invalid PITHAGORAS_AUTO_CONNECT'
-provision=$provision_real
 pass 'stopped, ambiguous or unreachable services are named and skipped; only a service named by the user can fail the install'
 
-[[ $(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'pithagoras-setup.*' | wc -l) == "$stages_before" ]] ||
+# The same with the router and every service on other nodes: the CTs are found in
+# /etc/pve/nodes and reached over SSH (a stand-in that runs the command here).
+cat > "$bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+node=''
+for arg in "$@"; do case $arg in root@*) node=${arg#root@} ;; -fN|-O) exit 0 ;; esac; done
+echo "ssh $node ${!#}" >> "$FAKE_LOG"
+[[ $node != "${FAKE_DOWN_NODE:-}" ]] || exit 255
+exec bash -c "${!#}"
+SSH
+chmod +x "$bin/ssh"
+remote() { real PVE_LXC_DIR= OSR_LOCAL_NODE=pve1 OSR_REMOTE_PCT="$bin/pct" FAKE_HONCHO_KEY=$honcho_key "$@"; }
+reset_fake; family
+mkdir -p "$fake/pve/nodes/pve1/lxc" "$fake/pve/nodes/pve2/lxc" "$fake/pve/nodes/pve3/lxc"
+cp "$lxc"/*.conf "$fake/pve/nodes/pve2/lxc/"
+mv "$fake/pve/nodes/pve2/lxc/286.conf" "$fake/pve/nodes/pve3/lxc/"
+out=$(remote ROUTER_CT_ID=) || fail "services on other nodes: $out"
+[[ $out == *'Found the router: CT 280.'* && $out != *'on another node'* && $out != *'not connected'* ]] || fail "other nodes: $out"
+guest_env=" $(< "$fake/guest-env") "
+[[ $guest_env == *' HONCHO_URL=http://192.0.2.85:8000 '* && $guest_env == *' OPEN_TERMINAL_URL=http://192.0.2.70:8000 '* ]] ||
+  fail "Honcho or Open Terminal on another node not connected: $guest_env"
+honcho_admits 2 || fail 'the Honcho CT on another node does not admit the new CT'
+grep -q -- 'osr-open-terminal-client pithagoras-284$' "$fake/pve/firewall/270.fw" || fail 'the terminal CT on another node does not admit the new CT'
+[[ $(cat "$fake/pushed-284-honcho-api-key") == "$honcho_key" ]] || fail 'the key issued on another node did not reach the CT'
+[[ $(cat "$fake/pushed-284-router-api-key") == "$router_key" ]] || fail 'the key of the router on another node did not reach the CT'
+[[ $(< "$fake/integrate-admin-token") == "$admin_token" ]] || fail 'the admin token did not reach the router on another node'
+grep -q '^ssh pve2 .*exec 285 .*honcho-clients issue pithagoras-284' "$log" || fail "Honcho was not reached through its node: $(grep '^ssh' "$log")"
+grep -q '^ssh .* \(create\|start\) 284' "$log" && fail 'the new CT was created on another node'
+grep -q '^ssh .*exec 284 ' "$log" && fail 'the CT on this node was reached over SSH'
+for want in 'connect rag-mcp 291 pithagoras 284' 'connect agentic-memora 294 pithagoras 284' 'hcom CT_ID=284 MQTT_CT_ID=286 HCOM_TARGET=pithagoras'; do
+  grep -qx "$want" "$log" || fail "missing: $want"
+done
+[[ -z $(secrets_in_argv) ]] || fail "a secret appeared in a command line: $(secrets_in_argv)"
+# A Pithagoras CT on another node is reconfigured from here, and disconnected.
+cp "$lxc/280.conf" "$fake/pve/nodes/pve3/lxc/284.conf"
+sed -i 's/192.0.2.80/192.0.2.84/; s/osr-router/osr-target;pithagoras/' "$fake/pve/nodes/pve3/lxc/284.conf"
+: > "$log"
+out=$(remote --reconfigure HONCHO_URL=) || fail "a Pithagoras CT on another node: $out"
+grep -q '^ssh pve3 .*exec 284 .*install-target.sh' "$log" || fail 'the CT was not reconfigured on its node'
+grep -q '^ssh pve2 .*honcho-clients revoke pithagoras-284' "$log" && honcho_admits 0 || fail 'Honcho on another node was not disconnected'
+# A node that does not answer costs only its services.
+printf 'net0: name=eth0,ip=192.0.2.99/24\n' > "$fake/pve/nodes/pve1/lxc/199.conf"
+unlink "$fake/pve/nodes/pve3/lxc/284.conf"
+reset_fake
+out=$(remote FAKE_DOWN_NODE=pve3) || fail "a node that is down: $out"
+[[ $out == *'MQTT broker CT 286 cannot be reached: its node is offline or refuses SSH'* ]] || fail "unreachable node: $out"
+grep -q '^hcom ' "$log" && fail 'hcom was installed through an unreachable broker'
+grep -q 'connect memora 292' "$log" || fail 'a node that is down stopped the other services'
+provision=$provision_real
+pass 'the router, the services and an existing Pithagoras CT are reached on any node of the cluster; a node that is down costs only its services'
+
+[[ -z $(find "$stages" -mindepth 1 -maxdepth 1) ]] ||
   fail 'a run left its host staging directory (it can hold the router key) behind'
 pass 'every run, failed or not, removes its host staging directory'
 
