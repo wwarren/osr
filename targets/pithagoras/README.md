@@ -34,6 +34,9 @@ Pithagoras is not on npm, so the target builds it from its GitHub source.
   new enough.
 - `npm ci` installs what the source's lock file names, under the build account.
   The result is then handed to root, so the agent cannot change it.
+- `uv` and `uvx` 0.12.1 come from uv's GitHub release, checked against the
+  recorded SHA-256, and the GitHub CLI (`gh`) from Debian. See
+  [Tools for the agent](#tools-for-the-agent).
 - The running release is `/opt/pithagoras/app`; the one before it is kept in
   `/opt/pithagoras/releases`. The portal's own updater is off.
 
@@ -77,11 +80,36 @@ that fails keeps its CT for `--reconfigure`.
 | `PITHAGORAS_API_PORT` | `4101` | Chat endpoint port, admitted from the router's address only |
 | `PITHAGORAS_API_PERMISSIONS` | `reject` | The endpoint's answer when Pithagoras asks to confirm something: `reject` or `allow` |
 | `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model for its titles and tags (blank leaves it alone) |
-| `HONCHO_URL`, `HONCHO_CT_ID` | Offered when a CT tagged `honcho` is on this host | Honcho memory |
-| `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | Offered when a CT tagged `open-terminal` is on this host | Open Terminal workspace |
-| `RAG_CT_ID`, `MEMORA_CT_ID`, `MEM0_CT_ID`, `AGENTIC_MEMORA_CT_ID` | Kept on `--reconfigure` | [Memory and document targets](../../AGENT_MEMORY.md); `none` disconnects |
+| `HONCHO_URL`, `HONCHO_CT_ID` | The CT tagged `honcho` on this host | Honcho memory |
+| `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | The CT tagged `open-terminal` on this host | Open Terminal workspace |
+| `RAG_CT_ID`, `MEMORA_CT_ID`, `MEM0_CT_ID`, `AGENTIC_MEMORA_CT_ID` | The CT with that target's tag in the cluster | [Memory and document targets](../../AGENT_MEMORY.md); `none` disconnects |
+| `MQTT_CT_ID` | The CT tagged `mqtt` on this host | The broker [hcom](../hcom/README.md) is installed with |
+| `PITHAGORAS_AUTO_CONNECT` | `true` for a new CT | [Which services are connected by themselves](#services-it-finds) |
 | `EGRESS` | `restricted` | See [Network](#network) |
 | `CT_HOSTNAME`, `CORES`, `MEMORY_MB`, `SWAP_MB`, `ROOTFS_GB` | `pithagoras`, 2, 4096, 1024, 32 | CT settings; `--help` lists the rest |
+
+### Services it finds
+
+The provisioner does not ask for the other OSR services. It takes the router from
+the CT tagged `osr-router`, and connects Honcho, Open Terminal, RAG, Memora, Mem0,
+Agentic Memora and hcom when exactly one running CT has their tag. The plan lists
+them before anything is made.
+
+- **Leave one out** by setting it to `none`, for example `HONCHO_URL=none` or
+  `MQTT_CT_ID=none`. The CT remembers that; naming the service turns it on again.
+  `PITHAGORAS_AUTO_CONNECT=false` connects only what you name.
+- **hcom lets agents message each other**, and any agent on the bus can send
+  Pithagoras work. Leave it out if you do not want that.
+- **On `--reconfigure`**, a run at a terminal also connects services added since.
+  An unattended one, such as an upgrade, keeps what the CT has unless
+  `PITHAGORAS_AUTO_CONNECT=true`. `--dry-run --reconfigure` does not look for any.
+- **Several CTs with one tag**, a stopped CT, or a Honcho, Open Terminal or MQTT CT
+  on another node: the run says so and goes on without it.
+- **A service that was found but cannot be connected** is reported at the end, and
+  the install still counts. One you named yourself stops the run.
+
+The provisioner admits the CT in the firewalls of the services, except the MQTT
+broker's: that one must already admit it (`MQTT_CLIENT_CIDR`).
 
 ## The portal
 
@@ -149,7 +177,30 @@ environment. Each key belongs to this CT alone.
 | [Open Terminal](../open-terminal/README.md) | A workspace in the terminal CT | `OPEN_TERMINAL_URL=` |
 | [RAG](../rag-mcp/README.md) | Document search, and `osr-rag-upload` to add documents (`RAG_AGENT_UPLOAD=false`: search only) | `RAG_CT_ID=none` |
 | [Memora](../memora/README.md), [Mem0](../mem0/README.md), [Agentic Memora](../agentic-memora/README.md) | Long-term memory of the agent's own | `<NAME>_CT_ID=none` |
-| [hcom](../hcom/README.md) | `osr-bus` and instructions in pi's `AGENTS.md` | See its README |
+| [hcom](../hcom/README.md) | `osr-bus` and instructions in pi's `AGENTS.md` | See its README; `MQTT_CT_ID=none` keeps it from being installed |
+
+## Tools for the agent
+
+The CT has git, `rg`, `fd` (as `fdfind`), Python 3, Node.js, a C compiler, and:
+
+- **`uv` and `uvx`**: Python packages and Python MCP servers. Debian's own `pip`
+  and `venv` are not installed. What uv downloads stays in the agent's home.
+- **`gh`**: the pull requests of the git extension. Sign in once with
+  `gh auth login` in the portal's terminal. The agent, and everyone who can sign
+  in to the portal, can then use that GitHub account, so give it a token limited
+  to the repositories it needs.
+
+Some features that are off by default need more, which this target does not install:
+
+| Feature | Needs |
+|---|---|
+| Extension `browser` | Chrome or Chromium in the CT, or Docker |
+| Extension `media` | `ffmpeg`, for video thumbnails and playable copies only |
+| Extensions `docker` and `understory`, the speech services of `voice`, add-ons such as Blender | Docker, which would give the agent root's control of the CT. `voice-servers` uses speech servers you already run |
+| Signal channel | A `signal-cli` daemon you run |
+
+Install a Debian package as root in the CT, for example
+`pct exec 288 -- apt-get install ffmpeg`.
 
 ## Network
 
@@ -185,7 +236,7 @@ pin, and offers the newest GitHub release.
 | "refuses logins for now" | Too many failed logins: wait 15 minutes, then rerun |
 | A model is missing | Its server reports less than 32768 tokens or no tool support: check `/routing/inventory` |
 | Open WebUI cannot reach `pithagoras` | `journalctl -u pithagoras-api`, or `--reconfigure` with `OPENWEBUI=true` |
-| The build fails | It needs GitHub and `registry.npmjs.org`; the previous release keeps running. If the build was killed, raise `MEMORY_MB` |
+| The build or uv's download fails | It needs GitHub and `registry.npmjs.org`; the previous release keeps running. If the build was killed, raise `MEMORY_MB` |
 
 ## Verified, and not yet
 

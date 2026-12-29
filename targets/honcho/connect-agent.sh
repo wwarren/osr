@@ -257,34 +257,6 @@ if (( $# <= 1 )); then
 fi
 
 # --- One agent ------------------------------------------------------------------------
-# honcho_admission IP add|remove: the agent's two rules in the Honcho CT's
-# firewall, as targets/honcho/provision-lxc.sh writes them. Every other line is
-# kept, and the shared swap checks that the file did not change meanwhile.
-# Prints "changed" when it did change the file.
-honcho_admission() {
-  local ip=$1 action=$2 firewall=$pve_etc/firewall/$honcho_ct.fw
-  [[ -f $firewall ]] || return 0
-  cp -- "$firewall" "$stage/seen"
-  python3 - "$stage/seen" "$stage/new" "$ip" "$action" <<'PY' || die "Could not prepare the change to $firewall."
-import pathlib, sys
-seen, new, ip, action = sys.argv[1:]
-lines = pathlib.Path(seen).read_text().splitlines()
-rules = [f"IN ACCEPT -source {ip}/32 -p tcp -dport {port} -log nolog # osr-honcho-{tag}"
-         for port, tag in (("8000", "api"), ("3000", "client-mcp"))]
-if action == "remove":
-    lines = [line for line in lines if line not in rules]
-elif missing := [rule for rule in rules if rule not in lines]:
-    if "[RULES]" not in lines:
-        raise SystemExit("The Honcho CT's firewall file has no [RULES] section")
-    at = lines.index("[RULES]") + 1
-    lines[at:at] = missing
-pathlib.Path(new).write_text("\n".join(lines) + "\n")
-PY
-  ! cmp -s "$stage/seen" "$stage/new" || return 0
-  perl "$targets/pve-firewall-swap.pl" "$firewall" "$stage/seen" "$stage/new" "$honcho_ct" "$pve_etc" >&2 ||
-    die "Could not safely update $firewall."
-  echo changed
-}
 # reconfigure NAME=VALUE...: the agent's own provisioner with its recorded
 # settings, asking nothing.
 reconfigure() {
@@ -306,12 +278,12 @@ if $disconnect; then
   [[ $(honcho_address) == "$honcho_ip" ]] || die "$kind CT $agent_ct is not connected to Honcho CT $honcho_ct."
   ! in_webui || ask_admin_token
   reconfigure HONCHO_URL= || die "$kind CT $agent_ct was not disconnected (above)."
-  honcho_admission "$agent_ip" remove >/dev/null || die "$kind CT $agent_ct is disconnected, but Honcho CT $honcho_ct's firewall still admits it (above)."
+  hc_admission "$honcho_ct" "$agent_ip" remove >/dev/null || die "$kind CT $agent_ct is disconnected, but Honcho CT $honcho_ct's firewall still admits it (above)."
   echo "$kind CT $agent_ct is disconnected from Honcho; its memories stay in CT $honcho_ct."
   exit 0
 fi
 ! in_webui || ask_admin_token
-changed=$(honcho_admission "$agent_ip" add) || exit 1
+changed=$(hc_admission "$honcho_ct" "$agent_ip" add) || exit 1
 if [[ -n $changed ]]; then
   note "Honcho CT $honcho_ct admits $agent_ip. Waiting for Proxmox to apply the rule."
   sleep 12     # pve-firewall compiles changed rules every 10 seconds

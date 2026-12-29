@@ -59,6 +59,8 @@ PT_ETC=${PT_ETC:-/etc/pithagoras-target}
 OPT_DIR=${OPT_DIR:-/opt/pithagoras}
 # pi's own command line, the version the portal runs.
 BIN_LINK=${BIN_LINK:-/usr/local/bin/pi}
+# uv and uvx, for the agent.
+UV_DIR=${UV_DIR:-/usr/local/bin}
 UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
 DIRECT_LIB=${DIRECT_LIB:-/usr/local/lib/pithagoras-direct.py}
 API_LIB=${API_LIB:-/usr/local/lib/pithagoras-api.py}
@@ -76,6 +78,11 @@ MIN_CONTEXT=32768
 DEFAULT_PITHAGORAS_VERSION=0.3.0
 DEFAULT_PITHAGORAS_COMMIT=fd4678692c209de5e736255e240350fe9d3132d4
 PITHAGORAS_REPO=https://github.com/thecodacus/pithagoras.git
+# uv, which starts Python MCP servers (uvx) and brings the agent Python packages:
+# the version of upstream's image, with the SHA-256 of its release files.
+UV_VERSION=0.12.1
+UV_SHA256_X86_64=47823f814693bab8623308341369190de30b5c621eec5b1ee20352eae8c7982c
+UV_SHA256_AARCH64=ce218dad9eb48a39dd86160bec6291fac7275f20a9cabcc4bc10dd2c757208f8
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 note() { printf '%s\n' "$*" >&2; }
@@ -292,6 +299,34 @@ nodesource_repo() {
       gpg --batch --yes --dearmor -o "$keyring"
     printf 'deb [signed-by=%s] https://deb.nodesource.com/node_24.x nodistro main\n' "$keyring" > "$list" )
   chmod 0644 -- "$keyring" "$list"
+}
+
+# uv_asset MACHINE: the uv release file for `uname -m`, and its SHA-256.
+uv_asset() {
+  case $1 in
+    x86_64) printf 'uv-x86_64-unknown-linux-musl.tar.gz %s\n' "$UV_SHA256_X86_64" ;;
+    aarch64) printf 'uv-aarch64-unknown-linux-musl.tar.gz %s\n' "$UV_SHA256_AARCH64" ;;
+    *) return 1 ;;
+  esac
+}
+# uv_ok: the pinned uv and uvx are installed.
+uv_ok() {
+  local version
+  [[ -x $UV_DIR/uv && -x $UV_DIR/uvx ]] || return 1
+  version=$("$UV_DIR/uv" --version 2>/dev/null) || return 1
+  [[ "$version " == "uv $UV_VERSION "* ]]
+}
+# install_uv WORK_DIR: download uv there, check it and put it in UV_DIR.
+install_uv() {
+  local work=$1 asset sum
+  read -r asset sum < <(uv_asset "$(uname -m)") || { note "No uv release is recorded here for $(uname -m)."; return 1; }
+  curl --fail --silent --show-error --location --max-time 300 -o "$work/uv.tar.gz" \
+    "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$asset" || return 1
+  printf '%s  %s\n' "$sum" "$work/uv.tar.gz" | sha256sum --check --status ||
+    { note "$asset does not have the recorded SHA-256."; return 1; }
+  mkdir -p "$work/uv" &&
+    tar -xzf "$work/uv.tar.gz" -C "$work/uv" --strip-components=1 --no-same-owner &&
+    install -m 0755 "$work/uv/uv" "$work/uv/uvx" "$UV_DIR/" && uv_ok
 }
 
 # providers_json CONTEXT MAX_TOKENS DIRECT_URL PREVIOUS NAME=MODELS_FILE...: pi's
@@ -666,7 +701,7 @@ OPEN_TERMINAL_URL=${OPEN_TERMINAL_URL%/}
 [[ $PITHAGORAS_API_PERMISSIONS =~ ^(allow|reject)$ ]] || die 'PITHAGORAS_API_PERMISSIONS must be allow or reject.'
 [[ $HEALTH_TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] || die 'Invalid HEALTH_TIMEOUT.'
 [[ $CHAT_PROBE_TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] || die 'Invalid CHAT_PROBE_TIMEOUT.'
-for path_var in PT_USER_HOME PT_ETC OPT_DIR BIN_LINK UNIT_DIR LOCK_FILE DIRECT_LIB API_LIB NODESOURCE_KEYRING NODESOURCE_LIST; do
+for path_var in PT_USER_HOME PT_ETC OPT_DIR BIN_LINK UV_DIR UNIT_DIR LOCK_FILE DIRECT_LIB API_LIB NODESOURCE_KEYRING NODESOURCE_LIST; do
   [[ ${!path_var} =~ ^/[A-Za-z0-9._/-]+$ && ${!path_var} != *..* ]] || die "Invalid $path_var."
 done
 for user_var in PT_USER BUILD_USER DIRECT_USER API_USER; do
@@ -678,8 +713,9 @@ done
 
 if (( dry_run )); then
   printf '+ verify %s/v1/models (with the router API key) advertises %s\n' "$ROUTER_URL" "$PITHAGORAS_MODEL"
-  printf '+ apt-get install ca-certificates curl git openssh-client ripgrep fd-find file wget python3 build-essential openssl util-linux iproute2\n'
+  printf '+ apt-get install ca-certificates curl git openssh-client ripgrep fd-find file wget python3 build-essential openssl util-linux iproute2 gh\n'
   printf '+ install Node.js 24 from the NodeSource signed apt repository unless a current one is there\n'
+  printf '+ install uv and uvx %s from its GitHub release in %s, checked against the recorded SHA-256\n' "$UV_VERSION" "$UV_DIR"
   printf '+ create unprivileged users %s (agent), %s (build) and %s (dispatcher)\n' "$PT_USER" "$BUILD_USER" "$DIRECT_USER"
   if [[ $PITHAGORAS_VERSION == "$DEFAULT_PITHAGORAS_VERSION" ]]; then
     printf '+ fetch %s v%s, which must be commit %s\n' "$PITHAGORAS_REPO" "$PITHAGORAS_VERSION" "$DEFAULT_PITHAGORAS_COMMIT"
@@ -1020,7 +1056,7 @@ if [[ $PITHAGORAS_API == true ]]; then
   api_key_sha256=missing
   [[ ! -s $API_KEY ]] || api_key_sha256=$(tr -d '\r\n' < "$API_KEY" | sha256sum | cut -d' ' -f1)
 fi
-if [[ -f $PT_ETC/settings ]] && app_current &&
+if [[ -f $PT_ETC/settings ]] && app_current && uv_ok && command -v gh >/dev/null &&
    systemctl is-active --quiet "$DIRECT_UNIT" && direct_healthy; then
   build_providers "$stage/providers.json"
   providers_sha256=$(sha256sum "$stage/providers.json" | cut -d' ' -f1)
@@ -1058,7 +1094,7 @@ for file in "$NODESOURCE_KEYRING" "$NODESOURCE_LIST"; do
 done
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl git openssh-client ripgrep fd-find file wget python3 \
-  build-essential openssl util-linux iproute2
+  build-essential openssl util-linux iproute2 gh
 if ! node_ok; then
   note 'Installing Node.js 24 from the NodeSource signed apt repository.'
   apt-get install -y --no-install-recommends gnupg
@@ -1068,6 +1104,11 @@ if ! node_ok; then
 fi
 node_ok || die 'Pithagoras needs Node.js 24.24.0 (or 26.15.1) or newer here.'
 command -v npm >/dev/null || die 'npm was not installed with Node.js.'
+if ! uv_ok; then
+  note "Installing uv $UV_VERSION."
+  install -d -m 0755 "$UV_DIR"
+  install_uv "$stage" || die "uv $UV_VERSION could not be installed (output above). It needs github.com. The running portal was not stopped or changed."
+fi
 if ! id "$PT_USER" >/dev/null 2>&1; then
   useradd --create-home --home-dir "$PT_USER_HOME" --shell /bin/bash "$PT_USER"
 fi

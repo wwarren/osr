@@ -95,6 +95,8 @@ bash targets/mem0/connect-agent.sh --disconnect   # what is stored stays
 
 The agent provisioners also take `RAG_CT_ID`, `MEMORA_CT_ID`,
 `AGENTIC_MEMORA_CT_ID`, `MEM0_CT_ID`, and `HONCHO_URL` with `HONCHO_CT_ID`.
+Pithagoras's finds these targets by their tags and connects them without asking
+([how](targets/pithagoras/README.md#services-it-finds)).
 
 RAG, Memora, Agentic Memora and Mem0 reach every agent as MCP tools. Honcho reaches Hermes,
 OpenClaw and OpenCode through their memory plugins, which capture conversations,

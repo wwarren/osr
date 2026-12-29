@@ -299,6 +299,15 @@ case $cmd in
     else
       case $all in
         'test -f /etc/pithagoras-target/settings') [[ -e $FAKE_DIR/ct$id/installed ]] ;;
+        'cat /etc/pithagoras-target/services-off') cat "$FAKE_DIR/ct$id/services-off" 2>/dev/null || exit 1 ;;
+        *'> /etc/pithagoras-target/services-off sh '*) printf '%s\n' "$5" > "$FAKE_DIR/ct$id/services-off" ;;
+        'sh -c [ ! -r /etc/osr-'*-ct*) [[ ! -e $FAKE_DIR/ct$id/rag-ct || $all != *osr-rag-client* ]] || cat "$FAKE_DIR/ct$id/rag-ct" ;;
+        'test -s /etc/osr-hcom/target') [[ -e $FAKE_DIR/ct$id/hcom ]] ;;
+        'test -s /etc/mqtt-target/relay.json') [[ $id == 286 ]] ;;
+        'test -x /usr/local/sbin/rag-clients') [[ $id == 291 ]] ;;
+        'test -x /usr/local/sbin/memora-clients') [[ $id == 292 ]] ;;
+        'test -x /usr/local/sbin/mem0-clients') [[ $id == 293 ]] ;;
+        'test -x /usr/local/sbin/agentic-memora-clients') [[ $id == 294 ]] ;;
         'cat /etc/pithagoras-target/settings') cat "$FAKE_DIR/ct$id/settings" 2>/dev/null || exit 1 ;;
         sh\ -c\ *ip\ -4\ -o\ addr*) echo 192.0.2.84 ;;
         getent\ ahostsv4\ *)
@@ -658,38 +667,137 @@ out=$(real) && fail 'a missing bridge was accepted'
 mkdir -p "$fake/net/lo"; reset_fake
 pass 'a run without root, or without its bridge, is refused before anything is created'
 
+# Every OSR service on the host is found by its tag and connected, without a
+# question. The connectors and hcom's provisioner are stand-ins that log their
+# arguments; they have tests of their own.
+suite=$tmp_root/suite; mkdir -p "$suite/tools" "$suite/targets"
+for dir in pithagoras honcho open-terminal hermes hcom rag-mcp memora mem0 agentic-memora; do
+  cp -R "$here/../$dir" "$suite/targets/$dir"
+done
+cp "$here"/../*.* "$suite/targets/"
+cp "$here"/../../tools/* "$suite/tools/" 2>/dev/null || true
+printf '#!/usr/bin/env bash\nexec "$OSR_REAL_PCT" "$@"\n' > "$suite/tools/pct-cluster.sh"
+for dir in rag-mcp memora mem0 agentic-memora; do
+  printf '#!/usr/bin/env bash\necho "connect %s $*" >> "$FAKE_LOG"\n[[ ${FAKE_CONNECT_FAILS:-} != %s ]]\n' "$dir" "$dir" > "$suite/targets/$dir/connect-agent.sh"
+done
+printf '#!/usr/bin/env bash\necho "hcom CT_ID=$CT_ID MQTT_CT_ID=$MQTT_CT_ID HCOM_TARGET=$HCOM_TARGET" >> "$FAKE_LOG"\n' > "$suite/targets/hcom/provision-lxc.sh"
+printf '#!/usr/bin/env bash\necho "sleep $*" >> "$FAKE_LOG"\n' > "$bin/sleep"; chmod +x "$bin/sleep"
+provision_real=$provision; provision=$suite/targets/pithagoras/provision-lxc.sh
+services='270:open-terminal:70 285:honcho:85 286:mqtt:86 291:rag-mcp:91 292:memora:92 293:mem0:93 294:agentic-memora:94'
+family() {  # family: a host with the router and one CT of each service
+  local entry id tag ip
+  lxc=$(mktemp -d "$tmp_root/lxc.XXXXXX")
+  printf 'net0: name=eth0,bridge=vmbr0,ip=192.0.2.80/24,gw=192.0.2.1\ntags: osr-router\n' > "$lxc/280.conf"
+  for entry in $services; do
+    IFS=: read -r id tag ip <<< "$entry"
+    mkdir -p "$fake/ct$id"
+    printf 'net0: name=eth0,bridge=vmbr0,ip=192.0.2.%s/24,gw=192.0.2.1\ntags: osr-target;%s\n' "$ip" "$tag" > "$lxc/$id.conf"
+  done
+  printf '[RULES]\nIN ACCEPT -source 192.0.2.80/32 -p tcp -dport 8000 -log nolog\n' | tee "$fake/pve/firewall/270.fw" > "$fake/pve/firewall/285.fw"
+  printf '[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 1883 -log nolog # osr-hcom-mqtt\n' > "$fake/pve/firewall/286.fw"
+}
+honcho_admits() { [[ $(grep -c -- "-source 192.0.2.84/32 -p tcp -dport \(8000\|3000\) " "$fake/pve/firewall/285.fw") == "$1" ]]; }
+
+reset_fake; family
+out=$(real ROUTER_CT_ID= FAKE_HONCHO_KEY=$honcho_key) || fail "auto-detect: $out"
+[[ $out == *'Found the router: CT 280.'* ]] || fail "the router was not found: $out"
+guest_env=" $(< "$fake/guest-env") "
+[[ $guest_env == *' HONCHO_URL=http://192.0.2.85:8000 '* && $guest_env == *' OPEN_TERMINAL_URL=http://192.0.2.70:8000 '* ]] ||
+  fail "Honcho or Open Terminal not connected: $guest_env"
+honcho_admits 2 || fail "the Honcho firewall: $(cat "$fake/pve/firewall/285.fw")"
+grep -q -- '-source 192.0.2.80/32 ' "$fake/pve/firewall/285.fw" || fail 'another rule of the Honcho firewall was lost'
+grep -qx 'sleep 12' "$log" || fail 'the run did not wait for the new firewall rules'
+for want in 'connect rag-mcp 291' 'connect memora 292' 'connect mem0 293' 'connect agentic-memora 294'; do
+  grep -qx "$want pithagoras 284" "$log" || fail "missing: $want"
+done
+grep -qx 'hcom CT_ID=284 MQTT_CT_ID=286 HCOM_TARGET=pithagoras' "$log" || fail 'hcom was not installed'
+[[ $out == *'rerun with its setting as none: HONCHO_URL=none OPEN_TERMINAL_URL=none RAG_CT_ID=none MEMORA_CT_ID=none MEM0_CT_ID=none AGENTIC_MEMORA_CT_ID=none MQTT_CT_ID=none'* ]] ||
+  fail "the plan does not name what was found: $out"
+[[ -z $(secrets_in_argv) ]] || fail "a secret appeared in a command line: $(secrets_in_argv)"
+pass 'the router, Honcho, Open Terminal, RAG, the memory targets and hcom are found by their tags and connected; Honcho admits the new CT'
+
+# "none" is remembered; an unattended reconfigure adds nothing on its own.
+reset_fake; family
+out=$(real HONCHO_URL=none RAG_CT_ID=none MQTT_CT_ID=none) || fail "opt-outs: $out"
+[[ $(< "$fake/ct284/services-off") == 'honcho rag-mcp mqtt' ]] || fail "opt-outs recorded: $(cat "$fake/ct284/services-off" 2>&1)"
+honcho_admits 0 && ! grep -qE 'connect rag-mcp|^hcom ' "$log" || fail 'a service set to none was connected'
+grep -q 'connect memora 292' "$log" || fail 'the other services were not connected'
+: > "$log"
+out=$(real --reconfigure PITHAGORAS_AUTO_CONNECT=true) || fail "reconfigure after opt-outs: $out"
+honcho_admits 0 && ! grep -qE 'connect rag-mcp|^hcom ' "$log" || fail 'a service turned off came back'
+out=$(real --reconfigure HONCHO_URL=http://192.0.2.85:8000 FAKE_HONCHO_KEY=$honcho_key) || fail "Honcho back on: $out"
+[[ $(< "$fake/ct284/services-off") == 'rag-mcp mqtt' ]] && honcho_admits 2 || fail 'naming a service does not turn it on again'
+out=$(real --reconfigure HONCHO_URL=) || fail "Honcho off: $out"
+honcho_admits 0 || fail 'the Honcho firewall still admits the CT after HONCHO_URL='
+reset_fake; family
+out=$(real PITHAGORAS_AUTO_CONNECT=false) || fail "auto-connect off: $out"
+grep -qE '^connect |^hcom ' "$log" && fail 'PITHAGORAS_AUTO_CONNECT=false connected something'
+: > "$log"
+out=$(real --reconfigure) || fail "unattended reconfigure: $out"
+grep -qE '^connect |^hcom ' "$log" && fail 'an unattended reconfigure (an upgrade) connected something new'
+out=$(real --reconfigure PITHAGORAS_AUTO_CONNECT=true FAKE_HONCHO_KEY=$honcho_key) || fail "asked-for detection: $out"
+grep -q 'connect rag-mcp 291' "$log" && grep -q '^hcom ' "$log" && honcho_admits 2 || fail 'PITHAGORAS_AUTO_CONNECT=true connected nothing on a reconfigure'
+pass '"none" is remembered and can be undone; an unattended reconfigure keeps what is there unless PITHAGORAS_AUTO_CONNECT=true'
+
+# What cannot be used is named and skipped; a found service that fails to
+# connect does not fail the install, one that was asked for does.
+reset_fake; family
+rmdir "$fake/ct291"
+cp "$lxc/292.conf" "$lxc/295.conf"
+printf '[RULES]\nIN ACCEPT -source 198.51.100.0/24 -p tcp -dport 1883 -log nolog # osr-hcom-mqtt\n' > "$fake/pve/firewall/286.fw"
+out=$(real FAKE_CONNECT_FAILS=mem0 FAKE_HONCHO_KEY=$honcho_key) || fail "unusable services failed the install: $out"
+[[ $out == *'RAG CT 291 is stopped or not completely installed'* ]] || fail "stopped RAG CT: $out"
+[[ $out == *'Several CTs are tagged memora (292 295)'*'MEMORA_CT_ID'* ]] || fail "two Memora CTs: $out"
+[[ $out == *'does not admit 192.0.2.84'*'could not be connected (reasons above): Mem0, hcom.'* ]] || fail "failed connections: $out"
+grep -qE 'connect (rag-mcp|memora) |^hcom ' "$log" && fail 'an unusable service was connected'
+[[ $out == *'Web UI: http://192.0.2.84:4100/'* ]] || fail "no summary: $out"
+out=$(real --reconfigure MEM0_CT_ID=293 FAKE_CONNECT_FAILS=mem0) && fail 'a failure to connect a named service was ignored'
+[[ $out == *'Mem0 is not connected'* ]] || fail "named service: $out"
+reset_fake; family
+out=$(real PITHAGORAS_AUTO_CONNECT=maybe) && fail 'an invalid PITHAGORAS_AUTO_CONNECT was accepted'
+grep -q 'pct create' "$log" && fail 'a CT was created with an invalid PITHAGORAS_AUTO_CONNECT'
+provision=$provision_real
+pass 'stopped, ambiguous or unreachable services are named and skipped; only a service named by the user can fail the install'
+
 [[ $(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'pithagoras-setup.*' | wc -l) == "$stages_before" ]] ||
   fail 'a run left its host staging directory (it can hold the router key) behind'
 pass 'every run, failed or not, removes its host staging directory'
 
-# Guided prompts: Router first, then the Pithagoras container, its settings,
-# Honcho and Open Terminal; offers come from the PVE configs.
+# Guided prompts: the Pithagoras container, then its settings. The router, Honcho
+# and Open Terminal are found by their tags and not asked for.
 glxc=$(mktemp -d)
 printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.80/24\ntags: osr-router\n' > "$glxc/280.conf"
 printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.85/24\ntags: osr-target;honcho\n' > "$glxc/285.conf"
 printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.70/24\ntags: osr-target;open-terminal\n' > "$glxc/270.conf"
-answers=$'\n282\nlocal:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst\nlocal-lvm\n192.0.2.82/24\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n'
+answers=$'282\nlocal:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst\nlocal-lvm\n192.0.2.82/24\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n'
 out=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$glxc" bash "$provision" --dry-run 2>&1 <<< "$answers") ||
   fail "guided create: $out"
 order=$(sed '/== Pithagoras: /q' <<< "$out" | grep -oE '== [A-Za-z: ]+ ==|Router CT ID or address|New Pithagoras CT ID|amd64 template|Root disk storage|Pithagoras IP/CIDR|Pithagoras gateway|OSR model or tier|Context window|Max reply tokens|Pithagoras release|Web UI and API port|Web UI allowed from|Offer Pithagoras in Open WebUI|Chat endpoint port|When its prompt-injection guard asks|Honcho API URL|Open Terminal URL' | paste -sd'|')
-[[ $order == '== Router ==|Router CT ID or address|== Pithagoras container ==|New Pithagoras CT ID|amd64 template|Root disk storage|Pithagoras IP/CIDR|Pithagoras gateway|== Pithagoras settings ==|OSR model or tier|Context window|Max reply tokens|Pithagoras release|Web UI and API port|Web UI allowed from|Offer Pithagoras in Open WebUI|Chat endpoint port|When its prompt-injection guard asks|== Honcho memory ==|Honcho API URL|== Open Terminal workspace ==|Open Terminal URL|== Pithagoras: create ==' ]] ||
+[[ $order == '== Pithagoras container ==|New Pithagoras CT ID|amd64 template|Root disk storage|Pithagoras IP/CIDR|Pithagoras gateway|== Pithagoras settings ==|OSR model or tier|Context window|Max reply tokens|Pithagoras release|Web UI and API port|Web UI allowed from|Offer Pithagoras in Open WebUI|Chat endpoint port|When its prompt-injection guard asks|== Pithagoras: create ==' ]] ||
   fail "create prompts out of order: $order"
-[[ $out == *'Router CT ID or address [280]'* && $out == *'Pithagoras gateway [192.0.2.1]'* && $out == *'Web UI allowed from (IPv4 CIDR) [192.0.2.0/24]'* &&
+[[ $out == *'Found the router: CT 280.'* && $out == *'Pithagoras gateway [192.0.2.1]'* && $out == *'Web UI allowed from (IPv4 CIDR) [192.0.2.0/24]'* &&
    $out == *'Offer Pithagoras in Open WebUI (as pithagoras)? [Y/n]'* && $out == *'Chat endpoint port (for Open WebUI) [4101]'* ]] ||
   fail "offers: $out"
-[[ $out == *'Honcho API URL (none to skip) [http://192.0.2.85:8000]'* && $out == *'HONCHO_URL=http://192.0.2.85:8000'* &&
-   $out == *'honcho-clients issue pithagoras-282'* ]] || fail "the Honcho CT on this host was not offered or taken: $out"
-[[ $out == *'Open Terminal URL (none to skip) [http://192.0.2.70:8000]'* && $out == *'OPEN_TERMINAL_URL=http://192.0.2.70:8000'* ]] ||
-  fail "the Open Terminal CT on this host was not offered or taken: $out"
+[[ $out == *'HONCHO_URL=http://192.0.2.85:8000'* &&
+   $out == *'honcho-clients issue pithagoras-282'* ]] || fail "the Honcho CT on this host was not taken: $out"
+[[ $out == *'OPEN_TERMINAL_URL=http://192.0.2.70:8000'* ]] ||
+  fail "the Open Terminal CT on this host was not taken: $out"
+[[ $out == *'To leave one out, stop here and rerun with its setting as none: HONCHO_URL=none OPEN_TERMINAL_URL=none'* ]] ||
+  fail "the plan does not say what was found: $out"
+# Two routers: asked, because nothing tells which one is meant.
+cp -R "$glxc" "$tmp_root/two-routers"; cp "$glxc/280.conf" "$tmp_root/two-routers/281.conf"
+out=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$tmp_root/two-routers" bash "$provision" --dry-run 2>&1 <<< $'280\n'"$answers") ||
+  fail "two routers: $out"
+[[ $out == *'Router CT ID or address'* ]] || fail "two routers and no question: $out"
 printf 'net0: name=eth0,bridge=vmbr0,gw=192.0.2.1,ip=192.0.2.82/24\ntags: osr-target;pithagoras\n' > "$glxc/282.conf"
-out=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$glxc" HONCHO_URL= OPEN_TERMINAL_URL= bash "$provision" --dry-run --reconfigure 2>&1 <<< $'\n\n\n\n\n\n\n\n\n\n\n\n\n') ||
+out=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$glxc" HONCHO_URL= OPEN_TERMINAL_URL= bash "$provision" --dry-run --reconfigure 2>&1 <<< $'\n\n\n\n\n\n\n\n\n\n\n\n') ||
   fail "guided reconfigure: $out"
 order=$(sed '/== Pithagoras: /q' <<< "$out" | grep -oE '== [A-Za-z: ]+ ==|Pithagoras CT ID|Router CT ID or address' | paste -sd'|')
-[[ $order == '== Pithagoras container to reconfigure ==|Pithagoras CT ID|== Router ==|Router CT ID or address|== Pithagoras settings ==|== Pithagoras: reconfigure ==' ]] ||
+[[ $order == '== Pithagoras container to reconfigure ==|Pithagoras CT ID|== Pithagoras settings ==|== Pithagoras: reconfigure ==' ]] ||
   fail "reconfigure prompts out of order: $order"
 [[ $out == *'Pithagoras CT ID [282]'* && $out != *'Pithagoras IP/CIDR'* ]] || fail "reconfigure CT offer: $out"
 [[ $out == *'Offer Pithagoras in Open WebUI (as pithagoras)? [y/N]'* ]] || fail "a reconfigure of a CT that records no chat endpoint offers it on: $out"
 rm -rf -- "$glxc"
-pass 'guided prompts: router, container, settings, Open WebUI, Honcho, Open Terminal; a reconfigure starts with the CT, offered by its tag'
+pass 'guided prompts: container, settings, Open WebUI; the router, Honcho and Open Terminal are found; two routers are asked about; a reconfigure starts with the CT, offered by its tag'
 
 printf '%s provision cases passed. No CT was created.\n' "$passed"

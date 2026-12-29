@@ -34,6 +34,7 @@ out=$(dry ROUTER_URL=http://192.168.11.80:8000) || fail 'dry run'
 [[ $out == *'with the router API key'* && $out == *'offering a tool'* ]] || fail 'dry run omitted the router check or chat probe'
 [[ $out == *'web UI on http://<CT IPv4 addresses>:4100/ (generated password in '* ]] || fail "dry run web UI: $out"
 [[ $out == *'Node.js 24 from the NodeSource signed apt repository'* && $out == *'build it as pithagoras-build'* ]] || fail "dry run build plan: $out"
+[[ $out == *' iproute2 gh'* && $out == *'install uv and uvx 0.12.1 from its GitHub release in /usr/local/bin'* ]] || fail "dry run agent tools: $out"
 out=$(dry ROUTER_URL=http://r:8000 PITHAGORAS_VERSION=latest \
   HONCHO_URL=http://192.0.2.85:8000 OPEN_TERMINAL_URL=http://192.0.2.70:8000) || fail 'dry run with integrations'
 [[ $out == *'resolve release latest of https://github.com/thecodacus/pithagoras.git'* ]] || fail 'latest plan'
@@ -84,7 +85,7 @@ pass 'invalid endpoint, model, context, output budget, releases, extensions, por
 # shellcheck disable=SC1090
 source <(awk '/^# Install helpers/{c=1;next} /^# End install helpers\./{c=0} c' "$script")
 for helper in settings_record env_file_update env_file_get models_has chat_probe_body error_message exact_version \
-              tag_commit newest_version source_field node_ok nodesource_repo providers_json provider_ids provider_has \
+              tag_commit newest_version source_field node_ok nodesource_repo uv_asset uv_ok install_uv providers_json provider_ids provider_has \
               pi_config honcho_block subagent_config portal_offers portal_default kindi_target_names; do
   declare -F "$helper" >/dev/null || fail "helper extraction failed: $helper"
 done
@@ -111,6 +112,21 @@ touch "$tmp_root/rel/core/server/dist/index.js" "$tmp_root/rel/core/web/dist/ind
 printf 'VERSION=0.3.0\nCOMMIT=%s\n' "$sha_b" > "$tmp_root/rel/SOURCE"
 [[ $(source_field "$tmp_root/rel" COMMIT) == "$sha_b" && -z $(source_field "$tmp_root/none" COMMIT) ]] || fail source_field
 pass 'releases: exact versions, a tag'"'"'s commit, the newest release, and only finished builds count'
+
+# shellcheck disable=SC1090
+source <(grep -E '^UV_(VERSION|SHA256_[A-Z0-9_]+)=' "$script")
+for machine in x86_64 aarch64; do
+  [[ $(uv_asset "$machine") =~ ^uv-$machine-unknown-linux-musl\.tar\.gz\ [0-9a-f]{64}$ ]] || fail "uv_asset $machine"
+done
+[[ $(uv_asset x86_64) != "$(uv_asset aarch64 | sed s/aarch64/x86_64/)" ]] || fail 'both machines have one uv checksum'
+if uv_asset riscv64; then fail 'a machine without a recorded uv got one'; fi
+UV_DIR=$tmp_root/uv-ok; mkdir -p "$UV_DIR"
+fake_uv() { printf '#!/bin/sh\necho "%s"\n' "$1" > "$UV_DIR/uv"; chmod +x "$UV_DIR/uv"; cp "$UV_DIR/uv" "$UV_DIR/uvx"; }
+if uv_ok; then fail 'uv_ok without uv'; fi
+fake_uv "uv $UV_VERSION (x86_64-unknown-linux-musl)"; uv_ok || fail uv_ok
+fake_uv "uv $UV_VERSION"; uv_ok || fail 'uv_ok: a bare version'
+fake_uv "uv ${UV_VERSION}0"; if uv_ok; then fail 'uv_ok accepted another version'; fi
+pass 'uv: a file and checksum for each machine, and only the pinned version counts'
 
 printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"fast"}]}' > "$tmp_root/osr.json"
 printf '{"data":[{"id":"tool-model","owned_by":"strata-a"}]}' > "$tmp_root/strata.json"
@@ -282,6 +298,21 @@ export FAKE_LOG=$log FAKE_STATE=$state
 stub() { printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$log" "$2" > "$bin/$1"; chmod +x "$bin/$1"; }
 for command_name in chown sleep; do stub "$command_name" 'exit 0'; done
 stub apt-get '[[ $* != *" nodejs"* ]] || rm -f "$FAKE_STATE/old-node"; exit 0'
+stub gh 'exit 0'
+# sha256sum --check: the fake uv release passes for the recorded sum of this machine.
+cat > "$bin/sha256sum" <<'SUM'
+#!/usr/bin/env bash
+[[ $1 == --check ]] || exec /usr/bin/sha256sum "$@"
+read -r sum file
+echo "sha256sum --check $sum" >> "$FAKE_LOG"
+[[ -s $file && -z ${FAKE_UV_TAMPERED:-} ]]
+SUM
+chmod +x "$bin/sha256sum"
+mkdir -p "$tmp_root/uv-release/uv-any"
+printf '#!/bin/sh\necho "uv %s (test)"\n' "$UV_VERSION" > "$tmp_root/uv-release/uv-any/uv"
+cp "$tmp_root/uv-release/uv-any/uv" "$tmp_root/uv-release/uv-any/uvx"
+tar -czf "$tmp_root/uv.tar.gz" -C "$tmp_root/uv-release" uv-any
+export FAKE_UV_FILE=$tmp_root/uv.tar.gz
 stub gpg 'while (( $# )); do [[ $1 != -o ]] || out=$2; shift; done; cat > "$out"'
 stub node '[[ $* != *process.versions* || ! -e $FAKE_STATE/old-node ]]'
 # git: the upstream repository. Release X has commit sha1(X), but for the pinned one.
@@ -402,6 +433,9 @@ def refused():
     if fmt: sys.stdout.write("000")
     sys.exit(7)
 if url.startswith("https://deb.nodesource.com/"): print("KEY"); sys.exit(0)
+if url.startswith("https://github.com/astral-sh/uv/releases/download/"):
+    if os.environ.get("FAKE_UV_DOWN"): refused()
+    reply(200, open(os.environ["FAKE_UV_FILE"], "rb").read())
 router = os.environ.get("FAKE_ROUTER_URL", "http://192.168.11.80:8000")
 terminal = os.environ.get("FAKE_OT_URL", "http://192.0.2.70:8000")
 honcho = "http://192.0.2.85:3000"
@@ -517,7 +551,7 @@ router_key=sk-router-0123456789abcdef
 push_key() { printf '%s\n' "$router_key" > "$deploy/router-api-key"; chmod 0600 "$deploy/router-api-key"; }
 # guest [VAR=value ...]: run the deployed installer in the fake tree.
 guest() {
-  env PATH="$bin:$PATH" PT_USER_HOME="$home" PT_ETC="$etc" OPT_DIR="$opt" BIN_LINK="$tmp_root/usr/local/bin/pi" \
+  env PATH="$bin:$PATH" PT_USER_HOME="$home" PT_ETC="$etc" OPT_DIR="$opt" BIN_LINK="$tmp_root/usr/local/bin/pi" UV_DIR="$tmp_root/usr/local/bin" \
     UNIT_DIR="$units" DIRECT_LIB="$tmp_root/pithagoras-direct.py" API_LIB="$tmp_root/pithagoras-api.py" \
     NODESOURCE_KEYRING="$tmp_root/usr/nodesource.gpg" NODESOURCE_LIST="$tmp_root/etc/nodesource.list" \
     LOCK_FILE="$tmp_root/etc/pithagoras-target.lock" HEALTH_TIMEOUT=2 \
@@ -550,10 +584,22 @@ out=$(guest FAKE_BUILD_FAILS=1) && fail 'a failed build was installed'
   fail 'a refused release left files behind'
 pass 'a source of another commit, or one that does not build, is refused before anything is installed'
 
+reset_tree; push_key
+out=$(guest FAKE_UV_TAMPERED=1) && fail 'a uv with another checksum was installed'
+[[ $out == *'does not have the recorded SHA-256'*'uv 0.12.1 could not be installed'*'was not stopped or changed'* ]] || fail "uv checksum message: $out"
+[[ ! -e $tmp_root/usr/local/bin/uv && ! -e $opt/app ]] || fail 'a refused uv was installed'
+out=$(guest FAKE_UV_DOWN=1) && fail 'the install went on without uv'
+[[ $out == *'uv 0.12.1 could not be installed'* && ! -e $opt/app ]] || fail "uv download message: $out"
+pass 'a uv that cannot be downloaded or has another checksum stops the run before the build'
+
 # 2. A fresh install.
 reset_tree; push_key; touch "$state/old-node"
 out=$(guest) || fail "fresh install: $out"
 grep -q '^apt-get install .* nodejs$' "$log" && grep -q 'signed-by=.*node_24.x' "$tmp_root/etc/nodesource.list" || fail 'Node.js 24 was not installed'
+grep -q '^apt-get install .* gh$' "$log" || fail 'the GitHub CLI was not installed'
+[[ $("$tmp_root/usr/local/bin/uv" --version) == 'uv 0.12.1 (test)' && $(stat -c %a "$tmp_root/usr/local/bin/uvx") == 755 ]] || fail 'uv and uvx'
+grep -q "^curl .*/uv/releases/download/0.12.1/uv-$(uname -m)-unknown-linux-musl.tar.gz\$" "$log" &&
+  grep -qx "sha256sum --check $(uv_asset "$(uname -m)" | cut -d' ' -f2)" "$log" || fail 'uv was not checked against its recorded checksum'
 grep -q '^git ls-remote' "$log" && fail 'the pinned release asked GitHub for its tags'
 grep -q '^git .*fetch .*--depth 1 https://github.com/thecodacus/pithagoras.git fd4678692c209de5e736255e240350fe9d3132d4$' "$log" || fail 'the pinned commit was not fetched'
 grep '^runuser ' "$log" | grep -qv '^runuser -u pithagoras-build -- env -i -C ' && fail 'something was built with this script'"'"'s environment or another account'
@@ -603,7 +649,17 @@ pass 'fresh install: the pinned commit built by its own account, providers and d
 out=$(guest) || fail "rerun: $out"
 [[ $out == *'nothing to do'* ]] || fail "unchanged rerun did work: $out"
 grep -qE '^(apt-get|git|npm|systemctl (restart|stop))' "$log" && fail 'unchanged rerun touched packages, the source or the units'
+grep -q 'astral-sh/uv' "$log" && fail 'unchanged rerun downloaded uv again'
 pass 'an unchanged, healthy installation is left alone, without asking GitHub'
+
+# An installation from before uv was part of this target.
+rm -f "$tmp_root/usr/local/bin/uv" "$tmp_root/usr/local/bin/uvx"
+: > "$log"
+push_key
+out=$(guest) || fail "uv added: $out"
+[[ $out != *'nothing to do'* && -x $tmp_root/usr/local/bin/uvx ]] || fail "an installation without uv was left alone: $out"
+grep -qE '^(git|npm) ' "$log" && fail 'adding uv built Pithagoras again'
+pass 'an installation without uv gets it on a rerun, without a build'
 
 # 4. A new pool model, then a rotated router key: applied without a build.
 : > "$log"

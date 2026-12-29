@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2154  # dry_run comes from the caller
+# shellcheck disable=SC2154  # dry_run and stage come from the caller
 # Honcho client helpers, sourced by the agent provisioners (Hermes, OpenClaw,
 # DeepSeek Harness) on the Proxmox host. An agent CT becomes a client of the
 # Honcho CT's gateway: it gets its own key (Honcho stores only its hash),
@@ -7,11 +7,13 @@
 # Terminal workspace is. It can be revoked on its own and reaches neither
 # another agent's memory nor an Open WebUI user's. The Honcho CT's firewall
 # admits agents by address (HONCHO_CLIENT_IPS of targets/honcho/provision-lxc.sh).
-# The caller defines die, note and dry_run.
+# The caller defines die, note and dry_run, and for hc_admission a private,
+# existing stage directory ($stage).
 #
 # Not executable on its own; every function is prefixed hc_.
 
 HC_CLIENTS=/usr/local/sbin/honcho-clients
+HC_LIB_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 # Pure helpers (tested in targets/honcho/test-client-lib.sh) ------------------
 
@@ -67,4 +69,34 @@ hc_disconnect() {
   fi
   pct exec "$ct" -- "$HC_CLIENTS" revoke "$name" --missing-ok ||
     note "Warning: could not revoke Honcho client $name in CT $ct; run honcho-clients revoke $name there."
+}
+
+# hc_admission HONCHO_CT IP add|remove: the agent's two rules in the Honcho CT's
+# firewall, as targets/honcho/provision-lxc.sh writes them. Every other line is
+# kept, and the shared swap checks that the file did not change meanwhile.
+# Prints "changed" when it did change the file.
+hc_admission() {
+  local ct=$1 ip=$2 action=$3 pve_etc=${PVE_ETC:-/etc/pve} firewall
+  firewall=$pve_etc/firewall/$ct.fw
+  [[ -f $firewall ]] || return 0
+  cp -- "$firewall" "$stage/hc-firewall.seen" || die "Could not read $firewall."
+  python3 - "$stage/hc-firewall.seen" "$stage/hc-firewall.new" "$ip" "$action" <<'PYTHON' || die "Could not prepare the change to $firewall."
+import pathlib, sys
+seen, new, ip, action = sys.argv[1:]
+lines = pathlib.Path(seen).read_text().splitlines()
+rules = [f"IN ACCEPT -source {ip}/32 -p tcp -dport {port} -log nolog # osr-honcho-{tag}"
+         for port, tag in (("8000", "api"), ("3000", "client-mcp"))]
+if action == "remove":
+    lines = [line for line in lines if line not in rules]
+elif missing := [rule for rule in rules if rule not in lines]:
+    if "[RULES]" not in lines:
+        raise SystemExit("The Honcho CT's firewall file has no [RULES] section")
+    at = lines.index("[RULES]") + 1
+    lines[at:at] = missing
+pathlib.Path(new).write_text("\n".join(lines) + "\n")
+PYTHON
+  ! cmp -s "$stage/hc-firewall.seen" "$stage/hc-firewall.new" || return 0
+  perl "$HC_LIB_DIR/../pve-firewall-swap.pl" "$firewall" "$stage/hc-firewall.seen" "$stage/hc-firewall.new" "$ct" "$pve_etc" >&2 ||
+    die "Could not safely update $firewall."
+  echo changed
 }
