@@ -1,0 +1,21 @@
+# The model files of TrashCanAI's presets (scripts/trashcan-models.ini at
+# upstream-commit.txt): preset, file, size in bytes, hash, URL. Each URL names
+# a commit of its Hugging Face repository; the SHA-256 is the file's LFS hash
+# there (read from the Hugging Face API for that commit on 2026-12-29).
+# install-target.sh downloads the rows of TRASHCANAI_MODELS. trash-vision has
+# two files: the text model and its image projector.
+trash-qwen35-9b Qwen3.5-9B-Q4_K_M.gguf 5680522464 sha256:03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8 https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf
+trash-qwen35-code Qwen3.5-4B-Q4_K_M.gguf 2740937888 sha256:00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4 https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf
+trash-qwen35-fast Qwen3.5-2B-Q4_K_M.gguf 1280835840 sha256:aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223 https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf
+trash-maple maple-preview-TQ1_0-head-Q4_K.gguf 4984016416 sha256:54016e4d543bd688829e67103fc85b8396db94b7f8eb3f81fa95884e44393872 https://huggingface.co/deepgrove/maple-preview-GGUF/resolve/f5466f918e0c50cdb9d4d47a6f35813509a42a30/maple-preview-TQ1_0-head-Q4_K.gguf
+trash-gemma4-e2b gemma-4-E2B-it-Q4_K_M.gguf 3106738272 sha256:740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8 https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf
+trash-gemma4-e4b gemma-4-E4B-it-Q4_K_M.gguf 4977171584 sha256:85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87 https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf
+trash-moe-qwen Qwen3.6-35B-A3B-UD-Q4_K_M.gguf 22134528992 sha256:ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61 https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+trash-moe-gemma gemma-4-26B-A4B-it-UD-Q4_K_M.gguf 16947541728 sha256:f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/c099eb48e663fd284577b04978a94ffccb261841/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
+trash-fast qwen2.5-coder-1.5b-instruct-q8_0.gguf 1894532160 sha256:507de59046601282ba768a9789900e6ccf60ed93ddf346730b7c68eb0715bc47 https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/f86cb2c1fa58255f8052cc32aeede1b7482d4361/qwen2.5-coder-1.5b-instruct-q8_0.gguf
+trash-social qwen2.5-3b-instruct-q4_k_m.gguf 2104932768 sha256:626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/7dabda4d13d513e3e842b20f0d435c732f172cbe/qwen2.5-3b-instruct-q4_k_m.gguf
+trash-code qwen2.5-coder-7b-instruct-q4_k_m.gguf 4683073536 sha256:509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/13fb94bfda8c8cf22497dc57b78f391a9acb426a/qwen2.5-coder-7b-instruct-q4_k_m.gguf
+trash-deep qwen2.5-coder-14b-instruct-q4_k_m.gguf 8988110272 sha256:c1e659736d89ac1065fb495330fb824d94001974a4bfa78e7270e43476a8d940 https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct-GGUF/resolve/d0a692ef765eefbf2fabb130b3cb2e8917e3d225/qwen2.5-coder-14b-instruct-q4_k_m.gguf
+trash-heavy qwen2.5-coder-32b-instruct-q4_k_m.gguf 19851335872 sha256:4d64b316b5e6319d9613e0d97935d9ebd631fc7e334da400d00085eca749d085 https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF/resolve/9d3053fce650fe1cdbdb75998c2a87add9d178ef/qwen2.5-coder-32b-instruct-q4_k_m.gguf
+trash-vision moondream2-text-model-f16.gguf 2839534976 sha256:4e17e9107fb8781629b3c8ce177de57ffeae90fe14adcf7b99f0eef025889696 https://huggingface.co/moondream/moondream2-gguf/resolve/66f21bff432b523f311e72d4e34cf1925ae75210/moondream2-text-model-f16.gguf
+trash-vision moondream2-mmproj-f16.gguf 909777984 sha256:4cc1cb3660d87ff56432ebeb7884ad35d67c48c7b9f6b2856f305e39c38eed8f https://huggingface.co/moondream/moondream2-gguf/resolve/66f21bff432b523f311e72d4e34cf1925ae75210/moondream2-mmproj-f16.gguf

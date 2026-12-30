@@ -93,7 +93,8 @@ that again and asks what to do, offering what applies:
 (The router's
 row is its LiteLLM; it, AirLLM and hcom install their pins and do not offer
 the upstream release.) A commit the installer must check
-(ComfyUI, Open Terminal, Strata, Xolotl, Avalon, Kindi, Colibri, PolyStrata) is the one upstream
+(ComfyUI, Open Terminal, Strata, Xolotl, Avalon, Kindi, Colibri, PolyStrata,
+TrashCanAI) is the one upstream
 names at that moment, not one reviewed here.
 
 Everything runs from this node. CTs on other nodes are reached as root over
@@ -175,9 +176,9 @@ declare -A OWN_PORTS=(
     [pithagoras]='/etc/pithagoras-target/settings PITHAGORAS_PORT=4100 PITHAGORAS_API_PORT=4101 8765'
     [deepseek-harness]='/etc/deepseek-harness/settings DSH_PORT=3080 DSH_API_PORT=3081'
 )
-TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude
+TARGET_ORDER=(gitea mattermost llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude trashcanai
               freellmapi comfyui open-terminal honcho rag-mcp memora mem0 agentic-memora hermes openclaw deepseek-harness opencode pithagoras mqtt circuitbreaker monitoring)
-MODEL_TARGETS=" llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude "
+MODEL_TARGETS=" llamacpp airllm ollama strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude trashcanai "
 
 # Services and sockets that must be active afterwards if they were active before.
 # NAME=OLD: the unit was called OLD before it was renamed; either one being
@@ -196,6 +197,7 @@ declare -A UNITS=(
     [colibri]='colibri'
     [polystrata]='polystrata'
     [magnitude]='magnitude'
+    [trashcanai]='trashcanai'
     [comfyui]='comfyui'
     # FreeLLMAPI's CT is its container image, without systemd: none here. It is
     # checked by its /api/ping instead (collect_state, http:freellmapi-ping).
@@ -238,6 +240,7 @@ declare -A GUEST_DIR=(
     [xolotl]=xolotl-target-deploy [avalon]=avalon-target-deploy [kindi]=kindi-target-deploy
     [colibri]=colibri-target-deploy [polystrata]=polystrata-target-deploy
     [magnitude]=magnitude-target-deploy
+    [trashcanai]=trashcanai-target-deploy
     [airllm]=airllm-target-deploy [llamacpp]=llama-target-deploy [ollama]=ollama-target-deploy
     [comfyui]=comfyui-target-deploy [open-terminal]=open-terminal-deploy
 )
@@ -253,6 +256,7 @@ declare -A GUEST_FILES=(
     [colibri]='install-target.sh colibri.service model-select.sh'
     [polystrata]='install-target.sh polystrata.service families.sh'
     [magnitude]='install-target.sh magnitude.service magnitude-release.txt model-select.sh'
+    [trashcanai]='install-target.sh trashcanai.service trashcanai-weights.txt upstream-commit.txt llama-commit.txt'
     [airllm]='install-target.sh server.py requirements.txt requirements.lock airllm.env.example airllm-ollama-api.service README.md'
     [llamacpp]='install-target.sh bridge.py requirements.txt llama-server.service llama-ollama-bridge.service llama-server.env.example speculative.sh llama-server-launch.sh bridge.env.example dashboard.py monitor.html llama-dashboard.service'
     [ollama]='install-target.sh ollama.env.example ollama-target.conf README.md'
@@ -1462,6 +1466,7 @@ declare -A UPSTREAM=(
     [colibri]='gh-branch JustVugg/colibri main'
     [polystrata]='gh-branch simplexai-labs/PolyStrata main'
     [magnitude]='gh-release magnitudedev/magnitude @magnitudedev/cli@'
+    [trashcanai]='gh-branch devwithzachary/TrashCanAI main'   # its presets; llama.cpp stays at llama-commit.txt
     [honcho]='gh-release plastic-labs/honcho'
     [deepseek-harness]='npm @deepseek-ai/dsh'
     [opencode]='npm @opencode/cli'
@@ -1531,7 +1536,7 @@ pinned_release() {
         colibri) sed -n 's/^COLIBRI_DEFAULT_COMMIT=//p' "$f" ;;
         polystrata) sed -n 's/^POLYSTRATA_DEFAULT_COMMIT=//p' "$f" ;;
         magnitude) sed -n 's/^version=//p' "$REPO_ROOT/targets/magnitude/magnitude-release.txt" ;;
-        xolotl|avalon|kindi) cat -- "$REPO_ROOT/targets/$1/upstream-commit.txt" ;;
+        xolotl|avalon|kindi|trashcanai) cat -- "$REPO_ROOT/targets/$1/upstream-commit.txt" ;;
         honcho|opencode|pithagoras|freellmapi) repo_default "$1" ;;
         deepseek-harness) repo_default dsh ;;
         router) sed -n 's/^litellm\[proxy\]==//p' "$REPO_ROOT/services/litellm-proxy/requirements.txt" ;;
@@ -1625,7 +1630,7 @@ case $1 in
             head -n 1 ;;
     open-terminal) kv /etc/open-terminal/release OPEN_TERMINAL_VERSION ;;
     strata-avx) rev /opt/strata ;;
-    strata|basalt|xolotl|avalon|kindi|colibri|polystrata) rev "/opt/$1" ;;
+    strata|basalt|xolotl|avalon|kindi|colibri|polystrata|trashcanai) rev "/opt/$1" ;;
     magnitude) readlink /opt/magnitude/cli/current ;;
     # Basalt-Ada keeps Basalt's checkout path in its CT.
     basalt-ada) rev /opt/basalt ;;
@@ -2152,6 +2157,7 @@ decide_releases() {
             colibri) I_ENV[i]="COLIBRI_COMMIT=${REL_COMMIT[$t]}" ;;
             polystrata) I_ENV[i]="POLYSTRATA_COMMIT=${REL_COMMIT[$t]}" ;;
             magnitude) I_ENV[i]="MAGNITUDE_VERSION=${REL_LATEST[$t]}" ;;
+            trashcanai) I_ENV[i]="TRASHCANAI_COMMIT=${REL_COMMIT[$t]}" ;;
         esac
     done
 }

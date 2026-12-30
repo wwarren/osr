@@ -39,7 +39,7 @@ for n, line in enumerate(lines):
 print(" ".join(sorted(names)))
 PY
 }
-for target in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude airllm llamacpp ollama comfyui open-terminal; do
+for target in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude trashcanai airllm llamacpp ollama comfyui open-terminal; do
     listed=$(tables eval "printf '%s\n' \${GUEST_FILES[$target]} | sort | tr '\n' ' '")
     if [[ $target == strata-avx ]]; then
         expected=$(pushed_files strata | tr ' ' '\n' | sort | tr '\n' ' ')
@@ -1045,6 +1045,13 @@ upstream 'https://api.github.com/repos/magnitudedev/magnitude/releases?per_page=
 run_tool '' --yes --only magnitude --latest magnitude
 assert_contains 'Magnitude: installed, the pin and the latest CLI release' "$(printf '%-18s %-6s %-22s %-22s %-17s %s' magnitude 287 0.3.40 "$(sed -n 's/^version=//p' "$ROOT/targets/magnitude/magnitude-release.txt")" 'update available' 99.1.0)" "$out"
 assert_file_contains 'which its installer gets' 'INSTALL 287 env MAGNITUDE_VERSION=99.1.0 bash /root/magnitude-target-deploy/install-target.sh --upgrade' "$tmp/mock/installs.log"
+# TrashCanAI: the tip of main as a commit; its llama.cpp stays at the pin.
+reset_mock
+conf 288 'ai;ai-model;osr-target;trashcanai'; state 288 trashcanai
+trash_commit=$(printf 'e%.0s' {1..40})
+upstream https://api.github.com/repos/devwithzachary/TrashCanAI/commits/main "$trash_commit"
+run_tool '' --yes --only trashcanai --latest trashcanai
+assert_file_contains 'TrashCanAI gets the commit' "INSTALL 288 env TRASHCANAI_COMMIT=$trash_commit bash /root/trashcanai-target-deploy/install-target.sh --upgrade" "$tmp/mock/installs.log"
 # Open WebUI, Honcho, DeepSeek Harness and OpenCode: the chosen release replaces the pin.
 reset_mock
 conf 280 'ai;ai-tools;osr-router;openwebui'; state 280 osr-router open-webui

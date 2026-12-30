@@ -1151,7 +1151,7 @@ def test_model_sizes_default_without_a_router_ini(monkeypatch, tmp_path):
                                   "qwen3.8-flash-next-iq4-xs": "125B",
                                   "glm-5.3-flash": "321B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B",
-                                  **COLIBRI_SIZES, **POLYSTRATA_SIZES, **MAGNITUDE_SIZES}
+                                  **COLIBRI_SIZES, **POLYSTRATA_SIZES, **MAGNITUDE_SIZES, **TRASHCANAI_SIZES}
 
 
 # Colibri's ids that name no size, as router.py and router.ini list them.
@@ -1186,6 +1186,13 @@ POLYSTRATA_SIZES = {
 MAGNITUDE_SIZES = {"deepseek-v4.1-flash-1214": "552B", "inkling-2-mini": "26B",
                    "inkling-2-small": "594B", "nemotron-3.5-bolt-e4b": "7.5B"}
 
+# TrashCanAI's preset names, its model ids.
+TRASHCANAI_SIZES = {"trash-qwen35-9b": "9B", "trash-qwen35-code": "4B", "trash-qwen35-fast": "2B",
+                  "trash-maple": "20B", "trash-gemma4-e2b": "4.6B", "trash-gemma4-e4b": "7.5B",
+                  "trash-moe-qwen": "35B", "trash-moe-gemma": "26B", "trash-fast": "1.5B",
+                  "trash-social": "3B", "trash-code": "7B", "trash-deep": "14B",
+                  "trash-heavy": "32B", "trash-vision": "1.4B"}
+
 
 def test_polystrata_sizes_are_in_router_ini(monkeypatch, tmp_path):
     """router.ini lists the same PolyStrata sizes as the built-in defaults, and
@@ -1218,7 +1225,7 @@ def test_legacy_per_kind_size_keys_still_apply(monkeypatch, tmp_path):
     assert router.MODEL_SIZES == {"qwen3.8-flash-next": "125B", "my-basalt": "100B", **quants,
                                   "glm-5.3-flash": "300B", "deepseek-v4.1-flash": "552B",
                                   "qwen3.8-flash-next-avalon": "125B", **COLIBRI_SIZES,
-                                  **POLYSTRATA_SIZES, **MAGNITUDE_SIZES}
+                                  **POLYSTRATA_SIZES, **MAGNITUDE_SIZES, **TRASHCANAI_SIZES}
 
 
 @pytest.mark.parametrize("port", [8080, 11434])
@@ -1566,6 +1573,74 @@ def test_magnitude_ids_are_sized_by_model_name(monkeypatch, model, base, size):
     assert router.gguf_base_name(model) == base
     entry = _openai_listing(router, "magnitude+http://h:10100/inference", [{"id": model}])[model]
     assert entry["params_b"] == size
+
+
+def trashcanai_entry(name, *args, **fields):
+    """A /v1/models entry as llama-server's model router writes it."""
+    return {"id": name, "object": "model", "owned_by": "llamacpp", "context_length": 262144,
+            "status": {"value": "unloaded", "args": ["/x/llama-server", "--jinja", "--alias", name, *args]}, **fields}
+
+
+def test_trashcanai_discovery_and_dispatch(monkeypatch):
+    """TrashCanAI's context_length is the model's training limit; the window it
+    serves is the preset's --ctx-size. One request at a time."""
+    trashcanai = "trashcanai+http://10.0.0.18:8080"
+    calls = []
+
+    def handler(request):
+        calls.append(request.headers.get("authorization"))
+        if request.headers.get("authorization") != "Bearer trashcanai-secret":
+            return httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"object": "list", "data": [
+                trashcanai_entry("trash-qwen35-9b", "--ctx-size", "8192", "--parallel", "1"),
+                trashcanai_entry("trash-vision", "--ctx-size", "2048")]})
+        if request.url.path == "/v1/chat/completions":
+            return streamed(200, {"model": json.loads(request.content)["model"]})
+        return httpx.Response(404)
+
+    router = load_router(monkeypatch, MODEL_SERVERS=trashcanai, TRASHCANAI_API_KEY="trashcanai-secret",
+                         ROUTER_API_KEY="client-secret")
+    router._HTTP["transport"] = httpx.MockTransport(handler)
+    with TestClient(router.app) as client:
+        models = {e["name"]: e for e in router.INVENTORY["models"]}
+        response = client.post("/v1/chat/completions", headers={"Authorization": "Bearer client-secret"},
+                               json={"model": "trash-qwen35-9b", "messages": [user("hi")], "tools": TOOLS})
+    big, small = models["trash-qwen35-9b"], models["trash-vision"]
+    assert (big["params_b"], big["tools"], big["served_context_length"]) == (9, True, 8192)
+    assert (small["params_b"], small["tools"], small["served_context_length"]) == (1.4, None, 2048)
+    assert response.status_code == 200 and response.json()["model"] == "trash-qwen35-9b"
+    assert response.headers["x-router-server"] == trashcanai
+    assert set(calls) == {"Bearer trashcanai-secret"}
+
+
+@pytest.mark.parametrize("args, served", [
+    (["--ctx-size", "4096"], 4096), (["-c", "8192", "-np", "2"], 4096),
+    (["--ctx-size", "0"], None), (["--ctx-size"], None), ([], None)])
+def test_trashcanai_context_is_what_the_preset_serves(monkeypatch, args, served):
+    """Never the training limit: a prompt sized for that would be refused."""
+    router = load_router(monkeypatch)
+    entry = _openai_listing(router, "trashcanai+http://h:8080", [trashcanai_entry("trash-fast", *args)])["trash-fast"]
+    assert entry.get("served_context_length") == served
+
+
+def test_trashcanai_without_a_status_has_no_context(monkeypatch):
+    router = load_router(monkeypatch)
+    for status in (None, "loaded", {"value": "loaded"}, {"args": "--ctx-size 4096"}):
+        listing = _openai_listing(router, "trashcanai+http://h:8080", [{**trashcanai_entry("trash-fast"), "status": status}])
+        assert listing["trash-fast"].get("served_context_length") is None
+
+
+def test_trashcanai_sizes_are_in_router_ini(monkeypatch, tmp_path):
+    """Every preset the target can serve has its size, here and by default."""
+    ini = (ROOT / "services/osr-router/router.ini").read_text()
+    router = load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini"))
+    presets = {line.split()[0] for line in (ROOT / "targets/trashcanai/trashcanai-weights.txt").read_text().splitlines()
+               if line and not line.startswith("#")}
+    assert presets == set(TRASHCANAI_SIZES)
+    for name, size in TRASHCANAI_SIZES.items():
+        assert f"\n{name} = {size}\n" in ini
+        assert router.parse_params_billions(size) > 0
 
 
 def test_magnitude_sizes_are_in_router_ini(monkeypatch, tmp_path):
@@ -2267,23 +2342,23 @@ def test_tool_kinds_setting(monkeypatch, tmp_path, caplog):
     """A kind left out of tool_kinds is unknown again; a name that is not a
     /v1/models kind is ignored with a warning."""
     ini = (ROOT / "services/osr-router/router.ini").read_text()
-    assert "\ntool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude\n" in ini
+    assert "\ntool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai\n" in ini
     custom = tmp_path / "router.ini"
-    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
+    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai",
                                   "tool_kinds = Avalon, ollama, nonsense"))
     with caplog.at_level("WARNING", logger="router"):
         router = load_router(monkeypatch, ROUTER_INI=str(custom))
     assert router.TOOL_KINDS == {"avalon"}
     assert sorted(r.getMessage() for r in caplog.records if "tool_kinds" in r.getMessage()) == [
-        "ignoring [classification] tool_kinds entry 'nonsense' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, xolotl)",
-        "ignoring [classification] tool_kinds entry 'ollama' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, xolotl)"]
+        "ignoring [classification] tool_kinds entry 'nonsense' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, trashcanai, xolotl)",
+        "ignoring [classification] tool_kinds entry 'ollama' (use avalon, basalt, colibri, kindi, magnitude, maya, polystrata, strata, trashcanai, xolotl)"]
     assert _openai_listing(router, "avalon+http://h:8080", [{"id": "m"}])["m"]["tools"] is True
     assert _openai_listing(router, "strata+http://h:8080", [{"id": "m"}])["m"]["tools"] is None
-    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude", "tool_kinds ="))
+    custom.write_text(ini.replace("tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai", "tool_kinds ="))
     assert load_router(monkeypatch, ROUTER_INI=str(custom)).TOOL_KINDS == frozenset()
     # The built-in default matches router.ini, for a router.ini without the line.
     assert load_router(monkeypatch, ROUTER_INI=str(tmp_path / "missing.ini")).TOOL_KINDS == {
-        "strata", "basalt", "maya", "xolotl", "avalon", "kindi", "colibri", "polystrata", "magnitude"}
+        "strata", "basalt", "maya", "xolotl", "avalon", "kindi", "colibri", "polystrata", "magnitude", "trashcanai"}
 
 
 @pytest.mark.parametrize("body,expected", [

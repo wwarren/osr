@@ -853,6 +853,8 @@ valid_ollama_addr() {
   [[ "$raw" == polystrata://* ]] && raw="${raw#polystrata://}"
   raw="${raw#magnitude+}"
   [[ "$raw" == magnitude://* ]] && raw="${raw#magnitude://}"
+  raw="${raw#trashcanai+}"
+  [[ "$raw" == trashcanai://* ]] && raw="${raw#trashcanai://}"
   if [[ "$raw" == http://* || "$raw" == https://* ]]; then
     valid_http_url "$raw"; return $?
   fi
@@ -866,7 +868,7 @@ valid_ollama_addr() {
 }
 # Normalise any accepted form to a base URL with an explicit port.
 # Stored form: http://host:port for Ollama or a kind-prefixed URL for
-# LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata and Magnitude, matching the manager, router and monitor.
+# LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude and TrashCanAI, matching the manager, router and monitor.
 normalize_ollama_url() {
   local raw="${1%/}" prefix="" port="$OLLAMA_PORT"
   if [[ "$raw" == lmstudio+* ]]; then
@@ -909,6 +911,10 @@ normalize_ollama_url() {
     prefix="magnitude+"; raw="${raw#magnitude+}"; port="${MAGNITUDE_PORT:-10100}"
   elif [[ "$raw" == magnitude://* ]]; then
     prefix="magnitude+"; raw="${raw#magnitude://}"; port="${MAGNITUDE_PORT:-10100}"
+  elif [[ "$raw" == trashcanai+* ]]; then
+    prefix="trashcanai+"; raw="${raw#trashcanai+}"; port="${TRASHCANAI_PORT:-8080}"
+  elif [[ "$raw" == trashcanai://* ]]; then
+    prefix="trashcanai+"; raw="${raw#trashcanai://}"; port="${TRASHCANAI_PORT:-8080}"
   fi
   if [[ "$raw" == http://* || "$raw" == https://* ]]; then
     :
@@ -1041,6 +1047,7 @@ target_table() {
     'kindi|model|Kindi (Ternary-Bonsai-2 2B-27B) on a small or old NVIDIA GPU (Kepler to RTX 50), or the CPU|kindi+http://@IP@:@PORT@|kindi|optional:nvidia' \
     'colibri|model|Colibri: large MoE models with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan); you place the model|colibri+http://@IP@:@PORT@|colibri|optional:nvidia,amd,intel' \
     'magnitude|model|Magnitude: open models from 1.7B to 594B, the quant chosen for this CT and experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan)|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel' \
+    'trashcanai|model|TrashCanAI: llama.cpp with presets tuned for a 2013 Mac Pro (its two FirePro cards through Vulkan, or the CPU)|trashcanai+http://@IP@:@PORT@|trashcanai|' \
     'llamacpp|model|llama.cpp llama-server behind an Ollama bridge (CUDA, or Vulkan on AMD/Intel Arc)|http://@IP@:11434||required:nvidia,amd,intel' \
     'strata|model|Strata (Qwen3.8-Flash-Next) on an NVIDIA GPU|strata+http://@IP@:@PORT@|strata|required:nvidia' \
     'strata-avx|model|Strata AVX: Qwen4-35B-A3B on an AVX-only CPU and NVIDIA RTX 20 or newer GPU|strata+http://@IP@:@PORT@|strata|required:nvidia:rtx20,rtx30,rtx40,rtx50' \
@@ -1095,6 +1102,8 @@ llamacpp_model_given() {
 # with COLIBRI_BACKEND=cuda or vulkan and none with cpu; Magnitude likewise with
 # MAGNITUDE_BACKEND=gpu or cpu (it picks CUDA or Vulkan itself). Ollama and
 # ComfyUI follow GPU (nvidia, amd or intel picks one; no or none runs on the CPU).
+# TrashCanAI has none here: it takes a Mac Pro's two cards together, which its
+# provisioner finds itself (one card per target is all this step hands out).
 target_gpu_spec() {
   local need vendors gens
   IFS=: read -r need vendors gens <<< "$(target_field "$1" gpu)" || true
@@ -1636,10 +1645,10 @@ target_gpu_env() {
   esac
 }
 
-# Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri and Magnitude take a template; the others choose or prompt for theirs.
+# Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude and TrashCanAI take a template; the others choose or prompt for theirs.
 target_needs_template() {
   [[ "$1" == strata || "$1" == strata-avx || "$1" == polystrata || "$1" == basalt || "$1" == basalt-ada || "$1" == maya || "$1" == xolotl ||
-     "$1" == avalon || "$1" == kindi || "$1" == colibri || "$1" == magnitude ]]
+     "$1" == avalon || "$1" == kindi || "$1" == colibri || "$1" == magnitude || "$1" == trashcanai ]]
 }
 
 # The newer NVIDIA repositories do not carry the targets' CUDA defaults.
@@ -1697,7 +1706,7 @@ normalize_target_selection() {
 
 target_category() {
   case "$1" in
-    ollama|airllm|kindi|colibri|magnitude|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
+    ollama|airllm|kindi|colibri|magnitude|trashcanai|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
       echo inference-engines ;;
     hermes|openclaw|deepseek-harness|opencode|pithagoras) echo agent-harnesses ;;
     gitea|mattermost|honcho|open-terminal|rag-mcp|memora|mem0|agentic-memora) echo accessories ;;
@@ -1826,6 +1835,13 @@ valid_colibri_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{1,5}$ ]] && (( $1 >= 40 )); }
 valid_magnitude_template() { valid_strata_template "$1"; }
 valid_magnitude_memory_mb() { [[ $1 =~ ^[1-9][0-9]{3,8}$ ]] && (( $1 >= 8192 )); }
 valid_magnitude_rootfs_gb() { [[ $1 =~ ^[1-9][0-9]{1,5}$ ]] && (( $1 >= 20 )); }
+# TrashCanAI: its Vulkan build needs Debian 13 (Mesa and shader compiler); only
+# TRASHCANAI_BACKEND=cpu also runs on Debian 12 and Ubuntu 24.04.
+valid_trashcanai_template() {
+  [[ "$1" == *:vztmpl/debian-13-* ]] && return 0
+  [[ "${TRASHCANAI_BACKEND:-auto}" == cpu ]] || return 1
+  [[ "$1" == *:vztmpl/debian-12-* || "$1" == *:vztmpl/ubuntu-24.04-* ]]
+}
 # PolyStrata: Strata's setup.sh and CUDA toolkit fallback, so Strata's releases.
 valid_polystrata_template() { valid_strata_template "$1"; }
 # Basalt: Debian 13 or Ubuntu 26.04, current releases with GCC 13+ and long-term support.
@@ -1903,6 +1919,7 @@ host_gpu_cuda_arch() {
 gpu_target_template_order() {
   case "$1" in
     strata|strata-avx|polystrata|kindi|colibri|magnitude) echo debian-13 ubuntu-24.04 ubuntu-22.04 debian-12 ;;
+    trashcanai) echo debian-13 ;;
     avalon) echo ubuntu-24.04 ubuntu-22.04 ;;
     basalt) echo debian-13 ubuntu-26.04 ;;
     basalt-ada) echo debian-13 ubuntu-26.04 ubuntu-24.04 ;;
@@ -2065,6 +2082,10 @@ prompt_target_settings() {
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Debian 13 or 12, Ubuntu 24.04 or 22.04; Debian 13 for an AMD or Intel GPU; downloaded if missing)" \
           "$template_var" "$default" valid_magnitude_template || return 1
+      elif [[ $name == trashcanai ]]; then
+        [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
+        prompt_until_valid "    Template (Debian 13; downloaded if missing)" \
+          "$template_var" "$default" valid_trashcanai_template || return 1
       elif [[ $name == polystrata ]]; then
         [[ -n "$default" ]] || default="$(default_gpu_target_template "$name")" || default=""
         prompt_until_valid "    Template (Ubuntu 22.04/24.04 or Debian 12/13; downloaded if missing)" \
@@ -2957,6 +2978,8 @@ run_target_provisioner() {
     [[ "$name" != basalt || -z ${BASALT_ROOTFS_GB:-} ]] || export ROOTFS_GB="$BASALT_ROOTFS_GB"
     [[ "$name" != colibri || -z ${COLIBRI_MEMORY_MB:-} ]] || export MEMORY_MB="$COLIBRI_MEMORY_MB"
     [[ "$name" != colibri || -z ${COLIBRI_ROOTFS_GB:-} ]] || export ROOTFS_GB="$COLIBRI_ROOTFS_GB"
+    [[ "$name" != trashcanai || -z ${TRASHCANAI_MEMORY_MB:-} ]] || export MEMORY_MB="$TRASHCANAI_MEMORY_MB"
+    [[ "$name" != trashcanai || -z ${TRASHCANAI_ROOTFS_GB:-} ]] || export ROOTFS_GB="$TRASHCANAI_ROOTFS_GB"
     if [[ "$phase" == gateway ]]; then
       # FreeLLMAPI hands its endpoint and key to the router CT itself, and
       # admits the router and the API access range to its one port.
@@ -3590,7 +3613,7 @@ prompt_model_servers() {
   for (( i = 1; i <= MODEL_SERVER_COUNT; i++ )); do
     local var="MODEL_SERVER_${i}"
     default_addr="${!var:-}"
-    prompt_until_valid "  Server ${i} (IP, host:port, URL, lmstudio://host, strata://host, basalt://host, maya://host, xolotl://host, avalon://host, kindi://host, colibri://host, polystrata://host or magnitude://host)" \
+    prompt_until_valid "  Server ${i} (IP, host:port, URL, lmstudio://host, strata://host, basalt://host, maya://host, xolotl://host, avalon://host, kindi://host, colibri://host, polystrata://host, magnitude://host or trashcanai://host)" \
       raw "$default_addr" valid_ollama_addr || return 1
     MODEL_SERVERS+=("$(normalize_ollama_url "$raw")")
   done
@@ -4845,7 +4868,7 @@ _DEFAULTS = {
         # tool-capable. Their APIs say nothing per model, but each of these
         # servers parses "tools" and returns OpenAI tool_calls. A kind left
         # out is reported unknown. Blank: none.
-        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
+        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai",
     },
     "http": {
         # Seconds to establish a TCP connection to a backend. Short on purpose:
@@ -5031,6 +5054,21 @@ _DEFAULTS = {
         "inkling-2-mini": "26B",
         "inkling-2-small": "594B",
         "nemotron-3.5-bolt-e4b": "7.5B",
+        # TrashCanAI's ids are its presets' names (targets/trashcanai).
+        "trash-qwen35-9b": "9B",
+        "trash-qwen35-code": "4B",
+        "trash-qwen35-fast": "2B",
+        "trash-maple": "20B",
+        "trash-gemma4-e2b": "4.6B",
+        "trash-gemma4-e4b": "7.5B",
+        "trash-moe-qwen": "35B",
+        "trash-moe-gemma": "26B",
+        "trash-fast": "1.5B",
+        "trash-social": "3B",
+        "trash-code": "7B",
+        "trash-deep": "14B",
+        "trash-heavy": "32B",
+        "trash-vision": "1.4B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -5400,6 +5438,8 @@ SERVER_KINDS = {
     # Its API is under /inference, which is part of the entry's URL.
     "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
                   "label": "Magnitude", "openai": True},
+    "trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY",
+                   "label": "TrashCanAI", "openai": True},
 }
 OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # Capabilities a /v1/models entry can declare (Colibri's "capabilities") that
@@ -5407,8 +5447,10 @@ OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # entry is not offered for chat at all.
 NON_CHAT_CAPABILITIES = frozenset({"image_generation", "decision"})
 # Models of a tool kind whose engine takes no tools: Colibri parses tools on
-# every chat engine except Inkling and OLMoE. Their tool support is unknown.
-NO_TOOL_MODELS = {"colibri": frozenset({"inkling-colibri", "olmoe-colibri"})}
+# every chat engine except Inkling and OLMoE, and TrashCanAI's moondream2 runs
+# without its chat template. Their tool support is unknown.
+NO_TOOL_MODELS = {"colibri": frozenset({"inkling-colibri", "olmoe-colibri"}),
+                  "trashcanai": frozenset({"trash-vision"})}
 # Bearer tokens the router adds per kind (secrets.env). LM Studio's is for
 # servers with "Require authentication" (0.4+).
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
@@ -6193,8 +6235,28 @@ def gguf_base_name(model_id: str) -> str:
         name = shorter
 
 
+def router_mode_context(status) -> int | None:
+    """The window one request gets from a model of llama-server's model router
+    (TrashCanAI): the preset's --ctx-size, shared by its --parallel slots, from
+    the arguments in the entry's status. The entry's own context_length is the
+    model's training limit (262144 for a preset that serves 4096)."""
+    args = status.get("args") if isinstance(status, dict) else None
+    if not isinstance(args, list):
+        return None
+    found = {}
+    for flag, value in zip(args, args[1:], strict=False):
+        # The arguments are strings, numbers included.
+        number = int(value) if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value) else None
+        if flag in ("--ctx-size", "-c"):
+            found["context"] = number
+        elif flag in ("--parallel", "-np"):
+            found["slots"] = number
+    context = found.get("context")
+    return context // (found.get("slots") or 1) if context else None
+
+
 async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
-    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude model IDs and capabilities at /v1/models."""
+    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude or TrashCanAI model IDs and capabilities at /v1/models."""
     try:
         response = await client.get(f"{server_base(server)}/v1/models",
                                     headers=backend_headers(server),
@@ -6241,6 +6303,8 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
                 *(positive_int(model.get(k)) for k in
                   ("context_length", "max_model_len", "context_window")),
                 positive_int(meta.get("n_ctx")))), None)
+            if server_kind(server) == "trashcanai":
+                context = router_mode_context(model.get("status"))
             raw = {"name": model["id"], "capabilities": caps,
                    "details": {"parameter_size": size},
                    "loaded": state == "loaded" if state is not None else None,
@@ -8585,6 +8649,8 @@ SERVER_KINDS = {
     # Its API is under /inference, which is part of the entry's URL.
     "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
                   "label": "Magnitude", "openai": True},
+    "trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY",
+                   "label": "TrashCanAI", "openai": True},
 }
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
              for kind, spec in SERVER_KINDS.items()}
@@ -9109,6 +9175,10 @@ PYEOF
         printf '      model: openai/%s\n' "$tag"
         printf '      api_base: %s/v1\n' "${url#magnitude+}"
         printf '      api_key: none\n'
+      elif [[ "$url" == trashcanai+* ]]; then
+        printf '      model: openai/%s\n' "$tag"
+        printf '      api_base: %s/v1\n' "${url#trashcanai+}"
+        printf '      api_key: none\n'
       else
         printf '      model: ollama/%s\n' "$tag"
         printf '      api_base: %s\n' "$url"
@@ -9264,7 +9334,7 @@ tools_strict = false
 # OpenAI tool_calls (Colibri on every chat engine but Inkling and OLMoE, whose
 # support stays unknown). Remove a kind to report its models' tool support as
 # unknown again. Blank: none.
-tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude
+tool_kinds = strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai
 
 [http]
 # Seconds to open a connection to a backend. This is how long a dead host can
@@ -9522,6 +9592,21 @@ deepseek-v4.1-flash-1214 = 552B
 inkling-2-mini = 26B
 inkling-2-small = 594B
 nemotron-3.5-bolt-e4b = 7.5B
+# TrashCanAI's ids are its presets' names (targets/trashcanai).
+trash-qwen35-9b = 9B
+trash-qwen35-code = 4B
+trash-qwen35-fast = 2B
+trash-maple = 20B
+trash-gemma4-e2b = 4.6B
+trash-gemma4-e4b = 7.5B
+trash-moe-qwen = 35B
+trash-moe-gemma = 26B
+trash-fast = 1.5B
+trash-social = 3B
+trash-code = 7B
+trash-deep = 14B
+trash-heavy = 32B
+trash-vision = 1.4B
 INIEOF
 
 cat > "${REPO_DIR}/services/osr-monitor/monitor.ini" <<'INIEOF'
@@ -9532,7 +9617,7 @@ cat > "${REPO_DIR}/services/osr-monitor/monitor.ini" <<'INIEOF'
 interval_seconds = 15
 timeout_seconds = 5
 # Path appended to each Ollama backend URL for the health probe. LM Studio,
-# Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata and Magnitude are probed on /v1/models with
+# Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude and TrashCanAI are probed on /v1/models with
 # their own keys when set, and are skipped by the keep-alive pinner. They count
 # as down while that list is empty (their engine is not running), and so does a
 # Colibri that is parked until a model is placed.
@@ -9681,9 +9766,10 @@ LITELLM_REQ="${REPO_DIR}/services/litellm-proxy/requirements.txt"
 LITELLM_LOCK="${REPO_DIR}/services/litellm-proxy/requirements.lock"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 # Default ports of the other server kinds are in kind_field (LM Studio 1234,
-# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093, Magnitude 10100);
+# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata/TrashCanAI 8080, Kindi 8093, Magnitude 10100);
 # LMSTUDIO_PORT, STRATA_PORT, BASALT_PORT, MAYA_PORT, XOLOTL_PORT, AVALON_PORT,
-# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT and MAGNITUDE_PORT in the environment override them.
+# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT, MAGNITUDE_PORT and TRASHCANAI_PORT in the environment
+# override them.
 LMSTUDIO_PORT="${LMSTUDIO_PORT:-1234}"
 SERVER_TYPE="auto"   # --type ollama|<kind>|auto for add / set-tier (see server_kinds)
 MODEL_SERVER_MAX="${MODEL_SERVER_MAX:-20}"
@@ -9747,14 +9833,15 @@ Commands:
   discover                   Ask OSR to re-poll and print the live model inventory
   add <addr> [addr...]       Add server(s). Address may be IP, host:port or a URL.
                              LM Studio, Strata, Basalt, Maya, Xolotl, Avalon,
-                             Kindi, Colibri, PolyStrata and Magnitude are detected
+                             Kindi, Colibri, PolyStrata, Magnitude and
+                             TrashCanAI are detected
                              automatically, or use lmstudio://host /
                              strata://host / basalt://host / maya://host /
                              xolotl://host / avalon://host / kindi://host /
                              colibri://host / polystrata://host /
-                             magnitude://host or --type. A
-                             Colibri started with an API key needs
-                             colibri://host; a PolyStrata serving a
+                             magnitude://host / trashcanai://host or --type. A
+                             Colibri or TrashCanAI with an API key needs
+                             colibri://host or trashcanai://host; a PolyStrata serving a
                              Qwen3.8-Flash-Next family answers like Strata and
                              needs polystrata://host.
                              Detection sends no API key.
@@ -9824,6 +9911,9 @@ Commands:
   set-magnitude-token [token|--off]
                              Bearer token for Magnitude servers (stored in
                              secrets.env)
+  set-trashcanai-token [token|--off]
+                             Bearer token for TrashCanAI servers (stored in
+                             secrets.env)
   set-api-key [key|--generate|--off]
                              Require "Authorization: Bearer <key>" on OSR
                              API (Open WebUI is given the same key)
@@ -9861,7 +9951,7 @@ Commands:
 
 Options:
   --tier <t[,t...]>          With 'add': also assign the new server(s) to these tiers
-  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude> With 'add' / 'set-tier': the server's API (default:
+  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude|trashcanai> With 'add' / 'set-tier': the server's API (default:
                              auto-detect by probing; ollama when --no-probe)
   --apply                    Apply + restart services after the change
   --commit[=msg]             Commit and push the change after applying
@@ -9934,6 +10024,7 @@ Examples (one or more for every command and option):
     manage-model-servers.sh set-colibri-token <token> --apply
     manage-model-servers.sh set-polystrata-token <token> --apply
     manage-model-servers.sh set-magnitude-token <token> --apply
+    manage-model-servers.sh set-trashcanai-token <token> --apply
     manage-model-servers.sh set-webhook https://mm.example.lan/hooks/abc123 --apply
     manage-model-servers.sh set-webhook --channel alerts --username osr-monitor --apply
     manage-model-servers.sh set-webhook --verify-tls false --apply
@@ -9977,7 +10068,7 @@ valid_hostname_or_ip() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
 #   path   -- where that API's /v1 lives when it is not at the root. It is part
 #             of the stored entry (magnitude+http://host:10100/inference), so
 #             every consumer appends /v1/... as for the other kinds
-server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude; }
+server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude trashcanai; }
 kind_field() {
   local spec key label port_var port_default openai path value
   case "$1" in
@@ -9991,6 +10082,7 @@ kind_field() {
     colibri)  spec='COLIBRI_API_KEY|Colibri|COLIBRI_PORT|8080|1' ;;
     polystrata) spec='POLYSTRATA_API_KEY|PolyStrata|POLYSTRATA_PORT|8080|1' ;;
     magnitude) spec='MAGNITUDE_API_KEY|Magnitude|MAGNITUDE_PORT|10100|1|/inference' ;;
+    trashcanai) spec='TRASHCANAI_API_KEY|TrashCanAI|TRASHCANAI_PORT|8080|1' ;;
     *) return 1 ;;
   esac
   IFS='|' read -r key label port_var port_default openai path <<< "$spec"
@@ -10015,7 +10107,7 @@ is_server_kind() {
 }
 is_openai_kind() { is_server_kind "$1" && [[ "$(kind_field "$1" openai)" == 1 ]]; }
 openai_kinds() { local k; for k in $(server_kinds); do is_openai_kind "$k" && echo "$k"; done; return 0; }
-# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude"
+# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude or TrashCanAI"
 kind_labels() {
   local out=Ollama k label last=""
   for k in $(server_kinds); do
@@ -10186,6 +10278,12 @@ detect_server_kind() {
     if [[ "$body" =~ \"owned_by\"[[:space:]]*:[[:space:]]*\"llamacpp\" ]] &&
        [[ "$body" =~ \"id\"[[:space:]]*:[[:space:]]*\"[^\"]*avalon[^\"]*\" ]]; then
       echo avalon; return 0
+    fi
+    # TrashCanAI is llama-server too, with upstream's preset names as model
+    # ids (trash-...). With an API key it says nothing: use trashcanai://.
+    if [[ "$body" =~ \"owned_by\"[[:space:]]*:[[:space:]]*\"llamacpp\" ]] &&
+       [[ "$body" =~ \"id\"[[:space:]]*:[[:space:]]*\"trash-[a-z0-9-]+\" ]]; then
+      echo trashcanai; return 0
     fi
     # Colibri's /health says only "status" without a key; a keyless Colibri
     # lists its model as owned by colibri (a keyed one needs colibri://).

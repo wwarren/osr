@@ -3,7 +3,7 @@
 # image. .github/workflows/tests.yml is the same file, for GitHub Actions;
 # tests/test-repo.sh fails when the two differ, so edit both.
 # The "test" job talks to nothing beyond PyPI. The "strata-upstream",
-# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "freellmapi-upstream", "honcho-upstream", "mem0-upstream", "agentic-memora-upstream" and "memora-service" jobs each fetch one pinned commit from
+# "maya-upstream", "xolotl-upstream", "avalon-upstream", "kindi-upstream", "colibri-upstream", "polystrata-upstream", "magnitude-upstream", "trashcanai-upstream", "freellmapi-upstream", "honcho-upstream", "mem0-upstream", "agentic-memora-upstream" and "memora-service" jobs each fetch one pinned commit from
 # GitHub, and "mem0-upstream" and "rag-service" install PostgreSQL packages; they are separate jobs so a GitHub outage cannot hide the results of
 # the main suites.
 name: tests
@@ -288,6 +288,36 @@ jobs:
 
       - name: Pinned upstream check
         run: python targets/magnitude/test-pinned-upstream.py "$RUNNER_TEMP/magnitude" "$RUNNER_TEMP/magnitude-release.json"
+
+  # Checks targets/trashcanai against the pinned TrashCanAI commit
+  # (targets/trashcanai/upstream-commit.txt) with the installer's own
+  # validate_checkout and served_presets: its preset options and model files,
+  # and against the pinned llama.cpp (llama-commit.txt): the options, build
+  # flags, model architectures and API the unit, the probe and the router use.
+  trashcanai-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the pinned TrashCanAI and llama.cpp commits
+        run: |
+          fetch() {
+            local pin
+            pin=$(cat "$2")
+            [[ $pin =~ ^[0-9a-f]{40}$ ]]
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "$3" "$pin"
+            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+          }
+          fetch trashcanai targets/trashcanai/upstream-commit.txt https://github.com/devwithzachary/TrashCanAI.git
+          fetch llama targets/trashcanai/llama-commit.txt https://github.com/ggml-org/llama.cpp.git
+
+      - name: Pinned upstream check
+        run: python targets/trashcanai/test-pinned-upstream.py "$RUNNER_TEMP/trashcanai" "$RUNNER_TEMP/llama"
 
   # Checks the FreeLLMAPI release the target pins (DEFAULT_FREELLMAPI_VERSION,
   # targets/freellmapi/upstream-commit.txt) against its source: the image's

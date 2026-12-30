@@ -36,9 +36,10 @@ LITELLM_REQ="${REPO_DIR}/services/litellm-proxy/requirements.txt"
 LITELLM_LOCK="${REPO_DIR}/services/litellm-proxy/requirements.lock"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 # Default ports of the other server kinds are in kind_field (LM Studio 1234,
-# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata 8080, Kindi 8093, Magnitude 10100);
+# Strata/Basalt/Maya/Xolotl/Avalon/Colibri/PolyStrata/TrashCanAI 8080, Kindi 8093, Magnitude 10100);
 # LMSTUDIO_PORT, STRATA_PORT, BASALT_PORT, MAYA_PORT, XOLOTL_PORT, AVALON_PORT,
-# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT and MAGNITUDE_PORT in the environment override them.
+# KINDI_PORT, COLIBRI_PORT, POLYSTRATA_PORT, MAGNITUDE_PORT and TRASHCANAI_PORT in the environment
+# override them.
 LMSTUDIO_PORT="${LMSTUDIO_PORT:-1234}"
 SERVER_TYPE="auto"   # --type ollama|<kind>|auto for add / set-tier (see server_kinds)
 MODEL_SERVER_MAX="${MODEL_SERVER_MAX:-20}"
@@ -102,14 +103,15 @@ Commands:
   discover                   Ask OSR to re-poll and print the live model inventory
   add <addr> [addr...]       Add server(s). Address may be IP, host:port or a URL.
                              LM Studio, Strata, Basalt, Maya, Xolotl, Avalon,
-                             Kindi, Colibri, PolyStrata and Magnitude are detected
+                             Kindi, Colibri, PolyStrata, Magnitude and
+                             TrashCanAI are detected
                              automatically, or use lmstudio://host /
                              strata://host / basalt://host / maya://host /
                              xolotl://host / avalon://host / kindi://host /
                              colibri://host / polystrata://host /
-                             magnitude://host or --type. A
-                             Colibri started with an API key needs
-                             colibri://host; a PolyStrata serving a
+                             magnitude://host / trashcanai://host or --type. A
+                             Colibri or TrashCanAI with an API key needs
+                             colibri://host or trashcanai://host; a PolyStrata serving a
                              Qwen3.8-Flash-Next family answers like Strata and
                              needs polystrata://host.
                              Detection sends no API key.
@@ -179,6 +181,9 @@ Commands:
   set-magnitude-token [token|--off]
                              Bearer token for Magnitude servers (stored in
                              secrets.env)
+  set-trashcanai-token [token|--off]
+                             Bearer token for TrashCanAI servers (stored in
+                             secrets.env)
   set-api-key [key|--generate|--off]
                              Require "Authorization: Bearer <key>" on OSR
                              API (Open WebUI is given the same key)
@@ -216,7 +221,7 @@ Commands:
 
 Options:
   --tier <t[,t...]>          With 'add': also assign the new server(s) to these tiers
-  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude> With 'add' / 'set-tier': the server's API (default:
+  --type <ollama|lmstudio|strata|basalt|maya|xolotl|avalon|kindi|colibri|polystrata|magnitude|trashcanai> With 'add' / 'set-tier': the server's API (default:
                              auto-detect by probing; ollama when --no-probe)
   --apply                    Apply + restart services after the change
   --commit[=msg]             Commit and push the change after applying
@@ -289,6 +294,7 @@ Examples (one or more for every command and option):
     manage-model-servers.sh set-colibri-token <token> --apply
     manage-model-servers.sh set-polystrata-token <token> --apply
     manage-model-servers.sh set-magnitude-token <token> --apply
+    manage-model-servers.sh set-trashcanai-token <token> --apply
     manage-model-servers.sh set-webhook https://mm.example.lan/hooks/abc123 --apply
     manage-model-servers.sh set-webhook --channel alerts --username osr-monitor --apply
     manage-model-servers.sh set-webhook --verify-tls false --apply
@@ -332,7 +338,7 @@ valid_hostname_or_ip() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
 #   path   -- where that API's /v1 lives when it is not at the root. It is part
 #             of the stored entry (magnitude+http://host:10100/inference), so
 #             every consumer appends /v1/... as for the other kinds
-server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude; }
+server_kinds() { printf '%s\n' lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude trashcanai; }
 kind_field() {
   local spec key label port_var port_default openai path value
   case "$1" in
@@ -346,6 +352,7 @@ kind_field() {
     colibri)  spec='COLIBRI_API_KEY|Colibri|COLIBRI_PORT|8080|1' ;;
     polystrata) spec='POLYSTRATA_API_KEY|PolyStrata|POLYSTRATA_PORT|8080|1' ;;
     magnitude) spec='MAGNITUDE_API_KEY|Magnitude|MAGNITUDE_PORT|10100|1|/inference' ;;
+    trashcanai) spec='TRASHCANAI_API_KEY|TrashCanAI|TRASHCANAI_PORT|8080|1' ;;
     *) return 1 ;;
   esac
   IFS='|' read -r key label port_var port_default openai path <<< "$spec"
@@ -370,7 +377,7 @@ is_server_kind() {
 }
 is_openai_kind() { is_server_kind "$1" && [[ "$(kind_field "$1" openai)" == 1 ]]; }
 openai_kinds() { local k; for k in $(server_kinds); do is_openai_kind "$k" && echo "$k"; done; return 0; }
-# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude"
+# "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude or TrashCanAI"
 kind_labels() {
   local out=Ollama k label last=""
   for k in $(server_kinds); do
@@ -541,6 +548,12 @@ detect_server_kind() {
     if [[ "$body" =~ \"owned_by\"[[:space:]]*:[[:space:]]*\"llamacpp\" ]] &&
        [[ "$body" =~ \"id\"[[:space:]]*:[[:space:]]*\"[^\"]*avalon[^\"]*\" ]]; then
       echo avalon; return 0
+    fi
+    # TrashCanAI is llama-server too, with upstream's preset names as model
+    # ids (trash-...). With an API key it says nothing: use trashcanai://.
+    if [[ "$body" =~ \"owned_by\"[[:space:]]*:[[:space:]]*\"llamacpp\" ]] &&
+       [[ "$body" =~ \"id\"[[:space:]]*:[[:space:]]*\"trash-[a-z0-9-]+\" ]]; then
+      echo trashcanai; return 0
     fi
     # Colibri's /health says only "status" without a key; a keyless Colibri
     # lists its model as owned by colibri (a keyed one needs colibri://).

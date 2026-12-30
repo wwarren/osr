@@ -9,7 +9,7 @@ bash open-smart-router-install.sh
 
 The installer's menu has three groups:
 
-- **Inference engines:** Ollama, AirLLM, Kindi, Colibri, Magnitude, llama.cpp,
+- **Inference engines:** Ollama, AirLLM, Kindi, Colibri, Magnitude, TrashCanAI, llama.cpp,
   Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl and Avalon
   model servers; ComfyUI for images; and the FreeLLMAPI cloud gateway
   (Proxmox VE 9.1 and `skopeo` needed).
@@ -27,7 +27,7 @@ Breaker, MQTT and hcom are accessories installed separately
 
 You enter the router's CT ID and static IP/CIDR, then a CT ID, static IP/CIDR
 and storage for each selected target (Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya,
-Xolotl, Avalon, Kindi, Colibri and Magnitude also a template; Magnitude also its RAM,
+Xolotl, Avalon, Kindi, Colibri, Magnitude and TrashCanAI also a template; Magnitude also its RAM,
 `MAGNITUDE_MEMORY_MB` (65536, at least 8192), disk, `MAGNITUDE_ROOTFS_GB` (160, at least 20), and
 model, `MAGNITUDE_MODEL` (`auto`, a catalog ID, `owner/repo[:QUANT]` or `none`); PolyStrata also its family and size
 (`POLYSTRATA_FAMILY`, default qwen, and `POLYSTRATA_MODEL`, default the family's,
@@ -78,6 +78,7 @@ passwords are in `/etc/<service>-target/admin-password` in their CTs.
 | Kindi | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (CUDA 10.2 runfile) |
 | Colibri | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (Vulkan wants Debian 13's Mesa) |
 | Magnitude | Debian 13 | Debian 12; Ubuntu 22.04/24.04 (AMD and Intel want Debian 13's Mesa) |
+| TrashCanAI | Debian 13 | With `TRASHCANAI_BACKEND=cpu` also Debian 12, Ubuntu 24.04 |
 | Avalon | Ubuntu 24.04 | Ubuntu 22.04 (ROCm); with CUDA also Debian 12/13, Ubuntu 26.04 |
 
 The installer asks for the router's template storage (default `local`) and
@@ -106,6 +107,7 @@ must match the loaded host driver. Ubuntu 26.04 needs an available template
 | Kindi | Any NVIDIA from Kepler (sm_30) on the host's driver (Kepler: the 470 driver, installed by hand), else its AVX2 CPU engine |
 | Colibri | NVIDIA (CUDA), AMD Radeon RX 7000/9000 or Intel Arc (Vulkan), or none (CPU) |
 | Magnitude | NVIDIA (CUDA from Ampere, older through Vulkan; driver 525+), AMD Radeon RX 7000/9000 or Intel Arc (Vulkan), or none (CPU) |
+| TrashCanAI | A 2013 Mac Pro's FirePro D300/D500/D700 on the `amdgpu` driver ([host setting](targets/trashcanai/README.md#prepare-the-host)), or none (CPU); found by its provisioner, not asked for here |
 
 **Which GPU each target gets.** The installer lists the host's NVIDIA cards
 and AMD Radeon RX 7000/9000 and Intel Arc A/B cards (from `lspci`; iGPUs,

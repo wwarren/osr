@@ -22,6 +22,7 @@ settings and recovery steps.
 | [Kindi](targets/kindi/README.md) | `kindi://` | 8093 | Old or small NVIDIA (from a 1 GB Kepler) or CPU; one request at a time |
 | [Colibri](targets/colibri/README.md) | `colibri://` | 8080 | Large MoE models with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA) or AMD/Intel Arc (Vulkan); a menu of colibri's 12 pinned models, grouped chat-from-RAM, chat-from-disk and images, with a suggestion per group from the CT's RAM, disk and GPU, changeable later with `provision-lxc.sh --reconfigure`; colibri's web dashboard at `http://<CT>:8080/` |
 | [Magnitude](targets/magnitude/README.md) | `magnitude://` | 10100 (`/inference/v1`) | Open models from 1.7B to 594B with experts across GPU, RAM and NVMe; CPU, NVIDIA (CUDA from Ampere, else Vulkan) or AMD/Intel Arc (Vulkan); picks the quant for the CT; any Hugging Face GGUF of a supported family |
+| [TrashCanAI](targets/trashcanai/README.md) | `trashcanai://` | 8080 | A 2013 Mac Pro's two FirePro cards (Vulkan; the host needs `amdgpu.si_support=1`) or an AVX CPU without AVX2; llama.cpp with TrashCanAI's presets, 2B to 35B; one request at a time |
 
 ComfyUI generates images for Open WebUI, and FreeLLMAPI exposes named cloud
 models. Both are inference engines, though neither joins the local model pool:
@@ -76,7 +77,7 @@ alongside the router; the last tag is the target's directory name under
 | CT | Tags |
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
-| Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
+| Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, TrashCanAI, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
 | Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Memora, Mem0, Agentic Memora (`agentic-memora`), Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
@@ -118,6 +119,7 @@ version (Maya, Basalt and Basalt-Ada: their current release or branch):
 | [Ollama](targets/ollama/README.md#dflash2-drafting) | Yes, per model | `DRAFT` in a Modelfile | Any GGUF model with a drafter GGUF |
 | Kindi | Not for its models | | Kindi has it for Inkling 2 Mini only, which this target does not offer |
 | Xolotl | No, for its model | | DeepSeek-V4.1-Flash drafts with DSpark (`XOLOTL_DSPARK`) |
+| TrashCanAI | No | | Its presets have no drafter |
 | AirLLM | No | | |
 
 ## Provisioner questions

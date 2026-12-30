@@ -54,6 +54,7 @@ CATALOG = {
     "xolotl": MODEL_8080,
     "avalon": MODEL_8080,
     "colibri": MODEL_8080,
+    "trashcanai": MODEL_8080,
     "kindi": [("kindi", "http_alive", 8093, "/health", True)],
     "magnitude": [("magnitude", "http_alive", 10100, "/health", True)],
     "comfyui": [("comfyui", "http_2xx", 8188, "/system_stats", True)],

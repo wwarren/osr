@@ -205,6 +205,8 @@ SERVER_KINDS = {
     # Its API is under /inference, which is part of the entry's URL.
     "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
                   "label": "Magnitude", "openai": True},
+    "trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY",
+                   "label": "TrashCanAI", "openai": True},
 }
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
              for kind, spec in SERVER_KINDS.items()}

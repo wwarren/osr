@@ -1,0 +1,43 @@
+[Unit]
+Description=TrashCanAI inference API (llama.cpp model router with the 2013 Mac Pro presets)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trashcanai
+Group=trashcanai
+WorkingDirectory=/var/lib/trashcanai
+# Written by install-target.sh: the port and the cache directories. The API
+# key is in its own file, which only root and the trashcanai group can read; it
+# is never on a command line or in the environment.
+EnvironmentFile=/etc/trashcanai-target/trashcanai.env
+Environment=HOME=/var/lib/trashcanai
+# As upstream's scripts/serve.sh starts it: one model in memory at a time,
+# swapped when a request names another preset.
+ExecStart=/opt/trashcanai/.osr/llama-server --models-preset /etc/trashcanai/models.ini --models-max 1 --api-key-file /etc/trashcanai/api-key --host 0.0.0.0 --port ${TRASHCANAI_PORT} --metrics --no-ui --offline
+Restart=on-failure
+RestartSec=10
+# The installer waits for /health and the first model itself.
+TimeoutStartSec=0
+TimeoutStopSec=60
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# The checkout and the engine stay read-only for the service; the models and
+# Mesa's shader cache live in the data directory.
+ReadWritePaths=/var/lib/trashcanai
+PrivateTmp=true
+# Keep passed-through GPU devices visible. Access is restricted by the CT's
+# devN entries and by the device group the trashcanai account belongs to.
+PrivateDevices=false
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

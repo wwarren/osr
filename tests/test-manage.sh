@@ -788,6 +788,26 @@ assert_eq "a URL without a path gets it too" "magnitude+http://h:10100/inference
 assert_eq "a stored entry stays as it is" "magnitude+http://h:10100/inference" "$(normalize_addr magnitude+http://h:10100/inference)"
 assert_eq "as does a path of a proxy's own" "magnitude+https://ai.lan:443/mag" "$(normalize_addr magnitude+https://ai.lan/mag)"
 assert_eq "LiteLLM gets the API's base URL" "http://h:10100/inference/v1" "$(litellm_api_base magnitude+http://h:10100/inference)"
+# TrashCanAI is llama-server serving presets named trash-...; other llama-server
+# routers are not it.
+trashcanai_models() {
+  mock_script curl <<EOF3
+case "\$*" in
+  *"http://h:8080/v1/models"*) printf '{"object":"list","data":[{"id":"$1","owned_by":"$2","status":{"value":"loaded"}}]}';;
+  *"http://h:8080/health"*) printf '{"status":"ok"}';;
+  *) exit 22;;
+esac
+EOF3
+}
+trashcanai_models trash-qwen35-9b llamacpp
+assert_eq "TrashCanAI is identified by its presets" trashcanai "$(detect_server_kind http://h:8080)"
+trashcanai_models qwen3.5-9b llamacpp
+assert_eq "another llama-server is not TrashCanAI" "" "$(detect_server_kind http://h:8080 || true)"
+trashcanai_models trash-qwen35-9b someone
+assert_eq "nor is another server with such a model" "" "$(detect_server_kind http://h:8080 || true)"
+assert_eq "trashcanai:// names it, on 8080" "trashcanai+http://h:8080" "$(normalize_addr trashcanai://h)"
+assert_eq "trashcanai:// keeps an explicit port" "trashcanai+http://h:8090" "$(normalize_addr trashcanai://h:8090)"
+assert_eq "LiteLLM gets TrashCanAI's base URL" "http://h:8080/v1" "$(litellm_api_base trashcanai+http://h:8080)"
 # A keyed older Strata without a distinguishing public /health response still
 # cannot be identified safely, so such a host has to be named.
 reset_repo
@@ -2266,7 +2286,7 @@ assert_eq "--off clears it" "" "$(env_get ROUTER_API_KEY)"
 reset_repo
 
 describe server_kinds
-assert_eq "kinds, in detection order" "lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude" "$(server_kinds | paste -sd' ' -)"
+assert_eq "kinds, in detection order" "lmstudio strata basalt maya xolotl avalon kindi colibri polystrata magnitude trashcanai" "$(server_kinds | paste -sd' ' -)"
 
 describe kind_field
 assert_eq "maya key" MAYA_API_KEY "$(kind_field maya key)"
@@ -2290,10 +2310,10 @@ assert_fail "LM Studio is not" is_openai_kind lmstudio
 assert_fail "nor is Ollama" is_openai_kind ollama
 
 describe openai_kinds
-assert_eq "OpenAI-style kinds" "strata basalt maya xolotl avalon kindi colibri polystrata magnitude" "$(openai_kinds | paste -sd' ' -)"
+assert_eq "OpenAI-style kinds" "strata basalt maya xolotl avalon kindi colibri polystrata magnitude trashcanai" "$(openai_kinds | paste -sd' ' -)"
 
 describe kind_labels
-assert_eq "labels for messages" "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude" "$(kind_labels)"
+assert_eq "labels for messages" "Ollama, LM Studio, Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude or TrashCanAI" "$(kind_labels)"
 
 describe kind_secret_name
 assert_eq "LM Studio has a token" "LM Studio token" "$(kind_secret_name lmstudio)"
@@ -2319,6 +2339,10 @@ assert_eq "magnitude key" MAGNITUDE_API_KEY "$(kind_field magnitude key)"
 assert_eq "magnitude default port (its own)" 10100 "$(kind_field magnitude port)"
 assert_eq "magnitude's API path" /inference "$(kind_field magnitude path)"
 assert_eq "the other kinds have none" "" "$(kind_field strata path)"
+assert_eq "set-trashcanai-token names trashcanai" trashcanai "$(token_command_kind set-trashcanai-token)"
+assert_eq "trashcanai key" TRASHCANAI_API_KEY "$(kind_field trashcanai key)"
+assert_eq "trashcanai default port" 8080 "$(kind_field trashcanai port)"
+assert_eq "trashcanai label" TrashCanAI "$(kind_field trashcanai label)"
 assert_eq "set-lmstudio-token names lmstudio" lmstudio "$(token_command_kind set-lmstudio-token)"
 assert_eq "set-token is not a kind command" "" "$(token_command_kind set-token)"
 assert_eq "set-ollama-token is not a kind command" "" "$(token_command_kind set-ollama-token)"
@@ -2327,8 +2351,8 @@ assert_fail "unknown token commands do not" command_writes set-bogus-token
 
 describe secret_keys
 assert_eq "secrets include every kind's key" \
-  "LMSTUDIO_API_TOKEN STRATA_API_KEY BASALT_API_KEY MAYA_API_KEY XOLOTL_API_KEY AVALON_API_KEY KINDI_API_KEY COLIBRI_API_KEY POLYSTRATA_API_KEY MAGNITUDE_API_KEY" \
-  "$(secret_keys | tail -n 10 | paste -sd' ' -)"
+  "LMSTUDIO_API_TOKEN STRATA_API_KEY BASALT_API_KEY MAYA_API_KEY XOLOTL_API_KEY AVALON_API_KEY KINDI_API_KEY COLIBRI_API_KEY POLYSTRATA_API_KEY MAGNITUDE_API_KEY TRASHCANAI_API_KEY" \
+  "$(secret_keys | tail -n 11 | paste -sd' ' -)"
 
 describe litellm_provider
 assert_eq "litellm provider for maya" openai "$(litellm_provider maya+http://h:8080)"

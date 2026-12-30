@@ -355,7 +355,7 @@ unset OPENWEBUI_ADMIN_TOKEN
 pct exec "$ROUTER_CT_ID" -- awk -F= '$1=="ROUTER_API_KEY" {sub(/^[^=]*=/,""); print; exit}' \
   /app/router/secrets.env > "$stage/router-api-key"
 [[ -s $stage/router-api-key ]] || printf 'no-key\n' > "$stage/router-api-key"
-pct exec "$ROUTER_CT_ID" -- awk -F= '$1 ~ /^(LMSTUDIO_API_TOKEN|STRATA_API_KEY|BASALT_API_KEY|MAYA_API_KEY|XOLOTL_API_KEY|AVALON_API_KEY|KINDI_API_KEY|COLIBRI_API_KEY|POLYSTRATA_API_KEY|MAGNITUDE_API_KEY)$/ {print}' \
+pct exec "$ROUTER_CT_ID" -- awk -F= '$1 ~ /^(LMSTUDIO_API_TOKEN|STRATA_API_KEY|BASALT_API_KEY|MAYA_API_KEY|XOLOTL_API_KEY|AVALON_API_KEY|KINDI_API_KEY|COLIBRI_API_KEY|POLYSTRATA_API_KEY|MAGNITUDE_API_KEY|TRASHCANAI_API_KEY)$/ {print}' \
   /app/router/secrets.env > "$stage/backend-keys"
 router_staged=true
 pct exec "$ROUTER_CT_ID" -- install -d -m 0700 "$router_stage"

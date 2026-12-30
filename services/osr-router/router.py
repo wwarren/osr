@@ -212,7 +212,7 @@ _DEFAULTS = {
         # tool-capable. Their APIs say nothing per model, but each of these
         # servers parses "tools" and returns OpenAI tool_calls. A kind left
         # out is reported unknown. Blank: none.
-        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude",
+        "tool_kinds": "strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai",
     },
     "http": {
         # Seconds to establish a TCP connection to a backend. Short on purpose:
@@ -398,6 +398,21 @@ _DEFAULTS = {
         "inkling-2-mini": "26B",
         "inkling-2-small": "594B",
         "nemotron-3.5-bolt-e4b": "7.5B",
+        # TrashCanAI's ids are its presets' names (targets/trashcanai).
+        "trash-qwen35-9b": "9B",
+        "trash-qwen35-code": "4B",
+        "trash-qwen35-fast": "2B",
+        "trash-maple": "20B",
+        "trash-gemma4-e2b": "4.6B",
+        "trash-gemma4-e4b": "7.5B",
+        "trash-moe-qwen": "35B",
+        "trash-moe-gemma": "26B",
+        "trash-fast": "1.5B",
+        "trash-social": "3B",
+        "trash-code": "7B",
+        "trash-deep": "14B",
+        "trash-heavy": "32B",
+        "trash-vision": "1.4B",
     },
 }
 ROUTER_INI = os.getenv(
@@ -767,6 +782,8 @@ SERVER_KINDS = {
     # Its API is under /inference, which is part of the entry's URL.
     "magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY",
                   "label": "Magnitude", "openai": True},
+    "trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY",
+                   "label": "TrashCanAI", "openai": True},
 }
 OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # Capabilities a /v1/models entry can declare (Colibri's "capabilities") that
@@ -774,8 +791,10 @@ OPENAI_KINDS = frozenset(k for k, v in SERVER_KINDS.items() if v["openai"])
 # entry is not offered for chat at all.
 NON_CHAT_CAPABILITIES = frozenset({"image_generation", "decision"})
 # Models of a tool kind whose engine takes no tools: Colibri parses tools on
-# every chat engine except Inkling and OLMoE. Their tool support is unknown.
-NO_TOOL_MODELS = {"colibri": frozenset({"inkling-colibri", "olmoe-colibri"})}
+# every chat engine except Inkling and OLMoE, and TrashCanAI's moondream2 runs
+# without its chat template. Their tool support is unknown.
+NO_TOOL_MODELS = {"colibri": frozenset({"inkling-colibri", "olmoe-colibri"}),
+                  "trashcanai": frozenset({"trash-vision"})}
 # Bearer tokens the router adds per kind (secrets.env). LM Studio's is for
 # servers with "Require authentication" (0.4+).
 KIND_KEYS = {kind: (os.getenv(spec["key_env"]) or "").strip()
@@ -1560,8 +1579,28 @@ def gguf_base_name(model_id: str) -> str:
         name = shorter
 
 
+def router_mode_context(status) -> int | None:
+    """The window one request gets from a model of llama-server's model router
+    (TrashCanAI): the preset's --ctx-size, shared by its --parallel slots, from
+    the arguments in the entry's status. The entry's own context_length is the
+    model's training limit (262144 for a preset that serves 4096)."""
+    args = status.get("args") if isinstance(status, dict) else None
+    if not isinstance(args, list):
+        return None
+    found = {}
+    for flag, value in zip(args, args[1:], strict=False):
+        # The arguments are strings, numbers included.
+        number = int(value) if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value) else None
+        if flag in ("--ctx-size", "-c"):
+            found["context"] = number
+        elif flag in ("--parallel", "-np"):
+            found["slots"] = number
+    context = found.get("context")
+    return context // (found.get("slots") or 1) if context else None
+
+
 async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
-    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata or Magnitude model IDs and capabilities at /v1/models."""
+    """Read Strata, Basalt, Maya, Xolotl, Avalon, Kindi, Colibri, PolyStrata, Magnitude or TrashCanAI model IDs and capabilities at /v1/models."""
     try:
         response = await client.get(f"{server_base(server)}/v1/models",
                                     headers=backend_headers(server),
@@ -1608,6 +1647,8 @@ async def fetch_openai_models(client: httpx.AsyncClient, server: str) -> tuple:
                 *(positive_int(model.get(k)) for k in
                   ("context_length", "max_model_len", "context_window")),
                 positive_int(meta.get("n_ctx")))), None)
+            if server_kind(server) == "trashcanai":
+                context = router_mode_context(model.get("status"))
             raw = {"name": model["id"], "capabilities": caps,
                    "details": {"parameter_size": size},
                    "loaded": state == "loaded" if state is not None else None,

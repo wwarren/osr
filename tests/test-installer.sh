@@ -151,7 +151,7 @@ unset MATTERMOST_WEBHOOK_URL CONFIG_SOURCE BRIDGE NAMESERVER MATTERMOST_CHANNEL 
 # and restored by re-sourcing the extracted functions at the end.
 _tt="$(mktemp -d)"
 TARGETS_DIR="$_tt/targets"
-for _name in gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi; do
+for _name in gitea mattermost ollama airllm kindi colibri magnitude trashcanai llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi; do
   mkdir -p "$TARGETS_DIR/$_name"
   # The fake provisioner records what it was given: settings, flags, and
   # whether the admin token reached it (by value, compared to $EXPECT_TOKEN).
@@ -243,8 +243,8 @@ done
 unset _name
 
 describe target_table
-assert_eq "lists the twenty-eight installable targets" \
-  "gitea mattermost ollama airllm kindi colibri magnitude llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi" \
+assert_eq "lists the twenty-nine installable targets" \
+  "gitea mattermost ollama airllm kindi colibri magnitude trashcanai llamacpp strata strata-avx polystrata basalt basalt-ada maya xolotl avalon honcho hermes openclaw deepseek-harness opencode pithagoras open-terminal rag-mcp memora mem0 agentic-memora comfyui freellmapi" \
   "$(target_table | cut -d'|' -f1 | paste -sd' ')"
 
 describe target_field
@@ -299,6 +299,10 @@ assert_eq "Magnitude has its own key kind" magnitude "$(target_field magnitude k
 assert_eq "Magnitude's router entry holds its API path" "magnitude+http://@IP@:@PORT@/inference" "$(target_field magnitude entry)"
 assert_eq "Magnitude uses any vendor's card when given one" optional:nvidia,amd,intel "$(target_field magnitude gpu)"
 assert_eq "Magnitude is a model server" model "$(target_field magnitude phase)"
+assert_eq "TrashCanAI has its own key kind" trashcanai "$(target_field trashcanai key)"
+assert_eq "TrashCanAI router entry template" "trashcanai+http://@IP@:@PORT@" "$(target_field trashcanai entry)"
+assert_eq "TrashCanAI's provisioner finds its two cards itself" "" "$(target_field trashcanai gpu)"
+assert_eq "TrashCanAI is a model server" model "$(target_field trashcanai phase)"
 assert_eq "PolyStrata has its own key kind" polystrata "$(target_field polystrata key)"
 assert_eq "PolyStrata router entry template" "polystrata+http://@IP@:@PORT@" "$(target_field polystrata entry)"
 assert_eq "PolyStrata needs an NVIDIA GPU" required:nvidia "$(target_field polystrata gpu)"
@@ -859,6 +863,7 @@ assert_ok "Kindi takes a template" target_needs_template kindi
 assert_ok "Colibri takes a template" target_needs_template colibri
 assert_ok "PolyStrata takes a template" target_needs_template polystrata
 assert_ok "Magnitude takes a template" target_needs_template magnitude
+assert_ok "TrashCanAI takes a template" target_needs_template trashcanai
 assert_ok "Basalt-Ada takes a template" target_needs_template basalt-ada
 describe valid_basalt_template
 assert_ok "Basalt takes Debian 13" valid_basalt_template local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst
@@ -881,16 +886,16 @@ assert_fail "Pithagoras uses the router's" target_needs_template pithagoras
 assert_fail "ComfyUI's community script picks its own" target_needs_template comfyui
 
 describe valid_target_selection
-for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "rag-mcp" "memora" "mem0" "agentic-memora" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "polystrata" "openclaw" "opencode" "pithagoras"; do
+for _sel in "" none "1,10" "ollama hermes" " 2 , strata " "8" "13" "14" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "30" "rag-mcp" "memora" "mem0" "agentic-memora" "comfyui" "freellmapi" "xolotl" "avalon" "kindi" "colibri" "magnitude" "trashcanai" "polystrata" "openclaw" "opencode" "pithagoras"; do
   assert_ok "accepts '${_sel}'" valid_target_selection "$_sel"
 done
-for _sel in 0 30 bogus "ollama,bogus"; do
+for _sel in 0 31 bogus "ollama,bogus"; do
   assert_fail "rejects '${_sel}'" valid_target_selection "$_sel"
 done
 unset _sel
 
 describe normalize_target_selection
-assert_eq "names and numbers, in menu order" "ollama kindi strata hermes gitea" "$(normalize_target_selection 'hermes,3, 7,1,22')"
+assert_eq "names and numbers, in menu order" "ollama kindi strata hermes gitea" "$(normalize_target_selection 'hermes,3, 8,1,23')"
 assert_eq "each target once" ollama "$(normalize_target_selection '1,ollama')"
 assert_eq "none is empty" "" "$(normalize_target_selection none)"
 assert_eq "blank is empty" "" "$(normalize_target_selection '')"
@@ -911,31 +916,32 @@ assert_fail "also when the menu would be shown" prompt_target_selection <<< $'\n
 NONINTERACTIVE=true
 NONINTERACTIVE=false; INSTALL_TARGETS=""
 _out="$(mktemp)"
-prompt_target_selection > "$_out" 2>&1 <<< $'30\n6,hermes\n'
+prompt_target_selection > "$_out" 2>&1 <<< $'31\n7,hermes\n'
 assert_eq "re-prompts until valid, then keeps the choice" "llamacpp hermes" "$TARGETS"
-assert_contains "the menu lists the model servers" "13) xolotl" "$(cat "$_out")"
-assert_contains "Avalon among them" "14) avalon" "$(cat "$_out")"
-assert_contains "strata-avx follows Strata" "8) strata-avx" "$(cat "$_out")"
-assert_contains "PolyStrata follows strata-avx" "9) polystrata" "$(cat "$_out")"
-assert_contains "Basalt-Ada follows Basalt" "11) basalt-ada" "$(cat "$_out")"
+assert_contains "the menu lists the model servers" "14) xolotl" "$(cat "$_out")"
+assert_contains "Avalon among them" "15) avalon" "$(cat "$_out")"
+assert_contains "strata-avx follows Strata" "9) strata-avx" "$(cat "$_out")"
+assert_contains "PolyStrata follows strata-avx" "10) polystrata" "$(cat "$_out")"
+assert_contains "Basalt-Ada follows Basalt" "12) basalt-ada" "$(cat "$_out")"
 assert_contains "Kindi is an inference engine" "3) kindi" "$(cat "$_out")"
 assert_contains "and Colibri" "4) colibri" "$(cat "$_out")"
 assert_contains "and Magnitude" "5) magnitude" "$(cat "$_out")"
-assert_contains "ComfyUI is an inference engine" "15) comfyui" "$(cat "$_out")"
-assert_contains "FreeLLMAPI is an inference engine" "16) freellmapi" "$(cat "$_out")"
-assert_contains "Hermes is an agent harness" "17) hermes" "$(cat "$_out")"
-assert_contains "OpenClaw follows Hermes" "18) openclaw" "$(cat "$_out")"
-assert_contains "DeepSeek Harness has its own menu choice" "19) deepseek-harness" "$(cat "$_out")"
-assert_contains "OpenCode follows the other agents" "20) opencode" "$(cat "$_out")"
-assert_contains "and Pithagoras follows OpenCode" "21) pithagoras" "$(cat "$_out")"
-assert_contains "Gitea is an accessory" "22) gitea" "$(cat "$_out")"
-assert_contains "Mattermost follows Gitea" "23) mattermost" "$(cat "$_out")"
-assert_contains "Honcho is an accessory" "24) honcho" "$(cat "$_out")"
-assert_contains "Open Terminal is an accessory" "25) open-terminal" "$(cat "$_out")"
-assert_contains "RAG follows the other accessories" "26) rag-mcp" "$(cat "$_out")"
-assert_contains "and Memora follows RAG" "27) memora" "$(cat "$_out")"
-assert_contains "and Mem0 follows Memora" "28) mem0" "$(cat "$_out")"
-assert_contains "and Agentic Memora follows Mem0" "29) agentic-memora" "$(cat "$_out")"
+assert_contains "and TrashCanAI" "6) trashcanai" "$(cat "$_out")"
+assert_contains "ComfyUI is an inference engine" "16) comfyui" "$(cat "$_out")"
+assert_contains "FreeLLMAPI is an inference engine" "17) freellmapi" "$(cat "$_out")"
+assert_contains "Hermes is an agent harness" "18) hermes" "$(cat "$_out")"
+assert_contains "OpenClaw follows Hermes" "19) openclaw" "$(cat "$_out")"
+assert_contains "DeepSeek Harness has its own menu choice" "20) deepseek-harness" "$(cat "$_out")"
+assert_contains "OpenCode follows the other agents" "21) opencode" "$(cat "$_out")"
+assert_contains "and Pithagoras follows OpenCode" "22) pithagoras" "$(cat "$_out")"
+assert_contains "Gitea is an accessory" "23) gitea" "$(cat "$_out")"
+assert_contains "Mattermost follows Gitea" "24) mattermost" "$(cat "$_out")"
+assert_contains "Honcho is an accessory" "25) honcho" "$(cat "$_out")"
+assert_contains "Open Terminal is an accessory" "26) open-terminal" "$(cat "$_out")"
+assert_contains "RAG follows the other accessories" "27) rag-mcp" "$(cat "$_out")"
+assert_contains "and Memora follows RAG" "28) memora" "$(cat "$_out")"
+assert_contains "and Mem0 follows Memora" "29) mem0" "$(cat "$_out")"
+assert_contains "and Agentic Memora follows Mem0" "30) agentic-memora" "$(cat "$_out")"
 assert_contains "standalone accessories are explained" "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately" "$(cat "$_out")"
 assert_contains "inference heading" "Inference engines (model, image, and cloud):" "$(cat "$_out")"
 assert_contains "agent heading" "Agent harnesses:" "$(cat "$_out")"
@@ -1088,6 +1094,15 @@ describe valid_magnitude_rootfs_gb
 assert_ok "20 GiB of disk is the floor" valid_magnitude_rootfs_gb 20
 assert_fail "less is refused" valid_magnitude_rootfs_gb 10
 
+describe valid_trashcanai_template
+assert_ok "TrashCanAI on Debian 13" valid_trashcanai_template local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+assert_fail "its Vulkan build not on Debian 12" valid_trashcanai_template local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+TRASHCANAI_BACKEND=cpu
+assert_ok "the CPU build also on Debian 12" valid_trashcanai_template local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+assert_ok "and Ubuntu 24.04" valid_trashcanai_template local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
+assert_fail "not Ubuntu 22.04" valid_trashcanai_template local:vztmpl/ubuntu-22.04-standard_22.04-1_amd64.tar.zst
+unset TRASHCANAI_BACKEND
+
 describe valid_polystrata_template
 assert_ok "PolyStrata on Debian 13" valid_polystrata_template local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
 assert_ok "PolyStrata on Ubuntu 24.04" valid_polystrata_template local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst
@@ -1121,6 +1136,7 @@ assert_eq "Avalon: the Ubuntu releases ROCm supports" "ubuntu-24.04 ubuntu-22.04
 assert_eq "Kindi: Strata's releases, Debian 13 first" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order kindi)"
 assert_eq "Colibri: the same" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order colibri)"
 assert_eq "Magnitude: Debian 13 first, for its Mesa" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order magnitude)"
+assert_eq "TrashCanAI: Debian 13 only" debian-13 "$(gpu_target_template_order trashcanai)"
 assert_eq "PolyStrata: Strata's" "debian-13 ubuntu-24.04 ubuntu-22.04 debian-12" "$(gpu_target_template_order polystrata)"
 assert_eq "Basalt-Ada: the releases with GCC 13" "debian-13 ubuntu-26.04 ubuntu-24.04" "$(gpu_target_template_order basalt-ada)"
 assert_eq "Basalt: Debian 13 and Ubuntu 26.04 only" "debian-13 ubuntu-26.04" "$(gpu_target_template_order basalt)"
@@ -1560,6 +1576,9 @@ unset KINDI_IP_CIDR
 MAGNITUDE_IP_CIDR=192.0.2.96/24
 assert_eq "Magnitude on its own port, with its API path" magnitude+http://192.0.2.96:10100/inference "$(target_server_entry magnitude)"
 unset MAGNITUDE_IP_CIDR
+TRASHCANAI_IP_CIDR=192.0.2.97/24
+assert_eq "TrashCanAI with its kind prefix" trashcanai+http://192.0.2.97:8080 "$(target_server_entry trashcanai)"
+unset TRASHCANAI_IP_CIDR
 
 describe target_default_port
 assert_eq "Magnitude keeps its own 10100" 10100 "$(target_default_port magnitude)"
@@ -2487,6 +2506,15 @@ mock_reset_log
 run_target_provisioner magnitude
 assert_contains "without a choice or a card: none, on the CPU" "magnitude-env none|cpu|" "$(mock_calls)"
 unset MAGNITUDE_CT_ID MAGNITUDE_IP_CIDR MAGNITUDE_STORAGE MAGNITUDE_TEMPLATE MAGNITUDE_MEMORY_MB MAGNITUDE_ROOTFS_GB MAGNITUDE_MODEL GPU_RESULT_MAGNITUDE
+TRASHCANAI_CT_ID=926 TRASHCANAI_IP_CIDR=192.0.2.106/24 TRASHCANAI_STORAGE=gpu-store
+TRASHCANAI_TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+TRASHCANAI_MEMORY_MB=49152 TRASHCANAI_ROOTFS_GB=90
+mock_reset_log
+run_target_provisioner trashcanai
+assert_contains "TrashCanAI gets its CT settings" "provision trashcanai|926|192.0.2.106/24|" "$(mock_calls)"
+assert_contains "and its RAM" "memory-env 49152" "$(mock_calls)"
+assert_contains "and its disk" "|90|" "$(mock_calls)"
+unset TRASHCANAI_CT_ID TRASHCANAI_IP_CIDR TRASHCANAI_STORAGE TRASHCANAI_TEMPLATE TRASHCANAI_MEMORY_MB TRASHCANAI_ROOTFS_GB
 assert_not_contains "no drafting setting is invented" "drafting-env" "$(mock_calls)"
 declare +x COLIBRI_MTP=off LLAMA_MTP=on
 mock_reset_log
@@ -3240,6 +3268,8 @@ assert_ok   "accepts polystrata://host"  valid_ollama_addr polystrata://10.0.0.1
 assert_ok   "accepts polystrata+http url" valid_ollama_addr polystrata+http://h:8080
 assert_fail "rejects polystrata:// junk" valid_ollama_addr "polystrata://a b"
 assert_ok   "accepts colibri+http url"   valid_ollama_addr colibri+http://h:8080
+assert_ok   "accepts trashcanai+http url"  valid_ollama_addr trashcanai+http://h:8080
+assert_ok   "accepts trashcanai://host"    valid_ollama_addr trashcanai://h
 assert_fail "rejects colibri:// junk"    valid_ollama_addr "colibri://a b"
 
 describe normalize_ollama_url
@@ -3274,6 +3304,9 @@ assert_eq "KINDI_PORT sets kindi://'s port" "kindi+http://h:8100"    "$(KINDI_PO
 assert_eq "colibri:// gets 8080"            "colibri+http://h:8080"  "$(normalize_ollama_url colibri://h)"
 assert_eq "COLIBRI_PORT sets its port"      "colibri+http://h:8000"  "$(COLIBRI_PORT=8000 normalize_ollama_url colibri://h)"
 assert_eq "polystrata:// gets 8080"         "polystrata+http://h:8080" "$(normalize_ollama_url polystrata://h)"
+assert_eq "trashcanai:// gets 8080"           "trashcanai+http://h:8080" "$(normalize_ollama_url trashcanai://h)"
+assert_eq "TRASHCANAI_PORT sets its port"     "trashcanai+http://h:8090" "$(TRASHCANAI_PORT=8090 normalize_ollama_url trashcanai://h)"
+assert_eq "trashcanai+http passes through"    "trashcanai+http://h:8081" "$(normalize_ollama_url trashcanai+http://h:8081/)"
 assert_eq "POLYSTRATA_PORT sets its port"   "polystrata+http://h:11434" "$(POLYSTRATA_PORT=11434 normalize_ollama_url polystrata://h)"
 assert_eq "polystrata+http passes through"  "polystrata+http://h:8081" "$(normalize_ollama_url polystrata+http://h:8081/)"
 AVALON_PORT=8181

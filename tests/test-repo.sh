@@ -170,7 +170,7 @@ describe upgrade_contract
 # rollback restores configuration as well as code, is health-checked, and
 # says when it failed too. The behaviour itself is exercised by each target's
 # own tests; this keeps a new or edited target from silently dropping a part.
-for name in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude; do
+for name in strata strata-avx basalt basalt-ada maya xolotl avalon kindi colibri polystrata magnitude trashcanai; do
   t="${ROOT}/targets/${name}/install-target.sh"
   assert_ok "${name}: stages the settings of a good install" grep -q 'stage_record "\$[A-Z_]*ETC_DIR/installed-env" settings_env' "$t"
   assert_ok "${name}: publishes installed settings durably" grep -q 'publish_record "\$env_temporary" "\$[A-Z_]*ETC_DIR/installed-env"' "$t"
@@ -446,13 +446,47 @@ assert_ok "the router knows the magnitude kind" grep -q '"magnitude": {"prefix":
 assert_ok "the monitor knows it" grep -q '"magnitude": {"prefix": "magnitude+", "key_env": "MAGNITUDE_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
 assert_ok "the installer offers the target with its key and API path" grep -q "'magnitude|model|.*|magnitude+http://@IP@:@PORT@/inference|magnitude|optional:nvidia,amd,intel'" "$INSTALLER"
 for agent in hermes openclaw opencode pithagoras; do
-  assert_ok "${agent} reaches magnitude servers" grep -q '"polystrata", "magnitude")' "${ROOT}/targets/${agent}/provision-lxc.sh"
+  assert_ok "${agent} reaches magnitude servers" grep -q '"polystrata", "magnitude"' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for agent in hermes openclaw opencode pithagoras honcho; do
-  assert_ok "${agent} copies the Magnitude key" grep -q 'POLYSTRATA_API_KEY|MAGNITUDE_API_KEY)' "${ROOT}/targets/${agent}/provision-lxc.sh"
+  assert_ok "${agent} copies the Magnitude key" grep -q 'POLYSTRATA_API_KEY|MAGNITUDE_API_KEY' "${ROOT}/targets/${agent}/provision-lxc.sh"
 done
 for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
   assert_ok "${dispatch} sends Magnitude its key" grep -q '"magnitude": "MAGNITUDE_API_KEY"' "${ROOT}/targets/${dispatch}"
+done
+
+describe trashcanai_target
+# The TrashCanAI target takes upstream's preset file only: none of its scripts
+# runs, the options are allowlisted, llama.cpp and every model are pinned.
+trashcanai="${ROOT}/targets/trashcanai"
+for file in upstream-commit.txt llama-commit.txt; do
+  pin="$(< "${trashcanai}/${file}")"
+  assert_ok "${file} is a full commit" grep -Eq '^[0-9a-f]{40}$' "${trashcanai}/${file}"
+  assert_ok "the README names ${file}'s commit" grep -q "$pin" "${trashcanai}/README.md"
+done
+assert_ok "model URLs are pinned to a commit" \
+  awk '!/^#/ && NF && $5 !~ /^https:\/\/huggingface\.co\/[^ ]+\/resolve\/[0-9a-f]{40}\// { exit 1 }' "${trashcanai}/trashcanai-weights.txt"
+assert_ok "and have a SHA-256" \
+  awk '!/^#/ && NF && $4 !~ /^sha256:[0-9a-f]{64}$/ { exit 1 }' "${trashcanai}/trashcanai-weights.txt"
+assert_fail "upstream's scripts are never run" grep -Eq '(serve|setup|tune|install)[a-z-]*\.sh' <(grep -v '^ *#' "${trashcanai}/install-target.sh" | grep 'TRASHCANAI_DIR')
+assert_ok "the key reaches the server as a file" grep -q -- '--api-key-file /etc/trashcanai/api-key ' "${trashcanai}/trashcanai.service"
+assert_ok "the server downloads nothing itself" grep -q -- '--offline' "${trashcanai}/trashcanai.service"
+assert_ok "the unit leaves the checkout read-only" grep -qx 'ReadWritePaths=/var/lib/trashcanai' "${trashcanai}/trashcanai.service"
+for wf in .github .gitea; do
+  assert_ok "${wf} CI fetches the pin and checks the target against it" \
+    grep -q 'targets/trashcanai/test-pinned-upstream.py' "${ROOT}/${wf}/workflows/tests.yml"
+done
+assert_ok "the router knows the trashcanai kind" grep -q '"trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY"' "${ROOT}/services/osr-router/router.py"
+assert_ok "the monitor knows it" grep -q '"trashcanai": {"prefix": "trashcanai+", "key_env": "TRASHCANAI_API_KEY"' "${ROOT}/services/osr-monitor/monitor.py"
+assert_ok "the installer offers the target with its key" grep -q "'trashcanai|model|.*|trashcanai+http://@IP@:@PORT@|trashcanai|'" "$INSTALLER"
+for agent in hermes openclaw opencode pithagoras; do
+  assert_ok "${agent} reaches trashcanai servers" grep -q '"magnitude", "trashcanai")' "${ROOT}/targets/${agent}/provision-lxc.sh"
+done
+for agent in hermes openclaw opencode pithagoras honcho mem0 memora agentic-memora; do
+  assert_ok "${agent} copies the TrashCanAI key" grep -q 'MAGNITUDE_API_KEY|TRASHCANAI_API_KEY)' "${ROOT}/targets/${agent}/provision-lxc.sh"
+done
+for dispatch in hermes/direct-dispatch.py honcho/direct_dispatch.py; do
+  assert_ok "${dispatch} sends TrashCanAI its key" grep -q '"trashcanai": "TRASHCANAI_API_KEY"' "${ROOT}/targets/${dispatch}"
 done
 
 describe venv_permissions

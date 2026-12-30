@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# Run on the Proxmox host with the GPUs, never inside the router CT.
+set -Eeuo pipefail
+
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/pve-select.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../model-select.sh"
+usage() {
+    cat <<'USAGE'
+Usage: bash provision-lxc.sh [--dry-run]
+
+The installer asks for the CT ID (default: the cluster's next free ID, which
+unattended runs take), IP/CIDR (or dhcp) and a gateway for static IPs. Preset
+CT_ID to choose another ID, and IP_CIDR and GATEWAY for unattended runs.
+
+Creates an unprivileged Proxmox VE 9 LXC, passes the AMD cards through (both
+FirePro cards of a 2013 Mac Pro; or none, for the CPU), clones
+https://github.com/devwithzachary/TrashCanAI.git inside the CT, builds the
+pinned llama.cpp there (Vulkan, for the CPU's instruction set), downloads the
+pinned GGUF files of the selected presets and starts llama-server's
+OpenAI-compatible model router as a systemd service. A random API key is
+generated inside the CT. --dry-run validates settings and prints the PVE
+command plan.
+
+Required: TEMPLATE (a downloaded Debian 13 amd64 template; the CPU backend also
+runs on Debian 12 and Ubuntu 24.04), STORAGE (rootdir storage), IP_CIDR
+(a.b.c.d/nn or dhcp). GATEWAY is required for a static address.
+
+GPU: the host must drive the cards with amdgpu. For the FirePro D300, D500 and
+D700 that takes amdgpu.si_support=1 radeon.si_support=0 on the host's kernel
+command line and a reboot (README.md); this script checks it and changes
+nothing on the host. TRASHCANAI_BACKEND=auto picks vulkan when GPU_DEVICES is set
+or the host has an AMD render node, else cpu.
+
+Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12, MEMORY_MB=16384,
+          SWAP_MB=0, ROOTFS_GB=64, ONBOOT=1, NAMESERVER, VLAN_TAG,
+          SSH_PUBLIC_KEY=<readable file>, TRASHCANAI_BACKEND=auto|vulkan|cpu,
+          GPU_DEVICES='/dev/dri/renderD128 /dev/dri/renderD129' (one or two
+          render nodes; default: a Mac Pro's own cards, else the host's AMD
+          cards when there are at most two),
+          GPU_GID=44 (the CT group given the GPU nodes; 44 is "video"),
+          TRASHCANAI_REF=<branch or tag>, TRASHCANAI_COMMIT=<full SHA-1 pin>
+          (default: tested commit in upstream-commit.txt),
+          TRASHCANAI_LLAMA_COMMIT=<full SHA-1> (default: llama-commit.txt),
+          TRASHCANAI_MODELS=auto or a comma-separated list of presets (the first
+          is loaded at start; one is in memory at a time), TRASHCANAI_PORT=8080,
+          TRASHCANAI_CONTEXT=auto, TRASHCANAI_THREADS=auto, TRASHCANAI_VERIFY=true,
+          TRASHCANAI_BUILD_JOBS=auto, TRASHCANAI_READY_TIMEOUT=1800.
+
+The new CT is retained if a later step fails so the install can be inspected
+and resumed (rerunning install-target.sh in the CT resumes the download). No
+existing CT, router, host driver, or host network setting is changed.
+USAGE
+}
+
+ipv4() {
+    local value=$1 octet
+    local -a octets
+    [[ $value =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    IFS=. read -r -a octets <<< "$value"
+    for octet in "${octets[@]}"; do
+        [[ $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( octet <= 255 )) || return 1
+    done
+}
+valid_ip_cidr() {
+    local address prefix
+    [[ $1 == dhcp ]] && return 0
+    [[ $1 =~ ^([^/]+)/([0-9]{1,2})$ ]] || return 1
+    address=${BASH_REMATCH[1]}; prefix=${BASH_REMATCH[2]}
+    ipv4 "$address" && [[ $prefix =~ ^(0|[1-9][0-9]?)$ ]] && (( prefix <= 32 ))
+}
+positive_int() { [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || die "$1 must be a positive integer."; }
+run() {
+    printf '+'; printf ' %q' "$@"; printf '\n'
+    if (( ! dry_run )); then "$@"; fi
+}
+
+# amd_cards: the host's AMD display devices as "node driver vendor-of-board
+# VRAM-MiB PCI-address" lines; node is - for a card without a render node.
+amd_cards() {
+    local dev node driver board vram
+    for dev in "${PCI_SYSFS:-/sys/bus/pci/devices}"/*; do
+        [[ $(cat -- "$dev/vendor" 2>/dev/null) == 0x1002 && $(cat -- "$dev/class" 2>/dev/null) == 0x03* ]] || continue
+        node=-
+        for node in "$dev"/drm/renderD*; do [[ -e $node ]] && node=/dev/dri/${node##*/} || node=-; break; done
+        driver=-
+        [[ ! -e $dev/driver ]] || driver=$(basename -- "$(readlink -f -- "$dev/driver")")
+        board=$(cat -- "$dev/subsystem_vendor" 2>/dev/null || echo -)
+        vram=$(cat -- "$dev/mem_info_vram_total" 2>/dev/null || true)
+        [[ $vram =~ ^[0-9]+$ ]] && vram=$(( vram / 1048576 )) || vram=0
+        printf '%s %s %s %s %s\n' "$node" "$driver" "$board" "$vram" "${dev##*/}"
+    done
+}
+si_fix='add "amdgpu.si_support=1 radeon.si_support=0" to the host'\''s kernel command line (GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then update-grub; systemd-boot: /etc/kernel/cmdline, then proxmox-boot-tool refresh) and reboot the host'
+
+dry_run=0
+while (( $# )); do
+    case $1 in
+        --dry-run) dry_run=1 ;;
+        --help|-h) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+CT_ID=${CT_ID:-}
+TEMPLATE=${TEMPLATE:-}
+STORAGE=${STORAGE:-}
+IP_CIDR=${IP_CIDR:-}
+GATEWAY=${GATEWAY:-}
+CT_HOSTNAME=${CT_HOSTNAME:-trashcanai-target}
+BRIDGE=${BRIDGE:-vmbr0}
+CORES=${CORES:-12}
+MEMORY_MB=${MEMORY_MB:-16384}
+SWAP_MB=${SWAP_MB:-0}
+ROOTFS_GB=${ROOTFS_GB:-64}
+ONBOOT=${ONBOOT:-1}
+NAMESERVER=${NAMESERVER:-}
+VLAN_TAG=${VLAN_TAG:-}
+SSH_PUBLIC_KEY=${SSH_PUBLIC_KEY:-}
+GPU_DEVICES=${GPU_DEVICES:-}
+# The service runs as an unprivileged account that joins this group, so the
+# nodes must not be root's group inside the CT.
+GPU_GID=${GPU_GID:-44}
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+deploy_files=(install-target.sh trashcanai.service trashcanai-weights.txt upstream-commit.txt llama-commit.txt)
+for file in "${deploy_files[@]}"; do
+    [[ -r $source_dir/$file ]] || die "Missing deployment file: $source_dir/$file"
+done
+default_commit=$(< "$source_dir/upstream-commit.txt")
+[[ $default_commit =~ ^[0-9a-f]{40}$ ]] || die 'Invalid upstream-commit.txt.'
+if [[ -z ${TRASHCANAI_REF:-} && -z ${TRASHCANAI_COMMIT:-} ]]; then TRASHCANAI_COMMIT=$default_commit; fi
+TRASHCANAI_REF=${TRASHCANAI_REF:-main}
+TRASHCANAI_COMMIT=${TRASHCANAI_COMMIT:-}
+TRASHCANAI_LLAMA_COMMIT=${TRASHCANAI_LLAMA_COMMIT:-$(< "$source_dir/llama-commit.txt")}
+TRASHCANAI_BACKEND=${TRASHCANAI_BACKEND:-auto}
+TRASHCANAI_MODELS=${TRASHCANAI_MODELS:-}
+TRASHCANAI_PORT=${TRASHCANAI_PORT:-8080}
+TRASHCANAI_CONTEXT=${TRASHCANAI_CONTEXT:-auto}
+TRASHCANAI_THREADS=${TRASHCANAI_THREADS:-auto}
+TRASHCANAI_VERIFY=${TRASHCANAI_VERIFY:-true}
+TRASHCANAI_BUILD_JOBS=${TRASHCANAI_BUILD_JOBS:-auto}
+TRASHCANAI_READY_TIMEOUT=${TRASHCANAI_READY_TIMEOUT:-1800}
+
+# The backend and the cards: from GPU_DEVICES when given, else from the host.
+[[ $TRASHCANAI_BACKEND =~ ^(auto|vulkan|cpu)$ ]] || die 'TRASHCANAI_BACKEND must be auto, vulkan or cpu.'
+[[ $TRASHCANAI_BACKEND != cpu || -z $GPU_DEVICES ]] || die 'GPU_DEVICES is for TRASHCANAI_BACKEND=vulkan; the CPU backend gets no GPU.'
+gpu_note=''
+if [[ $TRASHCANAI_BACKEND != cpu && -z $GPU_DEVICES ]]; then
+    cards=$(amd_cards)
+    # A Mac Pro's FirePro cards carry Apple's board vendor ID; take those only.
+    apple=$(awk '$3 == "0x106b"' <<< "$cards")
+    [[ -z $apple ]] || cards=$apple
+    # A card on radeon has a render node too, but no Vulkan driver.
+    unbound=$(awk 'NF && $2 != "amdgpu" { printf "%s%s (driver: %s)", s, $5, $2; s = ", " }' <<< "$cards")
+    if [[ -n $unbound && ( -n $apple || $TRASHCANAI_BACKEND == vulkan ) ]]; then
+        die "The host does not drive these AMD cards with amdgpu: $unbound. For FirePro D300/D500/D700, $si_fix. Or choose TRASHCANAI_BACKEND=cpu. Nothing was created."
+    fi
+    mapfile -t nodes < <(awk '$2 == "amdgpu" && $1 != "-" { print $1 }' <<< "$cards")
+    (( ${#nodes[@]} <= 2 )) || die "This host has ${#nodes[@]} AMD cards (${nodes[*]}); choose one or two with GPU_DEVICES."
+    if (( ${#nodes[@]} > 0 )); then
+        GPU_DEVICES=${nodes[*]}
+        gpu_note="$(awk '$2 == "amdgpu" && $1 != "-" { m += $4 } END { print m + 0 }' <<< "$cards") MiB together"
+    elif [[ $TRASHCANAI_BACKEND == vulkan ]]; then
+        if (( dry_run )); then
+            printf 'Note: this host has no AMD render node; a real run stops here. The plan assumes /dev/dri/renderD128 and renderD129.\n' >&2
+            GPU_DEVICES='/dev/dri/renderD128 /dev/dri/renderD129'
+        else
+            die 'This host has no AMD card with a render node; use TRASHCANAI_BACKEND=cpu.'
+        fi
+    fi
+fi
+if [[ $TRASHCANAI_BACKEND == auto ]]; then
+    if [[ -n $GPU_DEVICES ]]; then TRASHCANAI_BACKEND=vulkan
+    else
+        printf 'Note: this host has no AMD render node; TrashCanAI runs on the CPU (TRASHCANAI_BACKEND=cpu).\n' >&2
+        TRASHCANAI_BACKEND=cpu
+    fi
+fi
+devices=()
+if [[ $TRASHCANAI_BACKEND == vulkan ]]; then
+    read -r -a devices <<< "$GPU_DEVICES"
+    (( ${#devices[@]} >= 1 && ${#devices[@]} <= 2 )) || die 'GPU_DEVICES must list one or two render nodes (the presets split a model over at most two cards).'
+    for device in "${devices[@]}"; do
+        [[ $device =~ ^/dev/dri/renderD[0-9]{3}$ ]] || die "Invalid GPU render node: $device (expected /dev/dri/renderDNNN)."
+        if (( ! dry_run )); then [[ -c $device ]] || die "GPU device is missing on the PVE host: $device"; fi
+    done
+    (( ${#devices[@]} == 1 )) || [[ ${devices[0]} != "${devices[1]}" ]] || die "Duplicate GPU device path: ${devices[0]}"
+fi
+
+if [[ $TRASHCANAI_BACKEND == vulkan ]]; then
+    template_re='^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/debian-13-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$'
+    template_names='Debian 13 (its Mesa and shader compiler; TRASHCANAI_BACKEND=vulkan)'
+else
+    template_re='^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/(ubuntu-24\.04|debian-(12|13))-[A-Za-z0-9._-]+_amd64\.tar\.(zst|xz|gz)$'
+    template_names='Debian 12/13 or Ubuntu 24.04'
+fi
+
+# --- Questions: the container, one section ----------------------------------
+valid_template_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*:vztmpl/[A-Za-z0-9._-]+$ ]]; }
+valid_storage_id() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+pve_ask_new_ct TrashCanAI
+[[ $CT_ID =~ ^[1-9][0-9]{2,8}$ ]] || die 'CT_ID must be an unused numeric ID of 100 or more.'
+if pve_interactive && (( ! dry_run )); then _pve_heading; fi
+pve_select_template TEMPLATE "$template_re"
+positive_int ROOTFS_GB "$ROOTFS_GB"
+pve_select_storage STORAGE rootdir "$ROOTFS_GB"
+pve_suggest TEMPLATE 'Template (storage:vztmpl/...)' '' valid_template_volume 'Use a downloaded LXC template volume (storage:vztmpl/...).'
+pve_suggest STORAGE 'Root disk storage' '' valid_storage_id
+pve_ask_network TrashCanAI dhcp
+preset_ids=' trash-qwen35-9b trash-qwen35-code trash-qwen35-fast trash-maple trash-gemma4-e2b trash-gemma4-e4b trash-moe-qwen trash-moe-gemma trash-fast trash-social trash-code trash-deep trash-heavy trash-vision '
+# valid_models LIST: auto, or known presets separated by commas, none twice.
+valid_models() {
+    local preset seen=' '
+    [[ $1 == auto ]] && return 0
+    [[ $1 =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || return 1
+    for preset in ${1//,/ }; do
+        [[ $preset_ids == *" $preset "* && $seen != *" $preset "* ]] || return 1
+        seen+="$preset "
+    done
+}
+target_model_select TRASHCANAI_MODELS TrashCanAI auto valid_models "$(printf '%s\n' \
+    'auto|the Qwen3.5 preset that fits the cards (a MoE for the CPU with 30 GB of RAM)' \
+    'trash-qwen35-9b|Qwen3.5 9B, 5.7 GB; both D500 cards' \
+    'trash-qwen35-code|Qwen3.5 4B, 2.7 GB' \
+    'trash-qwen35-fast|Qwen3.5 2B, 1.3 GB' \
+    'trash-maple|Maple preview, ternary 20B, 5.0 GB' \
+    'trash-gemma4-e2b|Gemma 4 E2B, 3.1 GB' \
+    'trash-gemma4-e4b|Gemma 4 E4B, 5.0 GB' \
+    'trash-moe-qwen|Qwen3.6 35B-A3B, 22 GB, on the CPU; needs 24 GB of CT RAM' \
+    'trash-moe-gemma|Gemma 4 26B-A4B, 17 GB, on the CPU; needs 19 GB of CT RAM' \
+    'trash-fast|Qwen2.5-Coder 1.5B, 1.9 GB' \
+    'trash-social|Qwen2.5 3B, 2.1 GB' \
+    'trash-code|Qwen2.5-Coder 7B, 4.7 GB' \
+    'trash-deep|Qwen2.5-Coder 14B, 9.0 GB, half on the CPU' \
+    'trash-heavy|Qwen2.5-Coder 32B, 20 GB, on the CPU; needs 21 GB of CT RAM' \
+    'trash-vision|moondream2 image descriptions, 3.7 GB')" preset || die 'Model selection cancelled.'
+[[ $TEMPLATE =~ $template_re ]] || die "TEMPLATE must be a downloaded $template_names amd64 LXC template."
+[[ $STORAGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'STORAGE must be a Proxmox rootdir storage ID.'
+valid_ip_cidr "$IP_CIDR" || die 'IP_CIDR must be dhcp or a valid IPv4 address/CIDR.'
+if [[ $IP_CIDR != dhcp ]]; then ipv4 "$GATEWAY" || die 'GATEWAY must be a valid IPv4 address for a static IP.'; fi
+[[ $CT_HOSTNAME =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die 'CT_HOSTNAME must be a DNS label.'
+[[ $BRIDGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid BRIDGE.'
+for name in CORES MEMORY_MB ROOTFS_GB; do positive_int "$name" "${!name}"; done
+# llama.cpp's build wants about 1.5 GB per job, and the smallest preset 3 GB.
+(( MEMORY_MB >= 4096 )) || die 'MEMORY_MB must be at least 4096 for TrashCanAI.'
+# The build tree (~3 GB while it builds), the packages, the rollback snapshot,
+# the smallest preset and the OS; install-target.sh checks the models' own need.
+(( ROOTFS_GB >= 16 )) || die 'ROOTFS_GB must be at least 16 for the build and a small preset.'
+[[ $SWAP_MB =~ ^(0|[1-9][0-9]{0,8})$ ]] || die 'SWAP_MB must be a nonnegative integer.'
+[[ $ONBOOT =~ ^[01]$ ]] || die 'ONBOOT must be 0 or 1.'
+[[ -z $NAMESERVER ]] || ipv4 "$NAMESERVER" || die 'NAMESERVER must be one IPv4 address.'
+if [[ -n $VLAN_TAG ]]; then positive_int VLAN_TAG "$VLAN_TAG"; (( VLAN_TAG <= 4094 )) || die 'VLAN_TAG must be 1..4094.'; fi
+[[ -z $SSH_PUBLIC_KEY || -r $SSH_PUBLIC_KEY ]] || die 'SSH_PUBLIC_KEY must be a readable file.'
+[[ $GPU_GID =~ ^[1-9][0-9]{0,4}$ ]] && (( GPU_GID <= 65535 )) || die 'GPU_GID must be a non-root group ID (1..65535).'
+[[ $TRASHCANAI_REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $TRASHCANAI_REF != HEAD && $TRASHCANAI_REF != *..* ]] || die 'TRASHCANAI_REF must be a branch or a tag name.'
+[[ -z $TRASHCANAI_COMMIT || $TRASHCANAI_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'TRASHCANAI_COMMIT must be a full 40-digit SHA-1.'
+[[ $TRASHCANAI_LLAMA_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'TRASHCANAI_LLAMA_COMMIT must be a full 40-digit SHA-1.'
+valid_models "$TRASHCANAI_MODELS" || die "TRASHCANAI_MODELS must be auto or a comma-separated list, without repeats, of:$preset_ids"
+[[ $TRASHCANAI_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( TRASHCANAI_PORT <= 65535 )) || die 'TRASHCANAI_PORT must be 1..65535.'
+[[ $TRASHCANAI_CONTEXT == auto || ( $TRASHCANAI_CONTEXT =~ ^[1-9][0-9]{3,5}$ && $TRASHCANAI_CONTEXT -ge 1024 && $TRASHCANAI_CONTEXT -le 262144 ) ]] ||
+    die 'TRASHCANAI_CONTEXT must be auto or 1024..262144 tokens.'
+[[ $TRASHCANAI_THREADS == auto || ( $TRASHCANAI_THREADS =~ ^[1-9][0-9]{0,2}$ && $TRASHCANAI_THREADS -le 512 ) ]] ||
+    die 'TRASHCANAI_THREADS must be auto or 1..512.'
+[[ $TRASHCANAI_VERIFY =~ ^(true|false)$ ]] || die 'TRASHCANAI_VERIFY must be true or false.'
+[[ $TRASHCANAI_BUILD_JOBS == auto || $TRASHCANAI_BUILD_JOBS =~ ^[1-9][0-9]{0,2}$ ]] || die 'TRASHCANAI_BUILD_JOBS must be auto or 1..999.'
+[[ $TRASHCANAI_READY_TIMEOUT =~ ^[1-9][0-9]{0,5}$ ]] || die 'TRASHCANAI_READY_TIMEOUT must be a positive number of seconds.'
+
+if (( ! dry_run )); then
+    [[ $EUID -eq 0 ]] || die 'Run as root on the PVE host.'
+    for command_name in pveversion pct pvesh pvesm; do
+        command -v "$command_name" >/dev/null || die "Missing PVE command: $command_name"
+    done
+    [[ $(pveversion) == pve-manager/9.* ]] || die 'This script targets Proxmox VE 9.x.'
+    [[ -d /etc/pve/nodes ]] || die '/etc/pve is unavailable.'
+    pvesh get /cluster/nextid --vmid "$CT_ID" >/dev/null || die "CT ID $CT_ID is already in use."
+    [[ -d /sys/class/net/$BRIDGE ]] || die "Bridge interface is missing: $BRIDGE"
+    template_path=$(pvesm path "$TEMPLATE")
+    [[ -f $template_path && -r $template_path ]] || die "Template is not readable: $TEMPLATE"
+    storage_ready=0
+    while read -r storage_name _ status _; do
+        [[ $storage_name == "$STORAGE" && $status == active ]] && storage_ready=1
+    done < <(pvesm status --content rootdir 2>/dev/null || true)
+    (( storage_ready )) || die "Storage is not active or does not support rootdir: $STORAGE"
+fi
+
+ostype=debian
+[[ $TEMPLATE == *:vztmpl/ubuntu-* ]] && ostype=ubuntu
+net="name=eth0,bridge=$BRIDGE,ip=$IP_CIDR,firewall=1"
+[[ -z $GATEWAY || $IP_CIDR == dhcp ]] || net+=",gw=$GATEWAY"
+[[ -z $VLAN_TAG ]] || net+=",tag=$VLAN_TAG"
+create=(pct create "$CT_ID" "$TEMPLATE" --hostname "$CT_HOSTNAME" --ostype "$ostype"
+    --unprivileged 1 --features nesting=1 --cores "$CORES" --memory "$MEMORY_MB" --swap "$SWAP_MB"
+    --rootfs "$STORAGE:$ROOTFS_GB" --net0 "$net" --onboot "$ONBOOT" --tags 'ai;ai-model;osr-target;trashcanai'
+    --description "TrashCanAI inference target (llama.cpp, $TRASHCANAI_BACKEND); OpenAI API on TCP $TRASHCANAI_PORT")
+[[ -z $NAMESERVER ]] || create+=(--nameserver "$NAMESERVER")
+[[ -z $SSH_PUBLIC_KEY ]] || create+=(--ssh-public-keys "$SSH_PUBLIC_KEY")
+for i in "${!devices[@]}"; do create+=("--dev$i" "path=${devices[$i]},gid=$GPU_GID,mode=0660"); done
+
+trap 'printf "Provisioning stopped at line %s. CT %s is kept for inspection.\n" "$LINENO" "$CT_ID" >&2' ERR
+pve_summary "TrashCanAI: create"
+pve_row 'TrashCanAI CT' "$CT_ID ($CT_HOSTNAME), $CORES cores, ${MEMORY_MB} MiB, ${ROOTFS_GB} GiB on $STORAGE"
+pve_row 'Template' "$TEMPLATE"
+pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
+pve_row 'Engine' "llama.cpp, $TRASHCANAI_BACKEND${GPU_DEVICES:+ ($GPU_DEVICES${gpu_note:+; $gpu_note})}"
+pve_row 'Presets' "$TRASHCANAI_MODELS (context $TRASHCANAI_CONTEXT, port $TRASHCANAI_PORT)"
+pve_confirm "Create TrashCanAI CT $CT_ID?"
+(umask 022; run "${create[@]}")
+run pct start "$CT_ID"
+if (( ! dry_run )); then
+    ready=0
+    for (( attempt=0; attempt<60; attempt++ )); do
+        if pct exec "$CT_ID" -- test -d /run/systemd/system; then ready=1; break; fi
+        sleep 1
+    done
+    (( ready )) || die "CT $CT_ID did not start systemd within 60 seconds."
+    online=0
+    for (( attempt=0; attempt<60; attempt++ )); do
+        if pct exec "$CT_ID" -- sh -c 'ip route show default | grep -q . && getent hosts github.com >/dev/null'; then
+            online=1; break
+        fi
+        sleep 3
+    done
+    (( online )) || die "CT $CT_ID has no default route or DNS after 180 seconds; check network settings."
+fi
+run pct exec "$CT_ID" -- install -d -m 0700 /root/trashcanai-target-deploy
+run pct push "$CT_ID" "$source_dir/install-target.sh" /root/trashcanai-target-deploy/install-target.sh --perms 0755
+for file in trashcanai.service trashcanai-weights.txt upstream-commit.txt llama-commit.txt; do
+    run pct push "$CT_ID" "$source_dir/$file" "/root/trashcanai-target-deploy/$file" --perms 0644
+done
+run pct exec "$CT_ID" -- env "TRASHCANAI_REF=$TRASHCANAI_REF" "TRASHCANAI_COMMIT=$TRASHCANAI_COMMIT" \
+    "TRASHCANAI_LLAMA_COMMIT=$TRASHCANAI_LLAMA_COMMIT" "TRASHCANAI_BACKEND=$TRASHCANAI_BACKEND" \
+    "TRASHCANAI_MODELS=$TRASHCANAI_MODELS" "TRASHCANAI_PORT=$TRASHCANAI_PORT" "TRASHCANAI_CONTEXT=$TRASHCANAI_CONTEXT" \
+    "TRASHCANAI_THREADS=$TRASHCANAI_THREADS" "TRASHCANAI_VERIFY=$TRASHCANAI_VERIFY" \
+    "TRASHCANAI_BUILD_JOBS=$TRASHCANAI_BUILD_JOBS" "TRASHCANAI_READY_TIMEOUT=$TRASHCANAI_READY_TIMEOUT" \
+    bash /root/trashcanai-target-deploy/install-target.sh
+
+printf '\nTrashCanAI target CT %s: API port %s (%s). Read its generated key with:\n' "$CT_ID" "$TRASHCANAI_PORT" "$TRASHCANAI_BACKEND"
+printf '  pct exec %s -- cat /etc/trashcanai-target/api-key\n' "$CT_ID"
+printf 'Then on the router, set the TrashCanAI key and add trashcanai://<CT address>:%s.\n' "$TRASHCANAI_PORT"
+printf 'Service logs: pct exec %s -- journalctl -u trashcanai -f\n' "$CT_ID"
+printf 'Upgrade later: push the current install-target.sh, trashcanai.service, trashcanai-weights.txt,\n'
+printf '  upstream-commit.txt and llama-commit.txt to /root/trashcanai-target-deploy in the CT, then run it there with --upgrade.\n'

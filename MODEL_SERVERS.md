@@ -29,7 +29,7 @@ manage-model-servers add-model xlarge qwen3:235b --apply     # one more model in
 manage-model-servers remove-model xlarge qwen3:235b --apply
 manage-model-servers set-keepalive 2h --apply
 manage-model-servers set-api-key [key|--generate|--off]
-manage-model-servers set-<kind>-token [token|--off]          # lmstudio, strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude
+manage-model-servers set-<kind>-token [token|--off]          # lmstudio, strata, basalt, maya, xolotl, avalon, kindi, colibri, polystrata, magnitude, trashcanai
 manage-model-servers key-status                              # which kinds have a key stored (never the key)
 manage-model-servers set-cloud-key <openai|anthropic|gemini> [key|--off]
 manage-model-servers set-cloud-models <openai|anthropic|gemini> <id[,id...]|--off>
@@ -95,7 +95,7 @@ alone.
 The router spreads agents' [sub-tasks](ROUTING.md#sub-tasks-of-agents) by how
 many requests each server runs at once, and sends other requests elsewhere
 [once a server is full](ROUTING.md#when-a-class-is-busy). LM Studio and the llama.cpp bridge
-report it, Kindi takes one, and the installer registers a new target's
+report it, Kindi and TrashCanAI take one, and the installer registers a new target's
 `*_PARALLEL`. For any other server that runs several, say so:
 
 ```bash
@@ -122,6 +122,9 @@ Qwen3.8-Flash-Next or Qwen3.6 PolyStrata is detected as Strata, so add it as
 Magnitude names itself on its public `/health`. Its API is under `/inference/v1`,
 so its entry is `magnitude+http://host:10100/inference`; `magnitude://host` and a
 detected address are completed to that.
+TrashCanAI is llama-server too, identified by `"owned_by": "llamacpp"` and a
+`trash-…` id; add a keyed one (every one the target installs) as
+`trashcanai://host`.
 Set the token before adding a keyed server, so the probe can
 authenticate; a keyed server that cannot identify itself is added as
 `kind://host` (or with `--no-probe`).
@@ -139,6 +142,7 @@ authenticate; a keyed server that cannot identify itself is added as
 | PolyStrata | 8080 | `set-polystrata-token` | `<family name>-<size>` ids (`qwen3.6-35b-a3b-ud-q3_k_m`), sized from the id or `[model_sizes]`; its own key, never Strata's |
 | Colibri | 8080 | `set-colibri-token` | `<model>-colibri` ids, sized from the id or `[model_sizes]`; tool calls on every chat engine but Inkling and OLMoE; image and decision models are not offered for chat |
 | Magnitude | 10100 | `set-magnitude-token` | `hf:<owner>/<repo>/<file>.gguf` ids, sized from the id, or by the model's name without repository, shard and quant in `[model_sizes]`; lists every model it holds and loads the one a request names |
+| TrashCanAI | 8080 | `set-trashcanai-token` | Preset names (`trash-qwen35-9b`), sized in `[model_sizes]`; one request at a time and one model loaded, so a request for another preset waits for a swap |
 
 ```bash
 manage-model-servers set-maya-token --apply
@@ -158,7 +162,7 @@ counts them down while `/v1/models` is empty (engine not running).
 
 ## Model sizes for unsized IDs
 
-Strata, Basalt, Maya, Xolotl, Avalon, most Colibri models and some
+Strata, Basalt, Maya, Xolotl, Avalon, TrashCanAI, most Colibri models and some
 PolyStrata families report no parameter count (Kindi's ids include it). `[model_sizes]` in `router.ini` maps exact IDs
 (case-insensitive) to a size; built-in entries include:
 
