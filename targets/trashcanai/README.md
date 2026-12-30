@@ -30,17 +30,33 @@ and runs `install-target.sh`, which
 ## Prepare the host
 
 The FirePro cards are GCN 1.0, which Linux gives to the old `radeon` driver.
-Vulkan needs `amdgpu`, on the **Proxmox host's** kernel command line:
+Vulkan needs `amdgpu`, which the Proxmox kernel already has; two options on the
+**Proxmox host's** kernel command line switch the cards to it:
 
 ```
 amdgpu.si_support=1 radeon.si_support=0
 ```
 
-Add it to `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub` and run
-`update-grub` (or to `/etc/kernel/cmdline` and run `proxmox-boot-tool refresh`
-when the host boots with systemd-boot), then reboot. Both cards then have a
-`/dev/dri/renderD*` node. `provision-lxc.sh` checks this, stops with the same
-instruction when it is missing, and never changes the host.
+`provision-lxc.sh` does this before it creates anything:
+
+1. It reads each card's driver. With `amdgpu` on both there is nothing to do.
+2. It finds the boot loader with `proxmox-boot-tool status`.
+3. It asks, then adds the options to `GRUB_CMDLINE_LINUX_DEFAULT` in
+   `/etc/default/grub` and runs `update-grub`, or to `/etc/kernel/cmdline` and
+   runs `proxmox-boot-tool refresh` (systemd-boot). The old file is kept beside
+   it as `*.osr-<date>`; if the boot loader's update fails, it is put back.
+4. It asks whether to reboot the host now, which shuts down every guest on it.
+   Only a typed `y` reboots. The router installer does not offer it, since it
+   goes on with its other CTs: reboot when it has finished.
+
+After the reboot, run it again to create the CT. If the host's own screen is on
+these cards, have SSH access ready before you reboot.
+
+An unattended run changes the host only with `TRASHCANAI_HOST_FIX=yes`, and
+never reboots it; `no` leaves the host alone. `--dry-run` shows the change. A
+host with an `amdgpu` blacklist, a card reserved for a VM (`vfio-pci`), or a boot
+file it cannot edit safely is reported, not changed. To undo it, remove the two
+options, update the boot loader and reboot.
 
 Upstream also tunes the machine for speed and cooling. That belongs to the
 host, so this target leaves it to you: CPU governor `performance`,
@@ -142,6 +158,7 @@ rerun. The router installer offers the target as `trashcanai`
 | Setting | Default | |
 |---|---|---|
 | `TRASHCANAI_BACKEND` | `auto` | `vulkan` or `cpu` |
+| `TRASHCANAI_HOST_FIX` | `ask` | `yes` or `no`: set the host's kernel options without asking, or never |
 | `TRASHCANAI_MODELS` | `auto` | Presets above, comma-separated; the first is loaded at start |
 | `TRASHCANAI_PORT` | `8080` | |
 | `TRASHCANAI_CONTEXT` | `auto` | The presets' own, or tokens per request |

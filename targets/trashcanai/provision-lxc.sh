@@ -28,8 +28,11 @@ runs on Debian 12 and Ubuntu 24.04), STORAGE (rootdir storage), IP_CIDR
 
 GPU: the host must drive the cards with amdgpu. For the FirePro D300, D500 and
 D700 that takes amdgpu.si_support=1 radeon.si_support=0 on the host's kernel
-command line and a reboot (README.md); this script checks it and changes
-nothing on the host. TRASHCANAI_BACKEND=auto picks vulkan when GPU_DEVICES is set
+command line and a reboot. When they are missing, this script asks, adds them
+for the host's boot loader (GRUB or systemd-boot; the old file is kept) and
+offers the reboot; run it again afterwards to create the CT (exit status 2).
+TRASHCANAI_HOST_FIX=yes adds them without asking (it never reboots without a
+yes on the terminal), no leaves the host alone. TRASHCANAI_BACKEND=auto picks vulkan when GPU_DEVICES is set
 or the host has an AMD render node, else cpu.
 
 Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12,
@@ -50,7 +53,8 @@ Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12,
 
 The new CT is retained if a later step fails so the install can be inspected
 and resumed (rerunning install-target.sh in the CT resumes the download). No
-existing CT, router, host driver, or host network setting is changed.
+existing CT, router or host network setting is changed, and of the host only the
+kernel options above.
 USAGE
 }
 
@@ -77,7 +81,7 @@ run() {
 }
 
 # amd_cards: the host's AMD display devices as "node driver vendor-of-board
-# VRAM-MiB PCI-address" lines; node is - for a card without a render node.
+# VRAM-MiB PCI-address device-ID" lines; node is - for a card without a render node.
 amd_cards() {
     local dev node driver board vram
     for dev in "${PCI_SYSFS:-/sys/bus/pci/devices}"/*; do
@@ -89,10 +93,169 @@ amd_cards() {
         board=$(cat -- "$dev/subsystem_vendor" 2>/dev/null || echo -)
         vram=$(cat -- "$dev/mem_info_vram_total" 2>/dev/null || true)
         [[ $vram =~ ^[0-9]+$ ]] && vram=$(( vram / 1048576 )) || vram=0
-        printf '%s %s %s %s %s\n' "$node" "$driver" "$board" "$vram" "${dev##*/}"
+        printf '%s %s %s %s %s %s\n' "$node" "$driver" "$board" "$vram" "${dev##*/}" "$(cat -- "$dev/device" 2>/dev/null || echo -)"
     done
 }
-si_fix='add "amdgpu.si_support=1 radeon.si_support=0" to the host'\''s kernel command line (GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then update-grub; systemd-boot: /etc/kernel/cmdline, then proxmox-boot-tool refresh) and reboot the host'
+# --- The host's GPU driver ------------------------------------------------------
+# Host driver helpers (sourced by test-provision.sh)
+# GCN 1.0 cards (FirePro D300, D500, D700) go to the old radeon driver, which has
+# no Vulkan, until the kernel command line says otherwise. The paths below are
+# overridable for tests only.
+SI_OPTIONS='amdgpu.si_support=1 radeon.si_support=0'
+GRUB_DEFAULTS=${GRUB_DEFAULTS:-/etc/default/grub}
+GRUB_CFG=${GRUB_CFG:-/boot/grub/grub.cfg}
+KERNEL_CMDLINE=${KERNEL_CMDLINE:-/etc/kernel/cmdline}
+PROC_CMDLINE=${PROC_CMDLINE:-/proc/cmdline}
+MODPROBE_DIR=${MODPROBE_DIR:-/etc/modprobe.d}
+manual_fix="Add \"$SI_OPTIONS\" to the host's kernel command line yourself (GRUB: GRUB_CMDLINE_LINUX_DEFAULT in $GRUB_DEFAULTS, then update-grub; systemd-boot: $KERNEL_CMDLINE, then proxmox-boot-tool refresh) and reboot the host. Or choose TRASHCANAI_BACKEND=cpu"
+
+# si_card ID: a PCI device ID of a GCN 1.0 (Southern Islands) card, the only
+# generation these options are for.
+si_card() { [[ ${1,,} =~ ^0x(660|661|662|663|666|678|679|680|681|682|683)[0-9a-f]$ ]]; }
+# has_si_options TEXT: both options are in it, as whole words.
+has_si_options() {
+    local option
+    for option in $SI_OPTIONS; do [[ " ${1//[$'\t\n\"\'']/ } " == *" $option "* ]] || return 1; done
+}
+# with_si_options LINE: a kernel command line with both options at its end, and
+# any other setting of them removed.
+with_si_options() {
+    local line
+    line=$(sed -E 's/(^|[[:space:]]+)(amdgpu|radeon)\.si_support=[^[:space:]]*//g; s/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$1")
+    printf '%s\n' "${line:+$line }$SI_OPTIONS"
+}
+# boot_loaders: how this host boots: systemd-boot, grub or both, one a line.
+# proxmox-boot-tool lists each boot partition it manages as "configured with:
+# uefi" (systemd-boot) or "grub"; a host it does not manage boots with GRUB.
+boot_loaders() {
+    local status='' configured
+    if command -v proxmox-boot-tool >/dev/null; then status=$(proxmox-boot-tool status 2>&1 || true); fi
+    configured=$(grep 'is configured with:' <<< "$status" | sed 's/.*is configured with://' || true)
+    if [[ -n $configured ]]; then
+        if grep -qw uefi <<< "$configured"; then echo systemd-boot; fi
+        if grep -qw grub <<< "$configured"; then echo grub; fi
+    elif [[ -f $GRUB_DEFAULTS ]] && command -v update-grub >/dev/null; then echo grub
+    fi
+}
+# grub_line: the one GRUB_CMDLINE_LINUX_DEFAULT="..." line of GRUB_DEFAULTS;
+# fails when there is none, more than one, or it is not a plain quoted value.
+grub_line() {
+    local lines
+    lines=$(grep -E '^[[:space:]]*(export[[:space:]]+)?GRUB_CMDLINE_LINUX_DEFAULT\+?=' "$GRUB_DEFAULTS") || return 1
+    [[ $lines =~ ^GRUB_CMDLINE_LINUX_DEFAULT=(\"[^\"\$\`\\]*\"|\'[^\']*\')[[:space:]]*$ && $lines != *$'\n'* ]] || return 1
+    printf '%s\n' "$lines"
+}
+# edited FILE LOADER: FILE with the options added.
+edited() {
+    local line value quote
+    if [[ $2 == systemd-boot ]]; then
+        [[ $(grep -c '[^[:space:]]' "$1") == 1 ]] || return 1
+        with_si_options "$(grep '[^[:space:]]' "$1")"
+    else
+        line=$(grub_line) || return 1
+        value=${line#*=}; quote=${value:0:1}
+        value=${value#?}; value=${value%"$quote"*}
+        line="GRUB_CMDLINE_LINUX_DEFAULT=$quote$(with_si_options "$value")$quote"
+        # The new line comes from the environment: awk -v would read escapes in it.
+        NEW_LINE=$line awk '/^GRUB_CMDLINE_LINUX_DEFAULT=/ { print ENVIRON["NEW_LINE"]; next } { print }' "$1"
+    fi
+}
+# update_boot_loader LOADER: write its boot entries from the edited file.
+update_boot_loader() {
+    if [[ $1 == grub ]]; then
+        run update-grub || return 1
+        # Where proxmox-boot-tool manages the GRUB partitions, copy it there too.
+        [[ ! -e ${BOOT_UUIDS:-/etc/kernel/proxmox-boot-uuids} ]] || run proxmox-boot-tool refresh || return 1
+        # A file in /etc/default/grub.d can override the setting.
+        (( dry_run )) || has_si_options "$(grep -m1 -E '^[[:space:]]*linux[[:space:]]' "$GRUB_CFG" 2>/dev/null)" ||
+            { printf '%s does not have the options after update-grub; does a file in /etc/default/grub.d set GRUB_CMDLINE_LINUX_DEFAULT?\n' "$GRUB_CFG" >&2; return 1; }
+    else
+        run proxmox-boot-tool refresh
+    fi
+}
+# set_si_options LOADER: back up the loader's file, add the options and update
+# the loader; puts the file back when that fails.
+set_si_options() {
+    local loader=$1 file=$GRUB_DEFAULTS text backup
+    [[ $loader != systemd-boot ]] || file=$KERNEL_CMDLINE
+    text=$(edited "$file" "$loader") ||
+        { printf '%s is not in the form this script can edit safely.\n' "$file" >&2; return 1; }
+    printf 'New kernel options in %s:\n' "$file"
+    { diff "$file" - <<< "$text" || true; } | sed -n 's/^</  -/p; s/^>/  +/p'
+    if (( dry_run )); then update_boot_loader "$loader"; return; fi
+    backup=$file.osr-$(date +%Y%m%d-%H%M%S)
+    cp -p -- "$file" "$backup" && cp -p -- "$file" "$file.osr-new" && printf '%s\n' "$text" > "$file.osr-new" &&
+        mv -f -- "$file.osr-new" "$file" || { printf 'Cannot write %s.\n' "$file" >&2; return 1; }
+    printf 'The previous file is kept as %s.\n' "$backup"
+    update_boot_loader "$loader" && return 0
+    printf 'Updating the boot loader failed; putting %s back.\n' "$file" >&2
+    cp -p -- "$backup" "$file"
+    if [[ $loader == grub ]]; then update-grub || true; else proxmox-boot-tool refresh || true; fi
+    return 1
+}
+# offer_reboot: ask before restarting the host, which stops every guest on it.
+# Unattended runs never reboot, nor do runs under the OSR installer, which goes on
+# with its other CTs. The CT is made by the next run: exit status 2.
+offer_reboot() {
+    local guests answer=''
+    guests=$( { pct list 2>/dev/null; qm list 2>/dev/null; } | grep -cw running || true)
+    printf '\nThe host must reboot before the cards can use amdgpu.\n' >&2
+    if [[ ${PVE_ACCEPT_DEFAULTS:-false} == true ]]; then
+        printf 'Let the OSR installer finish first, then reboot the host and install this target again. No TrashCanAI CT was created.\n' >&2
+        exit 2
+    fi
+    if pve_interactive; then
+        printf 'Reboot this host now? Its %s running guests (CTs and VMs) are shut down. [y/N]: ' "$guests" >&2
+        IFS= read -r answer || answer=''
+    fi
+    if [[ ${answer,,} =~ ^(y|yes)$ ]]; then
+        printf 'Rebooting. Run this script again afterwards to create the CT.\n' >&2
+        run systemctl reboot || die 'The reboot did not start; reboot the host yourself, then run this again.'
+    else
+        printf 'Reboot the host when it suits you, then run this script again to create the CT. Nothing was created.\n' >&2
+    fi
+    exit 2
+}
+# fix_host_driver CARDS: the cards (amd_cards lines) that amdgpu does not drive.
+# Sets the kernel options with consent and offers the reboot; never returns.
+fix_host_driver() {
+    local node driver board vram address id loader listed='' blocked answer=''
+    local -a loaders=()
+    while read -r node driver board vram address id; do
+        listed+="${listed:+, }$address (driver: $driver)"
+        si_card "$id" && [[ $driver == radeon || $driver == - ]] || blocked=1
+    done <<< "$1"
+    printf 'The host does not drive these AMD cards with amdgpu: %s.\n' "$listed" >&2
+    [[ -z ${blocked:-} ]] ||
+        die "The kernel options are only for FirePro D300/D500/D700 and other GCN 1.0 cards on the radeon driver or on none. Release a card held by another driver (vfio-pci reserves it for a VM), or choose TRASHCANAI_BACKEND=cpu. Nothing was created."
+    if blocked=$(grep -lsE '^[[:space:]]*(blacklist[[:space:]]+amdgpu|install[[:space:]]+amdgpu[[:space:]]+/bin/(false|true))([[:space:]]|$)' "$MODPROBE_DIR"/*.conf); then
+        die "amdgpu is blacklisted in ${blocked//$'\n'/, } (often for VM passthrough). Remove that line, run update-initramfs -u -k all, reboot and run this again. Nothing was created."
+    fi
+    if has_si_options "$(cat -- "$PROC_CMDLINE" 2>/dev/null)"; then
+        die "This boot already has $SI_OPTIONS, but amdgpu did not take the cards. See why with: journalctl -k -b | grep -iE 'amdgpu|radeon'. Nothing was created."
+    fi
+    mapfile -t loaders < <(boot_loaders)
+    (( ${#loaders[@]} > 0 )) || die "Cannot tell how this host boots (proxmox-boot-tool status). $manual_fix. Nothing was created."
+    printf 'The host boots with %s.\n' "$(printf '%s\n' "${loaders[@]}" | paste -sd, - | sed 's/,/ and /')" >&2
+    if (( ! dry_run )); then
+        if [[ $TRASHCANAI_HOST_FIX == ask ]] && pve_interactive; then
+            printf 'Add %s to its kernel options? [Y/n]: ' "$SI_OPTIONS" >&2
+            IFS= read -r answer || answer=no
+            [[ ${answer,,} =~ ^(|y|yes)$ ]] && TRASHCANAI_HOST_FIX=yes || TRASHCANAI_HOST_FIX=no
+        fi
+        [[ $TRASHCANAI_HOST_FIX == yes ]] || die "$manual_fix. An unattended run does this with TRASHCANAI_HOST_FIX=yes. Nothing was changed or created."
+        (( ${EUID_OVERRIDE:-$EUID} == 0 )) || die 'Run as root on the PVE host.'
+    fi
+    for loader in "${loaders[@]}"; do
+        set_si_options "$loader" || die "The kernel options were not set for $loader. $manual_fix. Nothing was created."
+    done
+    if (( dry_run )); then
+        printf 'A real run asks first, then needs a reboot of the host before it can create the CT. Nothing was changed or created.\n' >&2
+        exit 2
+    fi
+    offer_reboot
+}
+# End host driver helpers.
 
 # --- The CT's RAM ------------------------------------------------------------
 # Presets that keep their model in RAM on every backend (all of them do on the
@@ -175,6 +338,7 @@ TRASHCANAI_REF=${TRASHCANAI_REF:-main}
 TRASHCANAI_COMMIT=${TRASHCANAI_COMMIT:-}
 TRASHCANAI_LLAMA_COMMIT=${TRASHCANAI_LLAMA_COMMIT:-$(< "$source_dir/llama-commit.txt")}
 TRASHCANAI_BACKEND=${TRASHCANAI_BACKEND:-auto}
+TRASHCANAI_HOST_FIX=${TRASHCANAI_HOST_FIX:-ask}
 TRASHCANAI_MODELS=${TRASHCANAI_MODELS:-}
 TRASHCANAI_PORT=${TRASHCANAI_PORT:-8080}
 TRASHCANAI_CONTEXT=${TRASHCANAI_CONTEXT:-auto}
@@ -185,23 +349,28 @@ TRASHCANAI_READY_TIMEOUT=${TRASHCANAI_READY_TIMEOUT:-1800}
 
 # The backend and the cards: from GPU_DEVICES when given, else from the host.
 [[ $TRASHCANAI_BACKEND =~ ^(auto|vulkan|cpu)$ ]] || die 'TRASHCANAI_BACKEND must be auto, vulkan or cpu.'
+[[ $TRASHCANAI_HOST_FIX =~ ^(ask|yes|no)$ ]] || die 'TRASHCANAI_HOST_FIX must be ask, yes or no.'
 [[ $TRASHCANAI_BACKEND != cpu || -z $GPU_DEVICES ]] || die 'GPU_DEVICES is for TRASHCANAI_BACKEND=vulkan; the CPU backend gets no GPU.'
 gpu_note=''
-if [[ $TRASHCANAI_BACKEND != cpu && -z $GPU_DEVICES ]]; then
+if [[ -n $GPU_DEVICES ]]; then
+    # Chosen cards need the driver too.
+    unbound=$(amd_cards | awk -v chosen=" $GPU_DEVICES " '$2 != "amdgpu" && index(chosen, " " $1 " ")')
+    [[ -z $unbound ]] || fix_host_driver "$unbound"
+elif [[ $TRASHCANAI_BACKEND != cpu ]]; then
     cards=$(amd_cards)
     # A Mac Pro's FirePro cards carry Apple's board vendor ID; take those only.
     apple=$(awk '$3 == "0x106b"' <<< "$cards")
     [[ -z $apple ]] || cards=$apple
     # A card on radeon has a render node too, but no Vulkan driver.
-    unbound=$(awk 'NF && $2 != "amdgpu" { printf "%s%s (driver: %s)", s, $5, $2; s = ", " }' <<< "$cards")
+    unbound=$(awk 'NF && $2 != "amdgpu"' <<< "$cards")
     if [[ -n $unbound && ( -n $apple || $TRASHCANAI_BACKEND == vulkan ) ]]; then
-        die "The host does not drive these AMD cards with amdgpu: $unbound. For FirePro D300/D500/D700, $si_fix. Or choose TRASHCANAI_BACKEND=cpu. Nothing was created."
+        fix_host_driver "$unbound"
     fi
     mapfile -t nodes < <(awk '$2 == "amdgpu" && $1 != "-" { print $1 }' <<< "$cards")
     (( ${#nodes[@]} <= 2 )) || die "This host has ${#nodes[@]} AMD cards (${nodes[*]}); choose one or two with GPU_DEVICES."
     if (( ${#nodes[@]} > 0 )); then
         GPU_DEVICES=${nodes[*]}
-        gpu_note="$(awk '$2 == "amdgpu" && $1 != "-" { m += $4 } END { print m + 0 }' <<< "$cards") MiB together"
+        gpu_note="$(awk '$2 == "amdgpu" && $1 != "-" { m += $4 } END { print m + 0 }' <<< "$cards") MiB together, on amdgpu"
     elif [[ $TRASHCANAI_BACKEND == vulkan ]]; then
         if (( dry_run )); then
             printf 'Note: this host has no AMD render node; a real run stops here. The plan assumes /dev/dri/renderD128 and renderD129.\n' >&2

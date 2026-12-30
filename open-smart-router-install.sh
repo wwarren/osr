@@ -2980,6 +2980,11 @@ run_target_provisioner() {
     [[ "$name" != colibri || -z ${COLIBRI_ROOTFS_GB:-} ]] || export ROOTFS_GB="$COLIBRI_ROOTFS_GB"
     [[ "$name" != trashcanai || -z ${TRASHCANAI_MEMORY_MB:-} ]] || export MEMORY_MB="$TRASHCANAI_MEMORY_MB"
     [[ "$name" != trashcanai || -z ${TRASHCANAI_ROOTFS_GB:-} ]] || export ROOTFS_GB="$TRASHCANAI_ROOTFS_GB"
+    # Its question about the host's kernel options must not hold up an unattended run.
+    if [[ $name == trashcanai ]]; then
+      export TRASHCANAI_HOST_FIX="${TRASHCANAI_HOST_FIX:-ask}"
+      [[ $unattended != true || $TRASHCANAI_HOST_FIX != ask ]] || TRASHCANAI_HOST_FIX=no
+    fi
     if [[ "$phase" == gateway ]]; then
       # FreeLLMAPI hands its endpoint and key to the router CT itself, and
       # admits the router and the API access range to its one port.
