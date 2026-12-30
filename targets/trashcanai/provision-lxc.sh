@@ -32,8 +32,9 @@ command line and a reboot (README.md); this script checks it and changes
 nothing on the host. TRASHCANAI_BACKEND=auto picks vulkan when GPU_DEVICES is set
 or the host has an AMD render node, else cpu.
 
-Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12, MEMORY_MB=16384,
-          SWAP_MB=0, ROOTFS_GB=64, ONBOOT=1, NAMESERVER, VLAN_TAG,
+Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12,
+          MEMORY_MB=<MiB> (default: what the largest selected preset needs, within
+          this host's available RAM), SWAP_MB=0, ROOTFS_GB=64, ONBOOT=1, NAMESERVER, VLAN_TAG,
           SSH_PUBLIC_KEY=<readable file>, TRASHCANAI_BACKEND=auto|vulkan|cpu,
           GPU_DEVICES='/dev/dri/renderD128 /dev/dri/renderD129' (one or two
           render nodes; default: a Mac Pro's own cards, else the host's AMD
@@ -93,6 +94,46 @@ amd_cards() {
 }
 si_fix='add "amdgpu.si_support=1 radeon.si_support=0" to the host'\''s kernel command line (GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then update-grub; systemd-boot: /etc/kernel/cmdline, then proxmox-boot-tool refresh) and reboot the host'
 
+# --- The CT's RAM ------------------------------------------------------------
+# Presets that keep their model in RAM on every backend (all of them do on the
+# CPU backend). The same list is in install-target.sh.
+ram_presets=' trash-deep trash-heavy trash-moe-qwen trash-moe-gemma '
+# host_ram: this host's total and available RAM in MiB, or nothing when they
+# cannot be read. HOST_MEMINFO overrides /proc/meminfo (tests).
+host_ram() {
+    awk '$1 == "MemTotal:" { t = $2 } $1 == "MemAvailable:" { a = $2 }
+         END { if (t && a) printf "%d %d\n", t / 1024, a / 1024 }' "${HOST_MEMINFO:-/proc/meminfo}" 2>/dev/null || true
+}
+# ram_budget TOTAL AVAILABLE: what a new CT may take. A tenth of the host's RAM,
+# at least 2 GiB, stays free for the host.
+ram_budget() {
+    local reserve=$(( $1 / 10 ))
+    (( reserve >= 2048 )) || reserve=2048
+    echo $(( $2 > reserve ? $2 - reserve : 0 ))
+}
+# preset_ram LIST: "least best" MiB of CT RAM for the most demanding preset of
+# LIST (one is loaded at a time). A model on the CPU has to fit in RAM whole:
+# least is install-target.sh's own check, best adds room for the build, the
+# server and the context (256 KiB a token, the most a preset takes: trash-heavy).
+# A model on the cards only passes through the page cache.
+preset_ram() {
+    local preset size want_least want_best least=4096 best=8192 context=$TRASHCANAI_CONTEXT
+    [[ $context != auto ]] || context=8192
+    for preset in ${1//,/ }; do
+        size=$(awk -v p="$preset" '$1 == p { s += $3 } END { print int(s / 1048576) }' "$source_dir/trashcanai-weights.txt")
+        (( size > 0 )) || die "trashcanai-weights.txt has no files for $preset."
+        want_least=4096
+        want_best=$(( size + 4096 ))
+        if [[ $TRASHCANAI_BACKEND == cpu || $ram_presets == *" $preset "* ]]; then
+            want_least=$(( size + 2048 ))
+            want_best=$(( size + 4096 + context / 4 ))
+        fi
+        (( want_least <= least )) || least=$want_least
+        (( want_best <= best )) || best=$want_best
+    done
+    echo "$least $(( (best + 1023) / 1024 * 1024 ))"
+}
+
 dry_run=0
 while (( $# )); do
     case $1 in
@@ -111,7 +152,7 @@ GATEWAY=${GATEWAY:-}
 CT_HOSTNAME=${CT_HOSTNAME:-trashcanai-target}
 BRIDGE=${BRIDGE:-vmbr0}
 CORES=${CORES:-12}
-MEMORY_MB=${MEMORY_MB:-16384}
+MEMORY_MB=${MEMORY_MB:-}
 SWAP_MB=${SWAP_MB:-0}
 ROOTFS_GB=${ROOTFS_GB:-64}
 ONBOOT=${ONBOOT:-1}
@@ -220,7 +261,7 @@ valid_models() {
     done
 }
 target_model_select TRASHCANAI_MODELS TrashCanAI auto valid_models "$(printf '%s\n' \
-    'auto|the Qwen3.5 preset that fits the cards (a MoE for the CPU with 30 GB of RAM)' \
+    'auto|the Qwen3.5 preset that fits the cards (on the CPU, one that fits the host'\''s RAM)' \
     'trash-qwen35-9b|Qwen3.5 9B, 5.7 GB; both D500 cards' \
     'trash-qwen35-code|Qwen3.5 4B, 2.7 GB' \
     'trash-qwen35-fast|Qwen3.5 2B, 1.3 GB' \
@@ -241,9 +282,7 @@ valid_ip_cidr "$IP_CIDR" || die 'IP_CIDR must be dhcp or a valid IPv4 address/CI
 if [[ $IP_CIDR != dhcp ]]; then ipv4 "$GATEWAY" || die 'GATEWAY must be a valid IPv4 address for a static IP.'; fi
 [[ $CT_HOSTNAME =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die 'CT_HOSTNAME must be a DNS label.'
 [[ $BRIDGE =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'Invalid BRIDGE.'
-for name in CORES MEMORY_MB ROOTFS_GB; do positive_int "$name" "${!name}"; done
-# llama.cpp's build wants about 1.5 GB per job, and the smallest preset 3 GB.
-(( MEMORY_MB >= 4096 )) || die 'MEMORY_MB must be at least 4096 for TrashCanAI.'
+for name in CORES ROOTFS_GB; do positive_int "$name" "${!name}"; done
 # The build tree (~3 GB while it builds), the packages, the rollback snapshot,
 # the smallest preset and the OS; install-target.sh checks the models' own need.
 (( ROOTFS_GB >= 16 )) || die 'ROOTFS_GB must be at least 16 for the build and a small preset.'
@@ -265,6 +304,52 @@ valid_models "$TRASHCANAI_MODELS" || die "TRASHCANAI_MODELS must be auto or a co
 [[ $TRASHCANAI_VERIFY =~ ^(true|false)$ ]] || die 'TRASHCANAI_VERIFY must be true or false.'
 [[ $TRASHCANAI_BUILD_JOBS == auto || $TRASHCANAI_BUILD_JOBS =~ ^[1-9][0-9]{0,2}$ ]] || die 'TRASHCANAI_BUILD_JOBS must be auto or 1..999.'
 [[ $TRASHCANAI_READY_TIMEOUT =~ ^[1-9][0-9]{0,5}$ ]] || die 'TRASHCANAI_READY_TIMEOUT must be a positive number of seconds.'
+
+# The CT's RAM: MEMORY_MB when given, else for the presets and this host.
+host_total='' host_available='' budget='' memory_note=''
+read -r host_total host_available <<< "$(host_ram)" || true
+if [[ -n $host_available ]]; then
+    budget=$(ram_budget "$host_total" "$host_available")
+    memory_note="; the host has $host_available of $host_total MiB available"
+fi
+if [[ -n $MEMORY_MB ]]; then
+    positive_int MEMORY_MB "$MEMORY_MB"
+    # llama.cpp's build wants about 1.5 GB per job, and the smallest preset 3 GB.
+    (( MEMORY_MB >= 4096 )) || die 'MEMORY_MB must be at least 4096 for TrashCanAI.'
+    # With auto, install-target.sh picks a preset that fits MEMORY_MB.
+    if [[ $TRASHCANAI_MODELS != auto ]]; then
+        read -r ram_least _ <<< "$(preset_ram "$TRASHCANAI_MODELS")"
+        (( MEMORY_MB >= ram_least )) || die "MEMORY_MB=$MEMORY_MB is too little for $TRASHCANAI_MODELS, which needs $ram_least MiB. Nothing was created."
+    fi
+    [[ -z $budget ]] || (( MEMORY_MB <= budget )) ||
+        printf 'Warning: MEMORY_MB=%s is more than the %s MiB this host can spare now (%s of %s MiB available).\n' \
+            "$MEMORY_MB" "$budget" "$host_available" "$host_total" >&2
+else
+    # auto on the cards: the largest preset install-target.sh may pick for them.
+    # On the CPU the host's RAM decides, with the presets of its auto_models.
+    ram_models=$TRASHCANAI_MODELS
+    if [[ $ram_models == auto && $TRASHCANAI_BACKEND == vulkan ]]; then
+        ram_models=trash-qwen35-9b
+    elif [[ $ram_models == auto ]]; then
+        for ram_models in trash-moe-qwen trash-qwen35-code trash-qwen35-fast; do
+            read -r _ ram_best <<< "$(preset_ram "$ram_models")"
+            # Unknown host RAM: the small preset.
+            if [[ -n $budget ]] && (( ram_best <= budget )); then break; fi
+        done
+        TRASHCANAI_MODELS=$ram_models
+    fi
+    read -r ram_least MEMORY_MB <<< "$(preset_ram "$ram_models")"
+    if [[ -z $budget ]]; then
+        printf "Note: cannot read this host's RAM; the CT gets the %s MiB that suit %s.\n" "$MEMORY_MB" "$ram_models" >&2
+    elif (( budget < ram_least )); then
+        shortage="$ram_models needs a CT with $ram_least MiB of RAM, and this host can spare $budget MiB ($host_available of $host_total MiB available, less a reserve for the host)"
+        (( dry_run )) || die "$shortage. Stop something, choose a smaller preset with TRASHCANAI_MODELS, or set MEMORY_MB. Nothing was created."
+        printf 'Note: %s; a real run stops here.\n' "$shortage" >&2
+    elif (( budget < MEMORY_MB )); then
+        printf 'Note: %s would like %s MiB of RAM; the CT gets the %s MiB this host can spare.\n' "$ram_models" "$MEMORY_MB" "$budget" >&2
+        MEMORY_MB=$budget
+    fi
+fi
 
 if (( ! dry_run )); then
     [[ $EUID -eq 0 ]] || die 'Run as root on the PVE host.'
@@ -299,7 +384,8 @@ for i in "${!devices[@]}"; do create+=("--dev$i" "path=${devices[$i]},gid=$GPU_G
 
 trap 'printf "Provisioning stopped at line %s. CT %s is kept for inspection.\n" "$LINENO" "$CT_ID" >&2' ERR
 pve_summary "TrashCanAI: create"
-pve_row 'TrashCanAI CT' "$CT_ID ($CT_HOSTNAME), $CORES cores, ${MEMORY_MB} MiB, ${ROOTFS_GB} GiB on $STORAGE"
+pve_row 'TrashCanAI CT' "$CT_ID ($CT_HOSTNAME), $CORES cores, ${ROOTFS_GB} GiB on $STORAGE"
+pve_row 'RAM' "${MEMORY_MB} MiB$memory_note"
 pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Engine' "llama.cpp, $TRASHCANAI_BACKEND${GPU_DEVICES:+ ($GPU_DEVICES${gpu_note:+; $gpu_note})}"

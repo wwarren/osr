@@ -33,18 +33,25 @@ card single 0000:03:00.0 renderD128 amdgpu 0x1da2 8192
 for i in 1 2 3; do card many "0000:0$i:00.0" "renderD$((127 + i))" amdgpu 0x1da2 8192; done
 card old 0000:03:00.0 renderD128 radeon 0x1da2 2048
 host=macpro
+# meminfo NAME TOTAL AVAILABLE: a host with that much RAM, in MiB.
+meminfo() { printf 'MemTotal: %s kB\nMemFree: 1024 kB\nMemAvailable: %s kB\n' "$(( $2 * 1024 ))" "$(( $3 * 1024 ))" > "$scratch/meminfo-$1"; }
+meminfo 64g 64300 60000     # a 2013 Mac Pro with 64 GB
+meminfo busy 64300 30000    # the same with other guests running
+meminfo 32g 32000 29000
+meminfo 12g 12000 10500
+ram=64g
 
 has() { [[ $output == *"$1"* ]] || { printf 'FAIL missing %s\n%s\n' "$1" "$output" >&2; exit 1; }; }
 lacks() { [[ $output != *"$1"* ]] || { printf 'FAIL unexpected %s\n%s\n' "$1" "$output" >&2; exit 1; }; }
 plan() {
-    output=$(env -i "PATH=$PATH" "PCI_SYSFS=$scratch/$host" "${common[@]}" "$@" bash "$provision" --dry-run 2>&1) || {
+    output=$(env -i "PATH=$PATH" "PCI_SYSFS=$scratch/$host" "HOST_MEMINFO=$scratch/meminfo-$ram" "${common[@]}" "$@" bash "$provision" --dry-run 2>&1) || {
         printf 'FAIL plan\n%s\n' "$output" >&2; exit 1;
     }
     passed=$((passed + 1))
 }
 reject() {
     local reason=$1; shift
-    if output=$(env -i "PATH=$PATH" "PCI_SYSFS=$scratch/$host" "${common[@]}" "$@" bash "$provision" --dry-run 2>&1); then
+    if output=$(env -i "PATH=$PATH" "PCI_SYSFS=$scratch/$host" "HOST_MEMINFO=$scratch/meminfo-$ram" "${common[@]}" "$@" bash "$provision" --dry-run 2>&1); then
         printf 'FAIL accepted invalid setting\n%s\n' "$output" >&2; exit 1
     fi
     has "$reason"
@@ -59,7 +66,8 @@ has '--hostname trashcanai-target'
 has '--unprivileged 1'
 has '--features nesting=1'
 has '--tags ai\;ai-model\;osr-target\;trashcanai'
-has '--cores 12 --memory 16384'
+has '--cores 12 --memory 10240'
+has '60000 of 64300 MiB available'
 has '--rootfs local-lvm:64'
 has 'ip=192.0.2.84/24\,firewall=1\,gw=192.0.2.1'
 has '--dev0 path=/dev/dri/renderD128\,gid=44\,mode=0660'
@@ -86,6 +94,43 @@ has 'TRASHCANAI_MODELS=trash-qwen35-9b\,trash-moe-qwen'
 has 'TRASHCANAI_CONTEXT=8192'
 has 'OpenAI\ API\ on\ TCP\ 8090'
 has 'tag=20'
+
+# The CT's RAM follows the presets: the most demanding one of a list, since one
+# is loaded at a time.
+ram_is() { local want=$1; shift; plan "$@"; has "--memory $want "; }
+ram_is 8192 TRASHCANAI_MODELS=trash-qwen35-fast
+ram_is 27648 TRASHCANAI_MODELS=trash-moe-qwen
+ram_is 27648 TRASHCANAI_MODELS=trash-qwen35-fast,trash-moe-qwen
+ram_is 25600 TRASHCANAI_MODELS=trash-heavy
+ram_is 31744 TRASHCANAI_MODELS=trash-heavy TRASHCANAI_CONTEXT=32768
+ram_is 10240 TRASHCANAI_MODELS=trash-qwen35-9b TRASHCANAI_CONTEXT=32768
+ram_is 12288 TRASHCANAI_MODELS=trash-qwen35-9b TRASHCANAI_BACKEND=cpu
+# auto on the CPU: the preset the host has room for, passed on by name.
+ram_is 27648 TRASHCANAI_BACKEND=cpu
+has 'TRASHCANAI_MODELS=trash-moe-qwen'
+ram=32g ram_is 9216 TRASHCANAI_BACKEND=cpu
+has 'TRASHCANAI_MODELS=trash-qwen35-code'
+ram=12g ram_is 8192 TRASHCANAI_BACKEND=cpu
+has 'TRASHCANAI_MODELS=trash-qwen35-fast'
+# A busy host: what it can spare (a tenth of its RAM stays free) ...
+ram=busy ram_is 23570 TRASHCANAI_MODELS=trash-moe-qwen
+has 'would like 27648 MiB'
+# ... but never less than the model needs.
+ram=12g plan TRASHCANAI_MODELS=trash-moe-qwen
+has 'needs a CT with 23157 MiB of RAM, and this host can spare 8452 MiB'
+has 'a real run stops here'
+# A host whose RAM cannot be read, and an explicit MEMORY_MB.
+ram=missing ram_is 10240
+has "cannot read this host's RAM"
+ram=missing ram_is 8192 TRASHCANAI_BACKEND=cpu
+has 'TRASHCANAI_MODELS=trash-qwen35-fast'
+ram_is 20000 MEMORY_MB=20000
+has 'TRASHCANAI_MODELS=auto'
+lacks Warning
+ram=12g ram_is 20000 MEMORY_MB=20000
+has 'Warning: MEMORY_MB=20000 is more than the 8452 MiB this host can spare'
+reject 'needs 23157 MiB. Nothing was created' TRASHCANAI_MODELS=trash-moe-qwen MEMORY_MB=16384
+reject 'MEMORY_MB must be a positive integer' MEMORY_MB=16G
 
 # FirePro cards on the radeon driver, or on none: the fix, and no CT.
 host=radeon
@@ -143,6 +188,8 @@ ids() { sed -n "/^$1/,/[')]\$/p" "$2" | grep -oE 'trash-[a-z0-9-]+' | paste -sd'
 [[ -n $(ids PRESET_IDS= "$here/install-target.sh") &&
    $(ids PRESET_IDS= "$here/install-target.sh") == "$(ids preset_ids= "$provision")" ]] ||
     { echo 'FAIL the two preset lists differ' >&2; exit 1; }
+grep -qF "$(sed -n "s/^ram_presets='\(.*\)'\$/\1/p" "$provision")" "$here/install-target.sh" ||
+    { echo 'FAIL the two lists of presets that need RAM differ' >&2; exit 1; }
 cmp -s "$here/pve-select.sh" "$here/../pve-select.sh" || { echo 'FAIL pve-select.sh differs from targets/pve-select.sh' >&2; exit 1; }
-passed=$((passed + 2))
+passed=$((passed + 3))
 printf '%s provisioning cases passed.\n' "$passed"

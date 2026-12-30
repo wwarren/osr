@@ -56,8 +56,8 @@ See upstream's README and `scripts/` before copying any of it.
   elsewhere it takes the host's AMD cards when there are at most two.
   `GPU_DEVICES` names them otherwise. The cards may be shared with other CTs.
 - **No GPU:** `TRASHCANAI_BACKEND=cpu` (also `auto` without an AMD card).
-- **RAM:** 16 GiB by default, at least 4. The CPU's MoE presets need 32 GiB or
-  more in the CT.
+- **RAM:** sized for the selected presets from what the host has available
+  ([below](#the-cts-ram)); at least 4 GiB.
 - **Disk:** 64 GiB by default: the models below, about 2 GB for the build, and
   one rollback snapshot.
 - **Template:** Debian 13 (Mesa's Vulkan driver and shader compiler). The CPU
@@ -86,7 +86,7 @@ See upstream's README and `scripts/` before copying any of it.
 
 | Cards together | Preset | | CPU only, CT RAM | Preset |
 |---|---|---|---|---|
-| Two, 6 GB+ (D500, D700), or 8 GB+ | `trash-qwen35-9b` | | 30 GB+ | `trash-moe-qwen` |
+| Two, 6 GB+ (D500, D700), or 8 GB+ | `trash-qwen35-9b` | | 30 GB+ (or chosen by `provision-lxc.sh`) | `trash-moe-qwen` |
 | 4 GB+ (two D300) | `trash-qwen35-code` | | 9 GB+ | `trash-qwen35-code` |
 | Less | `trash-qwen35-fast` | | Less | `trash-qwen35-fast` |
 
@@ -101,6 +101,29 @@ for agents: Hermes wants 64000. `TRASHCANAI_CONTEXT` sets another window for the
 presets (`trash-vision` keeps its 2048), and costs GPU memory. The server
 reports each model's training limit as `context_length`; OSR reads the served
 window from the preset's `--ctx-size` instead.
+
+## The CT's RAM
+
+`provision-lxc.sh` reads the host's total and available RAM (`/proc/meminfo`)
+and sizes the CT for the most demanding selected preset, since one is loaded at
+a time:
+
+| Preset runs on | CT RAM |
+|---|---|
+| The cards | Model + 4 GiB, at least 8 GiB (`trash-qwen35-9b`: 10 GiB) |
+| The CPU, or partly (`trash-deep`) | Model + 4 GiB + 256 KiB per token of context, counted as 8192 tokens with `TRASHCANAI_CONTEXT=auto` (`trash-moe-qwen`: 27 GiB) |
+
+A tenth of the host's RAM, at least 2 GiB, stays free for the host. If less
+than the table's amount is left, the CT gets what is left; if the model would
+not fit, nothing is created. `auto` without cards picks the largest of
+`trash-moe-qwen`, `trash-qwen35-code` and `trash-qwen35-fast` that the host has
+room for.
+
+`MEMORY_MB` (`TRASHCANAI_MEMORY_MB` in the router installer) sets the RAM
+yourself; more than the host can spare gives a warning. Available RAM is what is
+free now: guests that are stopped, or not using all of their limit, do not
+count. An existing CT keeps its size; when you switch it to a larger preset,
+raise it with `pct set <CT ID> --memory <MiB>`.
 
 ## Create and launch
 
@@ -127,7 +150,7 @@ rerun. The router installer offers the target as `trashcanai`
 | `TRASHCANAI_LLAMA_COMMIT` | Commit in `llama-commit.txt` | Another full llama.cpp commit |
 | `TRASHCANAI_VERIFY` | `true` | Ask every preset for a short answer before finishing |
 
-Host-side settings (`CORES=12`, `MEMORY_MB=16384`, `ROOTFS_GB=64`,
+Host-side settings (`CORES=12`, `MEMORY_MB`, `ROOTFS_GB=64`,
 `GPU_DEVICES`, `GPU_GID=44`, ...) are listed by `--help`.
 
 ## Connect the router
