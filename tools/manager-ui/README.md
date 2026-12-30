@@ -15,16 +15,18 @@ pct exec <CT_ID> -- bash /root/manager-ui/install.sh
 # → Manager UI: http://<ct-ip>/  (user: admin)   Password: … (shown once)
 ```
 
-The page drives `manage-model-servers` in the CT, so update that first when a
-page needs a newer command (the API keys page needs `key-status`):
-`CT_ID=<CT_ID> bash tools/update-router-services.sh --host`.
+The page and `manage-model-servers` in the CT have to be from the same version:
+a page older or newer than the script offers tiers or commands the script does
+not know. `CT_ID=<CT_ID> bash tools/update-router-services.sh --host` (which
+`tools/upgrade-all.sh` runs) updates the script, then the UI where it is
+installed.
 
 The installer downloads the newest Node.js 26 from nodejs.org into
 `/opt/node` (checked against the release's `SHASUMS256.txt`), copies the UI to
 `/opt/osr-manager-ui`, writes a random password to
 `/etc/osr-manager-ui/password` and enables `osr-manager-ui.service`. Re-run it
-after a `git pull` to update the UI. `NODE_VERSION=26.x.y` pins a release,
-`UI_PORT=8081` changes the port, `--uninstall` removes the unit and the app.
+to update the UI alone. `NODE_VERSION=26.x.y` pins a release,
+`UI_PORT=8081` changes the port (kept on later runs), `--uninstall` removes the unit and the app.
 
 ## What it does
 

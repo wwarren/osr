@@ -15,20 +15,22 @@ set -euo pipefail
 #
 #   NODE_MAJOR=26            Node.js release line
 #   NODE_VERSION=26.x.y      exact release instead of the newest of NODE_MAJOR
-#   UI_PORT=80               listening port
+#   UI_PORT=80               listening port (default: the one already set, or 80)
 #   --uninstall              stop and remove the unit and /opt/osr-manager-ui
 #                            (keeps /opt/node and the password)
 # ==============================================================================
 
 NODE_MAJOR="${NODE_MAJOR:-26}"
 NODE_VERSION="${NODE_VERSION:-}"
-UI_PORT="${UI_PORT:-80}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR=/opt/osr-manager-ui
 NODE_LINK=/opt/node
 ETC_DIR=/etc/osr-manager-ui
 UNIT=/etc/systemd/system/osr-manager-ui.service
 MMS_BIN=/usr/local/bin/manage-model-servers
+SET_PORT="$(sed -n 's/^PORT=//p' "${ETC_DIR}/env" 2>/dev/null | tail -n1 || true)"
+SET_PORT="${SET_PORT:-80}"
+UI_PORT="${UI_PORT:-$SET_PORT}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run as root"
@@ -95,8 +97,10 @@ if [[ ! -s "${ETC_DIR}/password" ]]; then
 else
   new_password=false
 fi
-if [[ "$UI_PORT" != 80 ]]; then
-  ( umask 077; printf 'PORT=%s\n' "$UI_PORT" > "${ETC_DIR}/env" )
+if [[ "$UI_PORT" != "$SET_PORT" ]]; then
+  # Keep any other setting in the file.
+  other="$(sed '/^PORT=/d' "${ETC_DIR}/env" 2>/dev/null || true)"
+  ( umask 077; printf '%sPORT=%s\n' "${other:+${other}$'\n'}" "$UI_PORT" > "${ETC_DIR}/env" )
 fi
 
 if ss -Hltn "sport = :${UI_PORT}" 2>/dev/null | grep -q . && ! systemctl is-active --quiet osr-manager-ui.service; then

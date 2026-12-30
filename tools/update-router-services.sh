@@ -23,6 +23,8 @@ refused rather than overwritten. The files to send are checked here first
 
 The existing in-container updater copies changed files into the config repo
 and their runtime locations, then restarts and health-checks affected services.
+If the manager UI (tools/manager-ui) is installed in the CT and differs from
+this clone, it is updated too, so that it knows the same commands and tiers.
 
 Location options (skip the location prompt):
   --host            run on the Proxmox host
@@ -71,6 +73,12 @@ for arg in "${update_args[@]}"; do
         files+=(services/osr-router/router.ini services/osr-monitor/monitor.ini)
         break
     fi
+done
+# The manager UI is not in the config repository, so update-router.sh leaves it
+# alone; update_manager_ui below installs it where the CT already has it.
+ui_app=(server.mjs commands.mjs public/index.html public/app.js public/style.css)
+for rel in install.sh osr-manager-ui.service "${ui_app[@]}"; do
+    files+=("tools/manager-ui/$rel")
 done
 declare -A seen=()
 for rel in "${files[@]}"; do
@@ -222,10 +230,34 @@ if [[ $location == container && $repo_dir -ef $repo_root ]]; then
 fi
 printf 'Found %s installation: config %s, runtime %s, units %s\n' "$target_label" "$repo_dir" "$router_dir" "$unit_dir"
 
+# update_manager_ui SOURCE_ROOT (a path in the CT): bring an installed manager
+# UI up to this clone's version. The router is already updated by now, so a
+# failure here is reported and does not fail the update.
+update_manager_ui() {
+    local source=$1/tools/manager-ui rel current=true
+    inside test -f /etc/systemd/system/osr-manager-ui.service || return 0
+    inside cmp -s "$source/osr-manager-ui.service" /etc/systemd/system/osr-manager-ui.service || current=false
+    for rel in "${ui_app[@]}"; do
+        inside cmp -s "$source/$rel" "/opt/osr-manager-ui/$rel" || current=false
+    done
+    if $current; then
+        printf 'The manager UI is up to date.\n'
+        return 0
+    fi
+    case " ${update_args[*]} " in
+        *' --dry-run '*|*' --diff '*) printf 'The manager UI would be updated.\n'; return 0 ;;
+        *' --no-apply '*) printf 'The manager UI is out of date and was not updated (--no-apply).\n'; return 0 ;;
+    esac
+    printf 'Updating the manager UI in %s\n' "$target_label"
+    inside bash "$source/install.sh" ||
+        printf 'Warning: the router is updated, but the manager UI is not. Install it by hand: tools/manager-ui/README.md\n' >&2
+}
+
 if [[ $location == container ]]; then
     printf 'Updating this router container from %s\n' "$repo_root"
     CONFIG_REPO_DIR=$repo_dir ROUTER_DIR=$router_dir \
         bash "$repo_root/install/update-router.sh" "${update_args[@]}" "$repo_root"
+    update_manager_ui "$repo_root"
     exit
 fi
 
@@ -256,3 +288,4 @@ pct exec "$ct_id" -- tar --no-same-owner -xzf "$remote_stage/source.tar.gz" -C "
 printf 'Updating router CT %s from %s\n' "$ct_id" "$repo_root"
 pct exec "$ct_id" -- env "CONFIG_REPO_DIR=$repo_dir" "ROUTER_DIR=$router_dir" \
     bash "$remote_stage/install/update-router.sh" "${update_args[@]}"
+update_manager_ui "$remote_stage"

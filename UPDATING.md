@@ -48,7 +48,9 @@ Agentic Memora or an agent does the same with its recorded model, and with Open
 WebUI's external task model where that is `fast`. Update the router first: an
 older one does not know `small`. The router still accepts requests for `fast`,
 but no longer lists it, so choose `small` in clients that pick from the model
-list. `manage-model-servers` takes only the new name.
+list. `manage-model-servers` takes only the new name, so an older
+[manager UI](tools/manager-ui/README.md) fails with "unknown tier 'fast'" until
+it is updated.
 
 **Clusters.** Everything runs from the node you start it on, which needs
 root SSH to the other nodes, as Proxmox itself uses. The installer sets that up
@@ -226,7 +228,8 @@ Inside the CT, use a clone separate from `/app/config-repo` and add
 installer-owned files and runs `install/update-router.sh` in the CT, which
 commits them to `/app/config-repo`, rebuilds the router venv if requirements
 changed, runs `manage-model-servers apply` and pushes. A failed apply undoes
-the commit and restores the previous venv packages. It never touches servers,
+the commit and restores the previous venv packages. An installed manager UI is
+then updated as well. It never touches servers,
 tiers, `env/*.env`, `litellm_config.yaml` or secrets; `router.ini` and
 `monitor.ini` are replaced only with `--with-tunables`. `--no-apply` and
 `--no-push` stop early. It refuses a config repo with uncommitted changes. A

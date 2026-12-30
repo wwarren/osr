@@ -25,6 +25,7 @@ case $1 in
         case $1 in
             test)
                 [[ " $MOCK_ROUTER_IDS " == *" $id "* ]] || exit 1
+                [[ -z ${MOCK_NO_UI:-} || $3 != */osr-manager-ui.service ]] || exit 1
                 ;;
             systemctl)
                 [[ " $MOCK_ROUTER_IDS " == *" $id "* ]] || exit 1
@@ -55,6 +56,12 @@ case $1 in
                 ;;
             env)
                 exit "${MOCK_UPDATE_EXIT:-0}"
+                ;;
+            cmp)
+                [[ ${MOCK_UI_STALE:-} != "${4##*/}" ]]
+                ;;
+            bash)
+                exit "${MOCK_UI_EXIT:-0}"
                 ;;
         esac
         ;;
@@ -150,6 +157,32 @@ if CT_ID=280 MOCK_STAGE_PATH=/etc bash "$tool" --host --dry-run > "$tmp/output" 
 fi
 check contains 'Unexpected CT staging path: /etc' "$tmp/output"
 check lacks 'rm -rf -- /etc' "$MOCK_LOG"
+
+# The manager UI is not in the config repository, so this tool updates it: a UI
+# left on an older version offers tiers and commands the manager does not have.
+ui_install='exec 280 -- bash /root/osr-update.ABCDEFGH/tools/manager-ui/install.sh'
+: > "$MOCK_LOG"
+output=$(CT_ID=280 MOCK_UI_STALE=commands.mjs bash "$tool" --host --no-push 2>&1)
+check contains 'Updating the manager UI in CT 280' <(printf '%s\n' "$output")
+check contains "$ui_install" "$MOCK_LOG"
+tar -tzf "$MOCK_ARCHIVE" > "$tmp/manifest"
+for file in "$root"/tools/manager-ui/{install.sh,osr-manager-ui.service,*.mjs,public/*}; do
+    [[ $file == *.test.mjs ]] || check contains "${file#"$root/"}" "$tmp/manifest"
+done
+: > "$MOCK_LOG"
+output=$(CT_ID=280 MOCK_UI_STALE=commands.mjs bash "$tool" --host --dry-run 2>&1)
+check contains 'The manager UI would be updated.' <(printf '%s\n' "$output")
+check lacks "$ui_install" "$MOCK_LOG"
+: > "$MOCK_LOG"
+output=$(CT_ID=280 bash "$tool" --host --no-push 2>&1)
+check contains 'The manager UI is up to date.' <(printf '%s\n' "$output")
+check lacks "$ui_install" "$MOCK_LOG"
+: > "$MOCK_LOG"
+output=$(CT_ID=280 MOCK_NO_UI=1 MOCK_UI_STALE=commands.mjs bash "$tool" --host --no-push 2>&1)
+check lacks 'manager UI' <(printf '%s\n' "$output")
+check lacks "$ui_install" "$MOCK_LOG"
+output=$(CT_ID=280 MOCK_UI_STALE=commands.mjs MOCK_UI_EXIT=1 bash "$tool" --host --no-push 2>&1)
+check contains 'Warning: the router is updated, but the manager UI is not' <(printf '%s\n' "$output")
 
 # In-container mode scans local service files, then invokes the updater from
 # this clone. Its commands are mocked so this suite can run outside a CT.
