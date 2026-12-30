@@ -22,6 +22,8 @@ What it watches:
     tagged osr-target, found from the cluster's CT configurations
   - the router's /metrics (requests, errors, latency, model servers), with the
     router's API key read from the router CT
+  - each TrashCanAI CT's llama.cpp metrics (speed, tokens, the loaded preset),
+    with its API key read from the CT
   - every node, guest and storage through the Proxmox VE API, with a read-only
     API token (PVEAuditor) it creates: osr-monitoring@pve!prometheus
   - this host's CPU/GPU temperatures, when the OSR temperature exporter runs here
@@ -47,7 +49,7 @@ Settings (environment; defaults shown):
   PROMETHEUS_RETENTION=30d  PROMETHEUS_RETENTION_SIZE=8GB  SCRAPE_INTERVAL=30s
   GRAFANA_VERSION=<newest>  GRAFANA_KEY_FINGERPRINT=<40 hex digits>
 --reconfigure reruns the install in the existing CT with its recorded settings
-(environment values win): after a router key rotation, new targets, or to
+(environment values win): after a key rotation, new targets, or to
 repair. --refresh-targets only rediscovers the CTs and replaces the probe list
 (and the probe firewall rules): run it after adding or removing a target.
 --dry-run validates and prints the plan without changing anything.
@@ -296,6 +298,18 @@ for ct, ports in s["firewall"].items():
 PY2
 }
 
+# trashcanai_cts: the TrashCanAI CTs run_discovery found, as ct@node=address:port.
+trashcanai_cts() {
+  python3 -c 'import json, sys
+for c in json.load(open(sys.argv[1]))["found"]:
+    if c["target"] == "trashcanai": print("%s@%s=%s:8080" % (c["ct"], c["node"], c["ip"]))' "$stage/summary.json"
+}
+# trashcanai_presets: every preset id the target knows; a CT without one just
+# answers that it has no such model.
+trashcanai_presets() {
+  awk '!/^#/ && NF && !seen[$1]++ { print $1 }' "$here/../trashcanai/trashcanai-weights.txt" | paste -sd' ' -
+}
+
 if (( dry_run )); then
   stage=$(mktemp -d)
   trap 'rm -rf -- "$stage"' EXIT
@@ -314,6 +328,7 @@ if (( dry_run )); then
     [[ $PVE_EXPORTER != true ]] || printf '+ create or reuse the API token %s!%s with role PVEAuditor on /\n' "$PVE_TOKEN_USER" "$PVE_TOKEN_NAME"
     [[ $TEMPERATURE != auto ]] || printf '+ scrape the OSR temperature exporter on this host if it runs (and allow this CT)\n'
     env "${guest_env[@]}" ${PVE_API_HOST:+"PVE_API_HOST=$PVE_API_HOST"} MONITORING_PROBES_IN="$stage/probes.json" \
+      TRASHCANAI_TARGETS="$(trashcanai_cts | paste -sd' ' -)" \
       bash "$here/install-target.sh" --dry-run
   fi
   exit 0
@@ -439,12 +454,16 @@ push_setup() {  # push_setup FILE...: into /root/osr-monitoring-setup
 }
 target_files=(install-target.sh blackbox.yml ntfy-osr-grafana.yml alert-rules.yml requirements.lock
               dashboard-overview.json dashboard-router.json dashboard-proxmox.json dashboard-hosts.json
+              dashboard-trashcanai.json
               monitoring-prometheus.service monitoring-blackbox.service monitoring-ntfy.service monitoring-pve-exporter.service)
 
 if [[ $mode == refresh ]]; then
   push_setup "$stage/probes.json"
   pct push "$CT_ID" "$here/install-target.sh" /root/osr-monitoring-setup/install-target.sh --perms 0600
   pct exec "$CT_ID" -- bash /root/osr-monitoring-setup/install-target.sh --refresh-probes </dev/null
+  if [[ -n $(trashcanai_cts) ]]; then
+    printf 'A TrashCanAI CT that is new, or has a new key, also needs --reconfigure for its dashboard.\n'
+  fi
   exit 0
 fi
 
@@ -473,6 +492,21 @@ if [[ -n $ROUTER_CT_ID ]]; then
     [[ -s $stage/secrets/router-key ]] || warn 'The router has no API key: its /metrics is scraped without one.'
   fi
 fi
+
+# TrashCanAI CTs: Prometheus needs each one's own key.
+trashcanai_targets='' trashcanai_preset_ids=''
+while IFS= read -r entry; do
+  [[ -n $entry ]] || continue
+  id=${entry%%@*} key=$stage/secrets/trashcanai-${entry%%@*}-key
+  if pct exec "$id" -- cat /etc/trashcanai-target/api-key </dev/null > "$key" 2>/dev/null &&
+     [[ $(tr -d '\r\n' < "$key") =~ ^[A-Za-z0-9._~+/=:-]+$ ]]; then
+    trashcanai_targets+="${trashcanai_targets:+ }$entry"
+  else
+    rm -f -- "$key"
+    warn "Cannot read the TrashCanAI key in CT $id (start it, or run this on its node): its llama.cpp metrics are not scraped."
+  fi
+done < <(trashcanai_cts)
+[[ -z $trashcanai_targets ]] || trashcanai_preset_ids=$(trashcanai_presets)
 
 temperature_target='' temperature_node=''
 if [[ $TEMPERATURE == auto && -f $TEMP_EXPORTER_UNIT ]] && systemctl is-active --quiet osr-temperature-exporter.service; then
@@ -549,7 +583,8 @@ for file in "${target_files[@]}"; do
 done
 pct push "$CT_ID" "$here/../hcom/install-state.sh" /root/osr-monitoring-setup/install-state.sh --perms 0600
 env_args=("${guest_env[@]}" "ROUTER_TARGET=$router_target" "ROUTER_CT=${router_target:+$ROUTER_CT_ID}"
-          "TEMPERATURE_TARGET=$temperature_target" "TEMPERATURE_NODE=$temperature_node")
+          "TEMPERATURE_TARGET=$temperature_target" "TEMPERATURE_NODE=$temperature_node"
+          "TRASHCANAI_TARGETS=$trashcanai_targets" "TRASHCANAI_PRESETS=$trashcanai_preset_ids")
 [[ $PVE_EXPORTER != true ]] || env_args+=("PVE_API_HOST=$PVE_API_HOST" "PVE_NODE_HOSTS=$node_hosts" "PVE_TOKEN_NAME=$PVE_TOKEN_NAME")
 status=0
 pct exec "$CT_ID" -- env "${env_args[@]}" bash /root/osr-monitoring-setup/install-target.sh </dev/null || status=$?

@@ -141,6 +141,14 @@ free now: guests that are stopped, or not using all of their limit, do not
 count. An existing CT keeps its size; when you switch it to a larger preset,
 raise it with `pct set <CT ID> --memory <MiB>`.
 
+## Metrics
+
+The CT has no metrics page of its own. The [monitoring target](../monitoring/README.md)
+shows its llama.cpp figures on the Grafana dashboard *OSR TrashCanAI*: the loaded
+preset, tokens per second, requests, CT memory and, with the Proxmox host added,
+the GPUs. Run `bash tools/install-monitoring.sh --reconfigure` when you add this
+CT after the monitoring one.
+
 ## Create and launch
 
 ```bash

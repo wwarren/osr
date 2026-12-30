@@ -44,6 +44,7 @@ pct exec <CT> -- osr-monitoring-login
 |---|---|---|
 | Every service of the router CT (tag `osr-router`) and of each CT tagged `osr-target` | Blackbox exporter probes (HTTP or TCP) from the list `discover.py` builds out of the cluster's CT configurations | Up or down, latency and HTTP status per endpoint: router, Open WebUI, every model server, Gitea, Mattermost, Honcho, RAG, Open Terminal, ComfyUI, FreeLLMAPI, the agents' web UIs and the MQTT broker |
 | The router's `/metrics` | Prometheus, with the router's API key read from the router CT | Requests by route and status, upstream failures, response latency per model, model servers up, inventory age, conversations in flight |
+| Each TrashCanAI CT's `/metrics` (llama.cpp) | Prometheus, with the CT's API key read from the CT; only the loaded preset answers, and asking never loads one | Generation and prompt speed, tokens, requests running and waiting, which preset is loaded |
 | Proxmox VE API | [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter) 3.12.0 (hash-locked), with a read-only API token | CPU, memory, disk, network and disk I/O of every node, CT and VM; storage use; whether CTs set to start at boot are running |
 | Host temperatures | The OSR temperature exporter on this host (`tools/setup-temperature-exporter.sh`), when it runs | CPU and GPU temperatures |
 | Hosts you add (Proxmox nodes, GPU boxes, a NAS, any Linux machine) | node_exporter 1.13.1 on the host, installed by `add-host.sh` ([below](#watching-hosts)) | CPU, memory, load, every filesystem, disk and network I/O, hardware sensors, uptime; GPU temperature, load, memory and power |
@@ -67,7 +68,7 @@ IPv4 address (DHCP) are skipped and listed. Add anything else with
 
 ## Dashboards
 
-Four dashboards are provisioned in the Grafana folder *Open Smart Router*.
+Five dashboards are provisioned in the Grafana folder *Open Smart Router*.
 
 - **OSR Overview:** services down and answering, model servers, running CTs,
   firing alerts, router traffic, a table and timeline of every probe, CT
@@ -78,6 +79,11 @@ Four dashboards are provisioned in the Grafana folder *Open Smart Router*.
   and guest CPU, memory, network and disk I/O.
 - **OSR Hosts:** every host added with `add-host.sh`: state, uptime, CPU,
   memory, load, filesystems, network and disk I/O, sensors and GPUs.
+- **OSR TrashCanAI:** each [TrashCanAI](../trashcanai/README.md) CT: the loaded
+  preset and its history, tokens per second, tokens, requests and CT memory.
+  Its GPU panels need the CT's node added with
+  `tools/add-monitoring-host.sh --pve-nodes`; load stays empty for a card
+  whose driver does not report it.
 
 The dashboards are read-only in Grafana. To change one, save a copy.
 
@@ -267,7 +273,8 @@ install. It proves the path Grafana uses.
   succeeds. The install only succeeds once the exporter has read the
   Proxmox VE API with the new token. To revoke the active token, read `token_name` from the CT's
   `pve.yml` and run `pveum user token remove osr-monitoring@pve <token_name>`.
-- **Other secrets.** The router key and the temperature token are in
+- **Other secrets.** The router key, the TrashCanAI keys (in `trashcanai.yml`)
+  and the temperature token are in
   `/etc/monitoring-target/prometheus/` (0640 root:prometheus). The ntfy and
   Grafana passwords are in `/etc/monitoring-target/secrets/` and
   `/etc/grafana/osr.env`. ntfy's configuration holds bcrypt hashes and
@@ -293,7 +300,8 @@ install. It proves the path Grafana uses.
   ```bash
   bash tools/install-monitoring.sh --refresh-targets
   ```
-- **After rotating the router key**, or to apply changed settings, run
+- **After rotating the router key or a TrashCanAI key**, after adding a
+  TrashCanAI CT (for its dashboard), or to apply changed settings, run
   `--reconfigure`. It reads back the CT's recorded settings, and environment
   values win. `tools/upgrade-all.sh` runs it after the other targets, and it
   also rediscovers them.
@@ -323,6 +331,7 @@ install. It proves the path Grafana uses.
 | `The Proxmox datacenter firewall is off` | As a warning, nothing more is needed: Grafana and ntfy answer everyone. As an error, the run had `MONITORING_ALLOW_UNFIREWALLED=false`. To limit access, turn the firewall on (see Security first: it affects every CT and can lock you out) |
 | `The Proxmox VE API token does not work from this CT` | The install checked the token against `PVE_API_HOST:8006` and was rolled back, so the previous token stays in use. Check port 8006 from the CT, and `pveum user token permissions osr-monitoring@pve <token_name>` |
 | No Proxmox metrics (`up{job="pve"} == 0`) | Port 8006 from the CT to `PVE_API_HOST`: `pct exec <CT> -- curl -k https://<host>:8006`. The token: `pveum user token list osr-monitoring@pve` |
+| The TrashCanAI dashboard is empty | It needs the CT to have a static address and to run on this node when `--reconfigure` reads its key; that run warns otherwise. In Prometheus, `up{job="trashcanai"}` is 1 for the loaded preset and 0 for the others, which is normal |
 | No notifications | `pct exec <CT> -- journalctl -u monitoring-ntfy -u grafana-server`. In Grafana: Alerting > Contact points > osr-ntfy > Test |
 | Phone gets nothing | The phone must reach `http://<CT>` (`MONITORING_ACCESS_CIDR`). Sign in as `alerts`. On iOS, set `NTFY_UPSTREAM_BASE_URL` |
 | A host shows down | On the host: `systemctl status osr-node-exporter`. Check the port from the monitoring CT: `pct exec <CT> -- curl -s -o /dev/null -w '%{http_code}' http://<host>:9100/metrics` should print 401. A different host firewall needs TCP 9100 opened for the CT's address |

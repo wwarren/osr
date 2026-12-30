@@ -187,7 +187,7 @@ fi
 valid_ipv4 "$BIND_IP" || die "Invalid BIND_IP: $BIND_IP"
 gpu=false
 if [[ $GPU_METRICS == true ]] ||
-   { [[ $GPU_METRICS == auto ]] && { command -v nvidia-smi >/dev/null 2>&1 || compgen -G "$R/sys/class/drm/card*/device/gpu_busy_percent" >/dev/null; }; }; then
+   { [[ $GPU_METRICS == auto ]] && { command -v nvidia-smi >/dev/null 2>&1 || compgen -G "$R/sys/class/drm/card*/device/mem_info_vram_total" >/dev/null; }; }; then
   gpu=true
   units+=(osr-gpu-metrics)
 fi
@@ -433,12 +433,13 @@ def read(path):
     except OSError:
         return None
 
-for busy in sorted(glob.glob("/sys/class/drm/card*/device/gpu_busy_percent")):
-    device_dir = os.path.dirname(busy)
+# Not by gpu_busy_percent: old cards (GCN 1.0) may not have it.
+for vram in sorted(glob.glob("/sys/class/drm/card*/device/mem_info_vram_total")):
+    device_dir = os.path.dirname(vram)
     card = device_dir.split("/")[-2]
     model = read(f"{device_dir}/product_name") or "amdgpu"
-    value = read(busy)
-    if value is not None:
+    value = read(f"{device_dir}/gpu_busy_percent")
+    if value and value.isdigit():
         add("osr_gpu_utilization_ratio", "amd", card, model, float(value) / 100)
     add("osr_gpu_memory_used_bytes", "amd", card, model, read(f"{device_dir}/mem_info_vram_used"))
     add("osr_gpu_memory_total_bytes", "amd", card, model, read(f"{device_dir}/mem_info_vram_total"))

@@ -240,6 +240,13 @@ cp "$fbin/pveam.real" "$fbin/pveam"
 if finder "${wcommon[@]}" FIND_TEMPLATE=maybe -- --dry-run; then fail 'FIND_TEMPLATE=maybe accepted'; fi
 pass 'a storage without templates, a failed download and a missing Debian 13 template are refused'
 
+# TrashCanAI: named in the plan, without its key.
+conf pve1 284 'ai;ai-model;osr-target;trashcanai' 'ip=192.0.2.84/24,gw=192.0.2.1'
+plan
+has 'TrashCanAI at 284@pve1=192.0.2.84:8080'
+rm -f "$pve/nodes/pve1/lxc/284.conf"
+pass 'the plan names the TrashCanAI CTs whose metrics are scraped'
+
 # --- 2. Whole runs (root) ----------------------------------------------------------------
 if (( EUID != 0 )); then
   printf 'SKIP monitoring provisioner runs (they need root for the fixture /etc/pve permissions)\n'
@@ -269,6 +276,7 @@ case \$cmd in
                                286) printf 'LISTEN 0 100 192.0.2.86:1883 0.0.0.0:*\n' ;; esac ;;
       *ROUTER_API_KEY*) echo 'router-secret' ;;
       *ROUTER_PORT*) ;;
+      *trashcanai-target/api-key*) [[ \$id == 284 ]] || exit 1; echo trash-secret ;;
       *token_value*) cat '$tmp/ct-pve-token' 2>/dev/null || true ;;
       *settings*provision.env*) cat '$tmp/ct-recorded' 2>/dev/null || true ;;
       *install-target.sh*) printf '%s\n' "\$@" > '$tmp/guest-args'; exit \${FAKE_GUEST_STATUS:-0} ;;
@@ -331,6 +339,21 @@ grep -q -- '--allow-file' "$tmp/temp.service" || fail 'the temperature exporter 
 grep -q 'ROUTER_CT_ID=280' "$pushed/290/etc/monitoring-target/provision.env" || fail 'provisioner choices not recorded'
 has 'Found 7 CTs to watch:'; has 'CT 286 firewall: probe rules for TCP 1883'
 pass 'a create run sets the firewalls, hands over the router key, a read-only Proxmox token and the sensor token'
+
+# TrashCanAI: CT 284 gives its key, CT 311 (another node) cannot.
+[[ $args == *'TRASHCANAI_TARGETS='$'\n'* ]] || fail "TrashCanAI targets without such a CT: $args"
+conf pve1 284 'ai;ai-model;osr-target;trashcanai' 'ip=192.0.2.84/24,gw=192.0.2.1'
+conf pve2 311 'ai;ai-model;osr-target;trashcanai' 'ip=192.0.2.111/24,gw=192.0.2.1'
+PROV_ARGS=(--reconfigure)
+prov CT_ID=290 TEMPLATE= STORAGE= || fail 'reconfigure with TrashCanAI failed'
+args=$(cat "$tmp/guest-args")
+[[ $args == *'TRASHCANAI_TARGETS=284@pve1=192.0.2.84:8080'$'\n'* ]] || fail "TrashCanAI CT not handed over: $args"
+[[ $args == *'TRASHCANAI_PRESETS='*'trash-qwen35-9b'*'trash-heavy'* && $args != *trash-secret* ]] || fail "TrashCanAI presets: $args"
+[[ $(<"$setup/secrets/trashcanai-284-key") == trash-secret && ! -e $setup/secrets/trashcanai-311-key ]] || fail 'TrashCanAI key not handed over'
+[[ -s $setup/dashboard-trashcanai.json ]] || fail 'TrashCanAI dashboard not pushed'
+has 'Cannot read the TrashCanAI key in CT 311'
+rm -f "$pve/nodes/pve1/lxc/284.conf" "$pve/nodes/pve2/lxc/311.conf"
+pass 'the TrashCanAI key is read from its CT; one that cannot be read is skipped with a warning'
 
 # Reconfigure: recorded settings are kept, the token is reused, and the access range can change.
 printf 'MONITORING_IP=192.0.2.90\nNTFY_PORT=8090\nNTFY_TOPIC=lab\nGRAFANA_VERSION=12.4.0\n' > "$tmp/ct-recorded"

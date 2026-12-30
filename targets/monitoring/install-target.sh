@@ -84,6 +84,10 @@ ROUTER_TARGET=${ROUTER_TARGET:-}            # router address:port; key in secret
 ROUTER_CT=${ROUTER_CT:-}
 TEMPERATURE_TARGET=${TEMPERATURE_TARGET:-}  # host address:9408; token in secrets/temperature-token
 TEMPERATURE_NODE=${TEMPERATURE_NODE:-}
+# TrashCanAI CTs, space-separated ct@node=address:port, each with its API key in
+# secrets/trashcanai-<ct>-key, and the preset ids to ask them for.
+TRASHCANAI_TARGETS=${TRASHCANAI_TARGETS:-}
+TRASHCANAI_PRESETS=${TRASHCANAI_PRESETS:-}
 PVE_API_HOST=${PVE_API_HOST:-}              # a node's address; token in secrets/pve-token
 PVE_NODE_HOSTS=${PVE_NODE_HOSTS:-}          # node=address,node=address (per-node metrics)
 PVE_TOKEN_USER=${PVE_TOKEN_USER:-osr-monitoring@pve}
@@ -128,6 +132,13 @@ validate() {
   [[ -z $TEMPERATURE_NODE || $TEMPERATURE_NODE =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "Invalid TEMPERATURE_NODE: $TEMPERATURE_NODE"
   [[ -z $PVE_API_HOST ]] || valid_ipv4 "$PVE_API_HOST" || die "Invalid PVE_API_HOST (an IPv4 address): $PVE_API_HOST"
   local pair
+  for pair in $TRASHCANAI_TARGETS; do
+    [[ $pair =~ ^[1-9][0-9]{2,8}@[A-Za-z0-9][A-Za-z0-9.-]*=([0-9.]+:[0-9]+)$ ]] && valid_hostport "${BASH_REMATCH[1]}" ||
+      die "Invalid TRASHCANAI_TARGETS entry (ct@node=address:port): $pair"
+  done
+  for pair in $TRASHCANAI_PRESETS; do
+    [[ $pair =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Invalid TRASHCANAI_PRESETS entry: $pair"
+  done
   for pair in ${PVE_NODE_HOSTS//,/ }; do
     [[ $pair =~ ^[A-Za-z0-9][A-Za-z0-9.-]*=([0-9.]+)$ ]] && valid_ipv4 "${BASH_REMATCH[1]}" ||
       die "Invalid PVE_NODE_HOSTS entry (node=address): $pair"
@@ -147,6 +158,41 @@ secret() {
 
 # --- Configuration files (rendered into a staging directory) --------------------------
 
+# render_trashcanai: one scrape job per TrashCanAI CT, with its key. llama.cpp
+# gives metrics for one model at a time, and with autoload=false only for the
+# loaded one: every preset is asked for, and up is 1 for the one in memory.
+render_trashcanai() {
+  local entry ct node addr preset key
+  printf '# Written by install-target.sh; rerun provision-lxc.sh --reconfigure to change it.\n'
+  [[ -n $TRASHCANAI_TARGETS && -n $TRASHCANAI_PRESETS ]] || { printf 'scrape_configs: []\n'; return 0; }
+  printf 'scrape_configs:\n'
+  for entry in $TRASHCANAI_TARGETS; do
+    ct=${entry%%@*} node=${entry#*@} addr=${entry#*=}
+    node=${node%%=*}
+    key=$(secret "trashcanai-$ct-key")
+    [[ -n $key ]] || die "secrets/trashcanai-$ct-key is missing."
+    cat <<EOF
+  - job_name: trashcanai-$ct
+    metrics_path: /metrics
+    # A long prompt on the CPU can keep the server from answering for a while.
+    scrape_timeout: ${SCRAPE_INTERVAL}
+    params:
+      autoload: ['false']
+    authorization:
+      credentials: '$key'
+    relabel_configs:
+      - source_labels: [__param_model]
+        target_label: preset
+      - target_label: job
+        replacement: trashcanai
+    static_configs:
+EOF
+    for preset in $TRASHCANAI_PRESETS; do
+      printf "      - targets: ['%s']\n        labels: {__param_model: '%s', ct: '%s', node: '%s'}\n" "$addr" "$preset" "$ct" "$node"
+    done
+  done
+}
+
 # Every file below is written into $1 and installed by install_files; the
 # tests render them with --render. Secrets come from $ETC/secrets (generated
 # once and kept) and from the provisioner's secrets/ directory.
@@ -162,6 +208,7 @@ global:
   evaluation_interval: ${SCRAPE_INTERVAL}
   external_labels:
     monitor: osr
+scrape_config_files: ['${ETC}/prometheus/trashcanai.yml']
 scrape_configs:
   - job_name: prometheus
     static_configs:
@@ -284,6 +331,7 @@ PY
   else
     printf '[]\n' > "$out/prometheus/probes.json"
   fi
+  render_trashcanai > "$out/prometheus/trashcanai.yml"
   # Only the secrets of the sources scraped; an empty file otherwise.
   if [[ -n $ROUTER_TARGET ]]; then secret router-key; fi > "$out/prometheus/router-key"
   if [[ -n $TEMPERATURE_TARGET ]]; then secret temperature-token; fi > "$out/prometheus/temperature-token"
@@ -428,6 +476,7 @@ prometheus/prometheus.yml $ETC/prometheus/prometheus.yml 0644 root:root
 prometheus/probes.json $ETC/prometheus/probes.json 0644 root:root
 prometheus/router-key $ETC/prometheus/router-key 0640 root:prometheus
 prometheus/temperature-token $ETC/prometheus/temperature-token 0640 root:prometheus
+prometheus/trashcanai.yml $ETC/prometheus/trashcanai.yml 0640 root:prometheus
 prometheus/node-password $ETC/prometheus/node-password 0640 root:prometheus
 prometheus.env $ETC/prometheus.env 0644 root:root
 blackbox.yml $ETC/blackbox.yml 0644 root:root
@@ -662,12 +711,12 @@ fi
 if (( dry_run )); then
   printf '+ install Prometheus %s, blackbox exporter %s and ntfy %s (pinned linux-amd64 releases, SHA-256 checked)\n' \
     "$PROMETHEUS_VERSION" "$BLACKBOX_VERSION" "$NTFY_VERSION"
-  printf '+ install Grafana OSS%s from apt.grafana.com; dashboards OSR Overview, Open Smart Router, OSR Proxmox, OSR Hosts\n' \
+  printf '+ install Grafana OSS%s from apt.grafana.com; dashboards OSR Overview, Open Smart Router, OSR Proxmox, OSR Hosts, OSR TrashCanAI\n' \
     "${GRAFANA_VERSION:+ $GRAFANA_VERSION}"
-  printf '+ scrape: service probes (%s endpoints)%s%s%s\n' \
+  printf '+ scrape: service probes (%s endpoints)%s%s%s%s\n' \
     "$( [[ -s $PROBES_IN ]] && python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$PROBES_IN" || echo 0)" \
     "${ROUTER_TARGET:+, router metrics at $ROUTER_TARGET}" "${TEMPERATURE_TARGET:+, host temperatures at $TEMPERATURE_TARGET}" \
-    "${PVE_API_HOST:+, Proxmox VE API at $PVE_API_HOST}"
+    "${PVE_API_HOST:+, Proxmox VE API at $PVE_API_HOST}" "${TRASHCANAI_TARGETS:+, TrashCanAI at $TRASHCANAI_TARGETS}"
   $pve_enabled && printf '+ install the Proxmox VE exporter (hash-locked pip install)\n'
   printf '+ ntfy at %s, topic %s, anonymous access denied; Grafana alerts publish there\n' "$(ntfy_base_url)" "$NTFY_TOPIC"
   printf '+ keep data for %s or %s; restart units; verify they answer; restore previous files if anything fails\n' \
@@ -684,6 +733,7 @@ state_helper=$here/../hcom/install-state.sh
 source "$state_helper"
 for f in blackbox.yml ntfy-osr-grafana.yml alert-rules.yml requirements.lock \
          dashboard-overview.json dashboard-router.json dashboard-proxmox.json dashboard-hosts.json \
+         dashboard-trashcanai.json \
          monitoring-prometheus.service monitoring-blackbox.service monitoring-ntfy.service monitoring-pve-exporter.service; do
   [[ -r $here/$f ]] || die "Missing $f next to install-target.sh."
 done
@@ -701,6 +751,7 @@ settings_text() {
     "ROUTER_TARGET=$ROUTER_TARGET" "ROUTER_CT=$ROUTER_CT" "TEMPERATURE_TARGET=$TEMPERATURE_TARGET" \
     "TEMPERATURE_NODE=$TEMPERATURE_NODE" "PVE_API_HOST=$PVE_API_HOST" "PVE_NODE_HOSTS=$PVE_NODE_HOSTS" \
     "PVE_TOKEN_USER=$PVE_TOKEN_USER" "PVE_TOKEN_NAME=$PVE_TOKEN_NAME" \
+    "TRASHCANAI_TARGETS=$TRASHCANAI_TARGETS" "TRASHCANAI_PRESETS=$TRASHCANAI_PRESETS" \
     "PROMETHEUS_VERSION=$PROMETHEUS_VERSION" "BLACKBOX_VERSION=$BLACKBOX_VERSION" "NTFY_VERSION=$NTFY_VERSION"
 }
 input_sha=$( {
@@ -708,6 +759,7 @@ input_sha=$( {
     "$here"/requirements.lock "$here"/dashboard-*.json "$here"/monitoring-*.service
   [[ ! -s $PROBES_IN ]] || cat -- "$PROBES_IN"
   for f in router-key temperature-token pve-token; do secret "$f"; printf '\n'; done
+  for f in $TRASHCANAI_TARGETS; do secret "trashcanai-${f%%@*}-key"; printf '\n'; done
   settings_text
 } | sha256sum | cut -d' ' -f1)
 all_active() {

@@ -1,0 +1,651 @@
+{
+ "uid": "osr-trashcanai",
+ "title": "OSR TrashCanAI",
+ "tags": [
+  "osr"
+ ],
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "node",
+    "label": "Proxmox node",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "osr-prometheus"
+    },
+    "query": {
+     "query": "label_values(probe_success{service=\"trashcanai\"}, node)",
+     "refId": "node"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Server",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "probe_success{service=\"trashcanai\",node=~\"$node\"}",
+     "legendFormat": "CT {{ct}}",
+     "instant": true
+    }
+   ],
+   "description": "The server answers its health check.",
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "Down",
+         "color": "red"
+        },
+        "1": {
+         "text": "Up",
+         "color": "green"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Loaded preset",
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "up{job=\"trashcanai\",node=~\"$node\"} == 1",
+     "legendFormat": "{{preset}}",
+     "instant": true
+    }
+   ],
+   "description": "The preset in memory; one at a time. Another one is loaded when a request asks for it.",
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "none"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "name"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Requests running",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(llamacpp:requests_processing{job=\"trashcanai\",node=~\"$node\"}) or vector(0)",
+     "legendFormat": "running",
+     "instant": true
+    }
+   ],
+   "description": "Being answered now.",
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Requests waiting",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(llamacpp:requests_deferred{job=\"trashcanai\",node=~\"$node\"}) or vector(0)",
+     "legendFormat": "waiting",
+     "instant": true
+    }
+   ],
+   "description": "Waiting for the loaded preset. Requests that wait for another preset to load are not counted.",
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Tokens written (24 h)",
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(increase(llamacpp:tokens_predicted_total{job=\"trashcanai\",node=~\"$node\"}[24h])) or vector(0)",
+     "legendFormat": "tokens",
+     "instant": true
+    }
+   ],
+   "description": "Generated in the last 24 hours. The first request after a preset loads can be missing.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Generation speed",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (ct, preset) (rate(llamacpp:tokens_predicted_total{job=\"trashcanai\",node=~\"$node\"}[5m])) / (sum by (ct, preset) (rate(llamacpp:tokens_predicted_seconds_total{job=\"trashcanai\",node=~\"$node\"}[5m])) > 0)",
+     "legendFormat": "{{preset}} (CT {{ct}})"
+    }
+   ],
+   "description": "Tokens per second while generating, over 5 minutes. Empty when idle.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Prompt speed",
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (ct, preset) (rate(llamacpp:prompt_tokens_total{job=\"trashcanai\",node=~\"$node\"}[5m])) / (sum by (ct, preset) (rate(llamacpp:prompt_seconds_total{job=\"trashcanai\",node=~\"$node\"}[5m])) > 0)",
+     "legendFormat": "{{preset}} (CT {{ct}})"
+    }
+   ],
+   "description": "Prompt tokens read per second, over 5 minutes, without those taken from the cache. Empty when idle.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "state-timeline",
+   "title": "Loaded preset over time",
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 24,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max by (ct, preset) (up{job=\"trashcanai\",node=~\"$node\"}) == 1",
+     "legendFormat": "{{preset}} (CT {{ct}})"
+    }
+   ],
+   "description": "When each preset was in memory. A gap can also be a server too busy to answer.",
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "Loaded",
+         "color": "green"
+        }
+       }
+      }
+     ],
+     "custom": {
+      "fillOpacity": 80,
+      "insertNulls": 90000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "never",
+    "mergeValues": true,
+    "rowHeight": 0.8,
+    "legend": {
+     "showLegend": false
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Tokens per minute",
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "60 * sum by (ct) (rate(llamacpp:tokens_predicted_total{job=\"trashcanai\",node=~\"$node\"}[5m]))",
+     "legendFormat": "written, CT {{ct}}"
+    },
+    {
+     "refId": "B",
+     "expr": "60 * sum by (ct) (rate(llamacpp:prompt_tokens_total{job=\"trashcanai\",node=~\"$node\"}[5m]))",
+     "legendFormat": "read, CT {{ct}}"
+    },
+    {
+     "refId": "C",
+     "expr": "60 * sum by (ct) (rate(llamacpp:prompt_tokens_cached_total{job=\"trashcanai\",node=~\"$node\"}[5m]))",
+     "legendFormat": "from cache, CT {{ct}}"
+    }
+   ],
+   "description": "Work done, whichever preset did it.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Requests",
+   "gridPos": {
+    "x": 8,
+    "y": 18,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (ct) (llamacpp:requests_processing{job=\"trashcanai\",node=~\"$node\"})",
+     "legendFormat": "running, CT {{ct}}"
+    },
+    {
+     "refId": "B",
+     "expr": "sum by (ct) (llamacpp:requests_deferred{job=\"trashcanai\",node=~\"$node\"})",
+     "legendFormat": "waiting, CT {{ct}}"
+    }
+   ],
+   "description": "Running and waiting requests of the loaded preset.",
+   "fieldConfig": {
+    "defaults": {
+     "decimals": 0,
+     "unit": "none",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "CT memory",
+   "gridPos": {
+    "x": 16,
+    "y": 18,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "pve_memory_usage_bytes * on (id) group_left () max by (id) (label_replace(probe_success{service=\"trashcanai\",node=~\"$node\"} >= bool 0, \"id\", \"lxc/$1\", \"ct\", \"(.+)\"))",
+     "legendFormat": "used, {{id}}"
+    },
+    {
+     "refId": "B",
+     "expr": "pve_memory_size_bytes * on (id) group_left () max by (id) (label_replace(probe_success{service=\"trashcanai\",node=~\"$node\"} >= bool 0, \"id\", \"lxc/$1\", \"ct\", \"(.+)\"))",
+     "legendFormat": "limit, {{id}}"
+    }
+   ],
+   "description": "From the Proxmox VE API. A preset that runs on the CPU keeps its model here.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "GPU temperature",
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "osr_gpu_temperature_celsius{vendor=\"amd\",host=~\"$node\"}",
+     "legendFormat": "{{host}} {{device}}"
+    },
+    {
+     "refId": "B",
+     "expr": "osr_gpu_temperature_celsius{vendor=\"amd\",job=\"osr-temperature\",node=~\"$node\"}",
+     "legendFormat": "{{node}} {{device}}"
+    }
+   ],
+   "description": "The AMD cards of the CT's Proxmox node, added with add-host.sh under the node's name, or read by the OSR temperature exporter.",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "GPU memory used",
+   "gridPos": {
+    "x": 8,
+    "y": 26,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100 * osr_gpu_memory_used_bytes{vendor=\"amd\",host=~\"$node\"} / (osr_gpu_memory_total_bytes{vendor=\"amd\",host=~\"$node\"} > 0)",
+     "legendFormat": "{{host}} {{device}}"
+    }
+   ],
+   "description": "Needs the node added with add-host.sh.",
+   "fieldConfig": {
+    "defaults": {
+     "max": 100,
+     "unit": "percent",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "GPU busy",
+   "gridPos": {
+    "x": 16,
+    "y": 26,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "osr-prometheus"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "100 * osr_gpu_utilization_ratio{vendor=\"amd\",host=~\"$node\"}",
+     "legendFormat": "{{host}} {{device}}"
+    }
+   ],
+   "description": "Needs the node added with add-host.sh. Stays empty when the driver does not report it for the card.",
+   "fieldConfig": {
+    "defaults": {
+     "max": 100,
+     "unit": "percent",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  }
+ ]
+}

@@ -206,7 +206,7 @@ groups:
             datasourceUid: osr-prometheus
             model:
               refId: A
-              expr: "up{job!~\"osr-probe|osr-router|node\"}"
+              expr: "up{job!~\"osr-probe|osr-router|node|trashcanai\"}"
               instant: true
               range: false
               intervalMs: 1000

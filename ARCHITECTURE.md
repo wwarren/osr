@@ -1348,7 +1348,7 @@ The provisioner gives the CT what it needs to scrape:
 - the token of the host's temperature exporter, after adding the CT to that
   exporter's `--allow-file`.
 
-Grafana provisions four dashboards and 22 alert rules, for services down,
+Grafana provisions five dashboards and 22 alert rules, for services down,
 model servers, stopped CTs, nodes, memory, disk, storage, router errors and
 latency, and heat. Its only contact point is a webhook to ntfy, with a token
 that may publish to the alert topic and nothing else. ntfy formats the

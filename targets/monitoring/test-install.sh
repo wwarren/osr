@@ -92,9 +92,37 @@ pass 'Prometheus scrapes probes, router, temperatures and the Proxmox VE API (cl
 render
 out=$(cat "$tmp/out/prometheus/prometheus.yml")
 lacks 'osr-router'; lacks 'osr-temperature'; lacks 'job_name: pve'
+has "scrape_config_files: ['/etc/monitoring-target/prometheus/trashcanai.yml']"
+grep -qx 'scrape_configs: \[\]' "$tmp/out/prometheus/trashcanai.yml" || fail 'TrashCanAI jobs without a TrashCanAI CT'
 [[ ! -s $tmp/out/prometheus/router-key && ! -s $tmp/out/prometheus/temperature-token ]] || fail 'secrets of unscraped sources were handed over'
 grep -q 'token_value: ""' "$tmp/out/pve.yml" || fail 'a Proxmox token was written without PVE_API_HOST'
 pass 'without a router, sensors or Proxmox token only the probes and the local services are scraped'
+
+printf 'trash-key-284\n' > "$tmp/in/secrets/trashcanai-284-key"
+printf 'trash-key-311\n' > "$tmp/in/secrets/trashcanai-311-key"
+render TRASHCANAI_TARGETS='284@pve1=192.0.2.84:8080 311@pve2=192.0.2.111:8080' TRASHCANAI_PRESETS='trash-qwen35-9b trash-heavy' SCRAPE_INTERVAL=1m
+out=$(cat "$tmp/out/prometheus/trashcanai.yml")
+has 'job_name: trashcanai-284'; has 'job_name: trashcanai-311'; has "autoload: ['false']"; has 'replacement: trashcanai'
+has "credentials: 'trash-key-284'"; has "credentials: 'trash-key-311'"; has 'scrape_timeout: 1m'
+has "- targets: ['192.0.2.84:8080']"$'\n'"        labels: {__param_model: 'trash-heavy', ct: '284', node: 'pve1'}"
+[[ $(grep -c '__param_model: ' <<< "$out") == 4 ]] || fail 'not one target for each CT and preset'
+grep -q '^prometheus/trashcanai.yml /etc/monitoring-target/prometheus/trashcanai.yml 0640 root:prometheus$' "$tmp/out/file-map" ||
+  fail 'the TrashCanAI jobs (they hold keys) must not be world-readable'
+python3 - "$tmp/out/prometheus" <<'PY' || fail 'the TrashCanAI jobs are not valid YAML'
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(0)
+jobs = yaml.safe_load(open(sys.argv[1] + "/trashcanai.yml"))["scrape_configs"]
+assert [j["job_name"] for j in jobs] == ["trashcanai-284", "trashcanai-311"]
+assert jobs[0]["params"] == {"autoload": ["false"]} and len(jobs[0]["static_configs"]) == 2
+yaml.safe_load(open(sys.argv[1] + "/prometheus.yml"))
+PY
+grep -q 'up{job!~.*trashcanai' "$tmp/out/grafana/alert-rules.yml" || fail 'presets that are not loaded would raise an alert'
+refuse 'Invalid TRASHCANAI_TARGETS' MONITORING_IP=192.0.2.90 'TRASHCANAI_TARGETS=284=192.0.2.84:8080'
+refuse 'Invalid TRASHCANAI_PRESETS' MONITORING_IP=192.0.2.90 "TRASHCANAI_PRESETS=x'y"
+pass 'each TrashCanAI CT is scraped with its own key, for the loaded preset only'
 
 render NTFY_UPSTREAM_BASE_URL=https://ntfy.sh/ NTFY_TOPIC=lab-alerts
 out=$(cat "$tmp/out/ntfy/server.yml")
@@ -145,9 +173,10 @@ for path in (out / "grafana/dashboards").glob("*.json"):
         assert panel["datasource"]["uid"] == "osr-prometheus", (path, panel["title"])
         assert panel["targets"] and all(t.get("expr") for t in panel["targets"]), (path, panel["title"])
 assert {p.name for p in (out / "grafana/dashboards").glob("*.json")} == \
-       {"dashboard-overview.json", "dashboard-router.json", "dashboard-proxmox.json", "dashboard-hosts.json"}
+       {"dashboard-overview.json", "dashboard-router.json", "dashboard-proxmox.json", "dashboard-hosts.json",
+        "dashboard-trashcanai.json"}
 PY
-pass 'alert rules, contact point, data source and four dashboards are provisioned'
+pass 'alert rules, contact point, data source and five dashboards are provisioned'
 
 # The router dashboard is the router CT's own (setup-metrics.sh), scraped here as job osr-router.
 expected=$(sed -n "/osr-dashboards\/router.json\" <<'EOF'/,/^EOF\$/p" "$repo/install/setup-metrics.sh" | sed '1d;$d' |
