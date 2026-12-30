@@ -29,7 +29,7 @@ curl -s http://<ct-ip>:8000/v1/images/generations -H "Authorization: Bearer $KEY
   -H 'Content-Type: application/json' \
   -d '{"model": "image", "prompt": "a lighthouse at dusk", "size": "1024x576"}' |
   python3 -c 'import sys, json, base64; open("out.png", "wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
-bash tools/webui-images.sh          # on the Proxmox host: make the router Open WebUI's image engine
+bash tools/webui-images.sh          # on any Proxmox node: make the router Open WebUI's image engine
 ```
 
 The ComfyUI provisioner and the OSR installer (for a Colibri CT given an image

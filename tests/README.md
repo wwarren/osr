@@ -56,7 +56,7 @@ the `repo` suite fails if a `test-*.sh` file lacks it.
 | `cloud-config`, `router`, `monitor`, `litellm-retries` | Routing, cloud/subscription configuration, health and LiteLLM retry behavior |
 | `gitea`, `mattermost` | `tools/install-gitea.sh` and `tools/install-mattermost.sh` forward to their targets' `provision-lxc.sh --create-only` and pass an explicit mode through |
 | `update`, `remote-update`, `signal-rollback` | In-container and host-side updates, config preservation, rollback and interrupted upgrades |
-| `upgrade-all`, `pct-cluster`, `cluster-ssh` | Cluster-wide upgrade flow, remote `pct` routing and root SSH repair with mocked nodes |
+| `upgrade-all`, `pct-cluster`, `cluster-tools`, `cluster-ssh` | Cluster-wide upgrade flow, remote `pct` routing, the other tools finding their CT or host on any node, and root SSH repair with mocked nodes |
 | `nvidia`, `nvidia-lxc`, `host-gpu`, `gpu-drivers` | Host/guest driver matching, GPU selection, compatibility and update recovery |
 | `pve-select`, `pve-firewall-swap` | Proxmox choices and locked firewall-file replacement |
 | `<target>-install`, `<target>-provision`, other `<target>-*` | Each target's install, settings, upgrade, rollback and integration behavior; registered automatically from `targets/*/test-*.sh` |

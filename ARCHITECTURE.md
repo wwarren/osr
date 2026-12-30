@@ -457,7 +457,7 @@ install/update-router.sh    in-container component updater
 targets/<name>/             model targets, services, companions and coordination tools (§16, §17)
 targets/*.sh, *.pl          shared helpers: pve-select, nvidia-lxc, signal-rollback, upgrade-guard, pve-firewall-swap
 tools/                      sync-embedded.py, update-router-services.sh, upgrade-all.sh, pct-cluster.sh,
-                            setup-cluster-ssh.sh, setup-host-gpu.sh,
+                            cluster-lib.sh, setup-cluster-ssh.sh, setup-host-gpu.sh,
                             install-nvidia-driver.sh, update-gpu-drivers.sh,
                             install-{gitea,mattermost}.sh (--create-only forwarders),
                             install-{mqtt,hcom}.sh (coordination provisioners, §17.7),
@@ -546,6 +546,16 @@ without node-specific code. Offline or unreachable nodes are reported and
 their CTs are not run. On a terminal the run first offers
 `tools/setup-cluster-ssh.sh` for unreachable nodes, then checks them again. A
 lock in `/etc/pve/priv` allows one run per cluster.
+
+`tools/cluster-lib.sh` holds that setup and gives it to the other tools
+([updating guide](UPDATING.md#from-any-node)). A tool that works in a CT uses
+`cluster_env` (the wrapper and the view). One that works on a host uses
+`cluster_relay`: it copies `tools/`, `targets/`, `services/` and `install/` to a
+private temporary directory on that node, runs the same tool there with
+`OSR_CLUSTER_RELAY=1` (so it goes no further), and removes the copy. Settings
+travel in a 0600 file, not on a command line. `setup-host-gpu.sh` searches other
+nodes only on a terminal, because the installer and provisioners read its output
+and mean their own node.
 
 **Config lock.** Writers take an `flock` on
 `/run/lock/open-smart-router-config.lock`. `update-router.sh` passes its held
@@ -1545,6 +1555,8 @@ substitutes from the portal's environment.
   argument quoting, stdin handling, streamed `push`/`pull` without leftovers,
   offline and unreachable nodes, shared connections that never hold a caller's
   output, cluster-wide `list` and the guard against calling itself.
+* `tests/test-cluster-tools.sh` starts each tool on one node of a mocked cluster
+  and checks that it acts on the node holding its CT or GPU, without leftovers.
 * `monitoring-install` renders and checks every configuration file, then runs
   the guest installer against a temporary root with stubbed apt, systemctl and
   curl and fake release tarballs: install, unchanged rerun, rollbacks that

@@ -8,14 +8,20 @@ set -Eeuo pipefail
 usage() {
     cat <<'USAGE'
 Usage: bash tools/update-gpu-drivers.sh [--check] [--yes] [--nvidia <choice>]
-                                        [--ct <id>[,<id>...]] [--include-stopped]
+                                        [--ct <id>[,<id>...]] [--node <node>[,<node>...]]
+                                        [--include-stopped]
                                         [--no-probe] [--no-refresh] [--dry-run]
 
 Checks the GPU drivers of this Proxmox host and of every LXC container that a
 GPU is passed through to (/dev/nvidia*, /dev/dri/*, /dev/kfd in its config),
 finds the newest compatible release of each, shows a plan, asks, and updates
-what was chosen. Run it as root on the host once tools/setup-host-gpu.sh has
-set the GPU up.
+what was chosen. Run it as root once tools/setup-host-gpu.sh has set the GPU
+up.
+
+In a Proxmox cluster it can run on any node. It covers this node and every
+other node with a container that a GPU is passed through to, one after the
+other, each with its own plan and questions, as root over the cluster's SSH.
+--ct covers the nodes that hold those containers, --node the nodes it names.
 
 NVIDIA     The host's kernel driver and the user-space libraries in every
            container must be the same release. The candidates come from
@@ -57,6 +63,7 @@ Options:
   --ct <ids>         only check and update these containers (comma-separated).
                      A new NVIDIA host release still updates every container
                      that uses the NVIDIA GPU: they must match it
+  --node <nodes>     only these cluster nodes (comma-separated)
   --include-stopped  start stopped GPU containers to check and update them;
                      they are stopped again afterwards
   --no-probe         skip the test build of the NVIDIA kernel modules
@@ -69,7 +76,8 @@ Environment: NVIDIA_HELPER (default ./install-nvidia-driver.sh),
 SETUP_HOST_GPU (default ./setup-host-gpu.sh), DOWNLOAD_DIR (where NVIDIA
 installers are kept, default /root), NVIDIA_BASE_URL.
 
-Exit status: 0 done or nothing to do, 1 an error, 2 done but the host must be
+Exit status (of several nodes: 1 if any failed, else 2 if any must be rebooted,
+else 3 if any has updates): 0 done or nothing to do, 1 an error, 2 done but the host must be
 rebooted, 3 (--check) updates are available.
 USAGE
 }
@@ -1368,9 +1376,76 @@ finish_stopped() {
     done
 }
 
+# gpu_nodes: this node, and the other nodes with a GPU container, by name.
+gpu_nodes() {
+    local id
+    { printf '%s\n' "$LOCAL_NODE"
+      for id in "${!CT_NODE[@]}"; do
+          [[ -z $(PVE_LXC_DIR=$(cluster_nodes_dir)/${CT_NODE[$id]}/lxc ct_gpu_nodes "$id") ]] || printf '%s\n' "${CT_NODE[$id]}"
+      done; } | sort -u
+}
+
+# across_nodes: run on each node the request is about and exit, unless it is
+# only about this one (then return, and go on here).
+across_nodes() {
+    local node id ids status failed=0 reboot=0 updates=0
+    local -a nodes=() node_args=()
+    local -A cts=()
+    if cluster_relayed || ! cluster_present; then
+        [[ -z $node_filter ]] || die '--node needs a Proxmox cluster: run this on one of its nodes.'
+        return 0
+    fi
+    cluster_load
+    if [[ -n $ct_filter ]]; then
+        for id in ${ct_filter//,/ }; do
+            node=${CT_NODE[$id]:-}
+            [[ -n $node ]] || die "CT $id is not on any node of this cluster."
+            [[ -z $node_filter || ,$node_filter, == *",$node,"* ]] || die "CT $id is on node $node, which --node leaves out."
+            [[ -n ${cts[$node]:-} ]] || nodes+=("$node")
+            cts[$node]+="${cts[$node]:+,}$id"
+        done
+    elif [[ -n $node_filter ]]; then
+        IFS=, read -r -a nodes <<< "$node_filter"
+        for node in "${nodes[@]}"; do
+            [[ -d $(cluster_nodes_dir)/$node ]] || die "No cluster node is named $node."
+        done
+    else
+        mapfile -t nodes < <(gpu_nodes)
+    fi
+    [[ ${nodes[*]} != "$LOCAL_NODE" ]] || return 0
+    trap cluster_cleanup EXIT
+    for node in "${nodes[@]}"; do
+        printf '\n######## Node %s\n' "$node"
+        node_args=(${host_args[@]+"${host_args[@]}"})
+        ids=${cts[$node]:-}
+        [[ -z $ids ]] || node_args+=(--ct "$ids")
+        status=0
+        if [[ $node == "$LOCAL_NODE" ]]; then
+            OSR_CLUSTER_RELAY=1 bash "${BASH_SOURCE[0]}" ${node_args[@]+"${node_args[@]}"} || status=$?
+        else
+            cluster_relay "$node" tools/update-gpu-drivers.sh \
+                'DOWNLOAD_DIR NVIDIA_BASE_URL PROBE_TIMEOUT CT_STOP_TIMEOUT' ${node_args[@]+"${node_args[@]}"} || status=$?
+        fi
+        case $status in
+            0) ;;
+            2) reboot=1; note "Node $node: reboot it to finish." ;;
+            3) updates=1 ;;
+            *) failed=1; note "Node $node: not finished (exit status $status)." ;;
+        esac
+    done
+    (( ! failed )) || exit 1
+    (( ! reboot )) || exit 2
+    (( ! updates )) || exit 3
+    exit 0
+}
+
 main() {
     while (( $# )); do
+        case $1 in --node|--ct) ;; --nvidia) host_args+=("$1" "${2:-}") ;; *) host_args+=("$1") ;; esac
         case $1 in
+            --node)
+                [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(,[A-Za-z0-9][A-Za-z0-9.-]*)*$ ]] || die '--node takes cluster node names, comma-separated.'
+                node_filter=$2; shift ;;
             --check) check_only=1 ;;
             --yes|-y) assume_yes=1 ;;
             --nvidia)
@@ -1396,6 +1471,7 @@ main() {
     if (( ! check_only && ! assume_yes )) && [[ ! -t 0 ]]; then
         die 'No terminal to ask on: use --yes to take the recommended answers, or --check to only report.'
     fi
+    across_nodes
     if (( ! check_only && ! dry_run )); then
         mkdir -p "$(dirname -- "$LOCK_FILE")"
         exec {lock_fd}>"$LOCK_FILE"
@@ -1440,6 +1516,8 @@ main() {
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../targets/nvidia-lxc.sh
 source "$here/../targets/nvidia-lxc.sh"
+# shellcheck source=cluster-lib.sh
+source "$here/cluster-lib.sh"
 NVIDIA_HELPER=${NVIDIA_HELPER:-$here/install-nvidia-driver.sh}
 SETUP_HOST_GPU=${SETUP_HOST_GPU:-$here/setup-host-gpu.sh}
 NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://download.nvidia.com/XFree86/Linux-x86_64}
@@ -1456,7 +1534,7 @@ PROBE_TIMEOUT=${PROBE_TIMEOUT:-300}
 CT_STOP_TIMEOUT=${CT_STOP_TIMEOUT:-180}
 
 check_only=0; assume_yes=0; include_stopped=0; no_probe=0; refresh=1; dry_run=0
-nvidia_choice=''; ct_filter=''
+nvidia_choice=''; ct_filter=''; node_filter=''; host_args=()
 FAILED=0; REBOOT=0; RESULTS=()
 NV_TARGET=''; NV_INSTALLED=''; NV_SHA256=''; NV_RELOAD=()
 HOST_CARDS=(); HOST_PKG_INFO=(); HOST_APT_PENDING=(); NV_DEVIDS=(); NV_CT_MISMATCH=(); NV_BLOCKERS=()

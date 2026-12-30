@@ -4,6 +4,7 @@ set -euo pipefail
 # The release a first install uses. Keep this a plain line: tools/setup-host-gpu.sh
 # reads it. tools/update-gpu-drivers.sh moves an installed host to newer ones.
 DEFAULT_DRIVER_VERSION="580.173.02"
+REQUESTED_DRIVER_VERSION="${DRIVER_VERSION:-}"
 DRIVER_VERSION="${DRIVER_VERSION:-$DEFAULT_DRIVER_VERSION}"
 if ! [[ "$DRIVER_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
   printf 'ERROR: DRIVER_VERSION must be a numeric NVIDIA driver version.\n' >&2
@@ -36,8 +37,15 @@ APT_UPDATED=false
 usage() {
   cat <<EOF
 Usage:
-  sudo bash tools/install-nvidia-driver.sh host [--no-reboot]
-  sudo bash install-nvidia-driver.sh lxc          (inside the container)
+  sudo bash tools/install-nvidia-driver.sh host [--no-reboot] [--node <node>]
+  sudo bash tools/install-nvidia-driver.sh lxc --ct <id>   (on any Proxmox node)
+  sudo bash install-nvidia-driver.sh lxc                   (inside the container)
+
+  --node <node>  run host mode on that node of the Proxmox cluster
+  --ct <id>      lxc mode: install in that container, on whichever node holds it;
+                 the release is its host's unless DRIVER_VERSION is set
+  Both reach the other node as root over the cluster's SSH, and need the full
+  repository checkout (tools/cluster-lib.sh).
 
 Modes:
   host  Install NVIDIA ${DRIVER_VERSION} kernel driver and dependencies on Proxmox/Debian host.
@@ -395,9 +403,47 @@ EOF
   fi
 }
 
+# Source tools/cluster-lib.sh for --node and --ct. The copy of this script in a
+# container has none, and needs none.
+load_cluster() {
+  local lib
+  lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cluster-lib.sh"
+  [[ -r "$lib" ]] || die "$1 needs the full repository checkout (missing ${lib})."
+  # shellcheck source=cluster-lib.sh
+  source "$lib"
+  cluster_present || die "$1 needs a Proxmox node: run this on one."
+  trap cluster_cleanup EXIT
+}
+
+# install_in_ct ID: lxc mode in container ID, wherever it is in the cluster.
+install_in_ct() {
+  local id="$1" version="" stage status=0
+  load_cluster --ct
+  cluster_env
+  [[ -n "${CT_NODE[$id]:-}" ]] || die "CT ${id} is not on any node of this cluster."
+  cluster_ct_ready "$id"
+  [[ "$(pct status "$id")" == "status: running" ]] || die "CT ${id} is not running."
+  version="$REQUESTED_DRIVER_VERSION"
+  if [[ -z "$version" ]]; then
+    version="$(pct exec "$id" -- cat /proc/driver/nvidia/version </dev/null 2>/dev/null |
+      sed -nE 's/.*Kernel Module( for x86_64)?[[:space:]]+([0-9]+\.[0-9]+(\.[0-9]+)?).*/\2/p' | head -n1)" || version=""
+    [[ -n "$version" ]] || die "CT ${id} sees no NVIDIA driver on node ${CT_NODE[$id]}; set the host up first (host --node ${CT_NODE[$id]})."
+  fi
+  stage="$(pct exec "$id" -- mktemp -d /root/nvidia-driver.XXXXXX </dev/null)"
+  [[ "$stage" =~ ^/root/nvidia-driver\.[A-Za-z0-9]{6}$ ]] || die "Unexpected staging path in CT ${id}: ${stage}"
+  log "Installing NVIDIA ${version} user-space libraries in CT ${id} on node ${CT_NODE[$id]}"
+  pct push "$id" "${BASH_SOURCE[0]}" "${stage}/install-nvidia-driver.sh" --perms 0700 || status=$?
+  if (( status == 0 )); then
+    pct exec "$id" -- env "DRIVER_VERSION=${version}" "DRIVER_SHA256=${DRIVER_SHA256}" "DOWNLOAD_DIR=${DOWNLOAD_DIR}" \
+      "FORCE=${FORCE}" bash "${stage}/install-nvidia-driver.sh" lxc </dev/null || status=$?
+  fi
+  pct exec "$id" -- rm -rf -- "$stage" </dev/null || true
+  return "$status"
+}
+
 main() {
   local mode="${1:-}"
-  local no_reboot="false"
+  local no_reboot="false" node="" ct=""
   shift || true
 
   # Help needs no privileges.
@@ -410,6 +456,16 @@ main() {
       --no-reboot)
         [[ "${mode}" == "host" ]] || die "--no-reboot only applies to host mode"
         no_reboot="true"
+        ;;
+      --node)
+        [[ "${mode}" == "host" ]] || die "--node only applies to host mode"
+        [[ "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "--node needs the name of a cluster node"
+        node="$2"; shift
+        ;;
+      --ct)
+        [[ "${mode}" == "lxc" ]] || die "--ct only applies to lxc mode"
+        [[ "${2:-}" =~ ^[1-9][0-9]{2,8}$ ]] || die "--ct needs a container ID"
+        ct="$2"; shift
         ;;
       -h|--help)
         usage
@@ -425,10 +481,22 @@ main() {
   case "${mode}" in
     host)
       need_root "${mode}"
+      if [[ -n "$node" ]]; then
+        load_cluster --node
+        cluster_load
+        if [[ "$node" != "$LOCAL_NODE" ]]; then
+          local -a args=(host)
+          [[ "$no_reboot" != "true" ]] || args+=(--no-reboot)
+          cluster_relay "$node" tools/install-nvidia-driver.sh \
+            'DRIVER_VERSION DRIVER_SHA256 DOWNLOAD_DIR KERNEL_MODULE_TYPE' "${args[@]}"
+          return
+        fi
+      fi
       install_host_driver "${no_reboot}"
       ;;
     lxc)
       need_root "${mode}"
+      if [[ -n "$ct" ]]; then install_in_ct "$ct"; return; fi
       install_lxc_userspace
       ;;
     *)

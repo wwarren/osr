@@ -11,6 +11,7 @@
 #
 # tools/upgrade-all.sh puts it first on PATH, as "pct", for itself and every
 # provisioner it runs, so they work on CTs anywhere in the cluster unchanged.
+# The other tools do the same through tools/cluster-lib.sh.
 # It can also be run directly: bash tools/pct-cluster.sh exec 205 -- uptime
 #
 #   pct list                         every node's CTs (unreachable nodes skipped)
@@ -26,8 +27,8 @@
 #
 # A remote "exec" gets no terminal and reads nothing from one (its stdin is
 # /dev/null when ours is a terminal), so it cannot swallow what is typed for a
-# later question; OSR_PCT_TTY=1 gives it one, for an installer that asks
-# questions itself. "enter" always gets one.
+# later question; OSR_PCT_TTY=1 gives it (and --osr-on-node) one, for an
+# installer that asks questions itself. "enter" always gets one.
 #
 # Environment: OSR_REAL_PCT (this node's pct; /usr/sbin/pct), OSR_REMOTE_PCT
 # (the other nodes' pct; /usr/sbin/pct), OSR_LOCAL_NODE (this node's name;
@@ -201,7 +202,8 @@ main() {
             [[ $id != "$(local_node)" ]] || exec "$@"
             [[ -d $NODES_DIR/$id ]] || die "$id is not a node of this cluster"
             [[ $(node_member "$id" online) != 0 ]] || die "node $id is offline"
-            if [[ -t 0 ]]; then tty=none; else tty=stdin; fi
+            if [[ ${OSR_PCT_TTY:-} == 1 && -t 0 ]]; then tty='tty'
+            elif [[ ! -t 0 ]]; then tty=stdin; fi
             on_node "$id" "$tty" "$(quote "$@")"
             return ;;
         --osr-check-node) [[ -n $id ]] || die '--osr-check-node needs a node name'

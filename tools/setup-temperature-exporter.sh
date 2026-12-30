@@ -1,8 +1,32 @@
 #!/usr/bin/env bash
-# On the Proxmox host: install an OSR temperature exporter for one router CT.
-# CT_ID=<router CT> BRIDGE=<host bridge> ROUTER_IP=<CT IPv4> bash this-file
+# Install the OSR temperature exporter on the Proxmox host that holds the router
+# CT. From a checkout, on any node: bash tools/setup-temperature-exporter.sh
+# It finds the CT tagged osr-router in the cluster (CT_ID names another), runs on
+# the node that holds it over the cluster's root SSH (cluster-lib.sh), and reads
+# BRIDGE and ROUTER_IP from the CT's configuration unless they are set.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The installer's own copy has no cluster-lib.sh and gets all three settings.
+if [[ -r ${SCRIPT_DIR}/cluster-lib.sh ]]; then
+  # shellcheck source=cluster-lib.sh
+  source "${SCRIPT_DIR}/cluster-lib.sh"
+  if cluster_present; then
+    trap cluster_cleanup EXIT
+    cluster_load
+    cluster_find_ct CT_ID osr-router 'the router'
+    if [[ ${CT_NODE[$CT_ID]} != "$LOCAL_NODE" ]]; then
+      if cluster_relayed; then cluster_die "CT $CT_ID moved to node ${CT_NODE[$CT_ID]} meanwhile; run this again."; fi
+      cluster_relay "${CT_NODE[$CT_ID]}" tools/setup-temperature-exporter.sh 'CT_ID BRIDGE ROUTER_IP CONFIG_REPO_DIR' "$@"
+      exit
+    fi
+    NET0="$(awk '/^\[/ { exit } /^net0:/ { print; exit }' "$(cluster_nodes_dir)/${LOCAL_NODE}/lxc/${CT_ID}.conf")"
+    BRIDGE="${BRIDGE:-$(sed -nE 's/.*[ ,]bridge=([^,]+).*/\1/p' <<< "$NET0")}"
+    ROUTER_IP="${ROUTER_IP:-$(sed -nE 's/.*[ ,]ip=([0-9.]+)\/.*/\1/p' <<< "$NET0")}"
+    # A DHCP address is not in the configuration: ask the CT.
+    ROUTER_IP="${ROUTER_IP:-$(pct exec "$CT_ID" -- hostname -I </dev/null 2>/dev/null | tr ' ' '\n' | grep -m 1 -E '^[0-9.]+$' || true)}"
+  fi
+fi
 : "${CT_ID:?set CT_ID to the router CT ID}"
 : "${BRIDGE:?set BRIDGE to the Proxmox bridge with an IPv4 address}"
 : "${ROUTER_IP:?set ROUTER_IP to the router CT IPv4 address}"
@@ -10,7 +34,6 @@ CONFIG_REPO_DIR="${CONFIG_REPO_DIR:-/app/config-repo}"
 [[ $EUID -eq 0 ]] || { echo 'Run as root on the Proxmox host.' >&2; exit 1; }
 [[ $CT_ID =~ ^[0-9]+$ && $ROUTER_IP =~ ^[0-9.]+$ && $BRIDGE =~ ^[a-zA-Z0-9_.-]+$ ]] || exit 1
 [[ $CONFIG_REPO_DIR =~ ^/[a-zA-Z0-9_./-]+$ && $CONFIG_REPO_DIR != *'/../'* ]] || exit 1
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE="${SCRIPT_DIR}/../services/temperature-exporter/exporter.py"
 [[ -f $SOURCE ]] || { echo "Missing $SOURCE" >&2; exit 1; }
 HOST_IP="$(ip -4 -o addr show dev "$BRIDGE" | awk 'NR == 1 {split($4, a, "/"); print a[1]}')"

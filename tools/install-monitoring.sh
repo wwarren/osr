@@ -14,6 +14,10 @@
 # --reconfigure and --refresh-targets need no template and skip this. A dry run
 # only reads: it names the template it would download. --template-only finds
 # (and if needed downloads) the template, prints its reference and stops.
+# --reconfigure and --refresh-targets find the CT tagged monitoring on any node
+# of the cluster and run on the node that holds it (as root over the cluster's
+# SSH), because they also read that host's temperature exporter. Router and
+# target CTs on other nodes are reached the same way.
 # FIND_TEMPLATE=false skips the finder. Everything else goes to
 # targets/monitoring/provision-lxc.sh (see its --help).
 set -Eeuo pipefail
@@ -29,7 +33,9 @@ readonly TEMPLATE_MIN_GIB=1
 find_template=${FIND_TEMPLATE:-true}
 dry_run=0 template_only=false
 args=()
+existing=false help=false
 for arg in "$@"; do
+  case $arg in --reconfigure|--refresh-targets) existing=true ;; -h|--help) help=true ;; esac
   case $arg in
     --reconfigure|--refresh-targets|-h|--help) find_template=false ;;
     --dry-run) dry_run=1 ;;
@@ -112,6 +118,27 @@ find_template() {
   printf 'Template: %s (downloaded)\n' "$TEMPLATE" >&2
 }
 
+# A caller that gives its own PVE_LXC_DIR has already chosen what is searched.
+# shellcheck source=cluster-lib.sh
+source "$here/cluster-lib.sh"
+readonly RELAY_ENV='CT_ID IP_CIDR GATEWAY BRIDGE CT_HOSTNAME MONITORING_ACCESS_CIDR ROUTER_CT_ID PVE_EXPORTER PVE_API_HOST
+  PVE_ROTATE_TOKEN PVE_TOKEN_NAME TEMPERATURE MONITORING_PROBE_FIREWALL MONITORING_ALLOW_UNFIREWALLED
+  MONITORING_EXTRA_PROBES NTFY_PORT NTFY_TOPIC NTFY_UPSTREAM_BASE_URL PROMETHEUS_RETENTION PROMETHEUS_RETENTION_SIZE
+  SCRAPE_INTERVAL GRAFANA_VERSION GRAFANA_KEY_FINGERPRINT NONINTERACTIVE PVE_ACCEPT_DEFAULTS PVE_CONFIRM'
+if [[ $help == false && -z ${PVE_LXC_DIR:-} ]] && cluster_present; then
+  trap cluster_cleanup EXIT
+  if $existing; then
+    cluster_load
+    cluster_find_ct CT_ID monitoring 'the monitoring target'
+    export CT_ID
+    if [[ ${CT_NODE[$CT_ID]} != "$LOCAL_NODE" ]]; then
+      ! cluster_relayed || die "CT $CT_ID moved to node ${CT_NODE[$CT_ID]} meanwhile; run this again."
+      cluster_relay "${CT_NODE[$CT_ID]}" tools/install-monitoring.sh "$RELAY_ENV" "$@"
+      exit
+    fi
+  fi
+  cluster_env
+fi
 if [[ $find_template == true && -z ${TEMPLATE:-} ]]; then
   find_template
 fi
@@ -121,4 +148,4 @@ if $template_only; then
   exit 0
 fi
 [[ -z ${TEMPLATE:-} ]] || export TEMPLATE
-exec bash "$provisioner" "${args[@]}"
+bash "$provisioner" "${args[@]}"

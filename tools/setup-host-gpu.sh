@@ -9,8 +9,14 @@ usage() {
 Usage: bash tools/setup-host-gpu.sh [--dry-run] [--need required|optional]
                                     [--vendors nvidia[,amd][,intel]] [--for "<targets>"]
                                     [--allow <gen>[,<gen>...]:<target>]... [--card <pci address>]
-                                    [--amd-render-only]
-       bash tools/setup-host-gpu.sh --list [--vendors nvidia[,amd][,intel]]
+                                    [--amd-render-only] [--node <node> | --ct <id>]
+       bash tools/setup-host-gpu.sh --list [--vendors nvidia[,amd][,intel]] [--node <node>|all]
+
+Run by hand on a terminal in a Proxmox cluster, it finds the GPU: this node's
+card when it has one, otherwise the node that has one (it asks when there are
+several), and works there as root over the cluster's SSH. --list then shows
+every node's cards. --node, --ct and --card choose instead. Scripts that read its
+output, such as the installer and the provisioners, always get this node.
 
 Makes sure the host has a working driver for the GPU the targets will use. When
 one is already working, it only reports it. Otherwise it lists the GPUs on the
@@ -55,6 +61,8 @@ needs a reboot to pick up new firmware, reboot and run this again.
 --amd-render-only accept an AMD card with its render node but without /dev/kfd;
                   for Vulkan targets that do not use ROCm. The default still
                   requires /dev/kfd for AMD targets that need it.
+--node            the cluster node to work on
+--ct              the same: the node that holds this container
 --list            print the cards of the vendors, one GPU_CARD=<address>|<vendor>|
                   <generation>|<driver in use>|<name> line each, and exit; nothing
                   is checked or changed. NVIDIA cards outside rtx20-rtx50 have an
@@ -585,6 +593,71 @@ setup_kernel_driver() {
     die "$module is loaded but the card has no render node$( [[ $vendor != amd || $amd_render_only == 1 ]] || printf ' or no %s' "$DEV_ROOT/kfd"). See dmesg | grep -i $module."
 }
 
+# node_cards NODE: list_cards for another node of the cluster.
+node_cards() (
+    node=$1
+    lspci() { cluster_pct --osr-on-node "$node" lspci "$@" </dev/null 2>/dev/null; }
+    list_cards
+)
+# on_another_node: when the work belongs on another node, do it there and
+# succeed with its exit status in relay_status; fail when it is for this node.
+relay_status=0
+on_another_node() {
+    local node choice line cards
+    local -a others=() holders=()
+    if [[ -z $node_filter$ct_filter ]]; then
+        # Only for a person: a caller that reads our output means this node.
+        [[ -t 0 && -t 1 && -z $card_filter ]] && ! cluster_relayed || return 1
+    fi
+    if ! cluster_present; then
+        [[ -z $node_filter$ct_filter ]] || die '--node and --ct need a Proxmox node: run this on one.'
+        return 1
+    fi
+    trap cluster_cleanup EXIT
+    cluster_load
+    if [[ -n $ct_filter ]]; then
+        node_filter=${CT_NODE[$ct_filter]:-}
+        [[ -n $node_filter ]] || die "CT $ct_filter is not on any node of this cluster."
+    fi
+    for node in "$(cluster_nodes_dir)"/*/; do
+        node=$(basename -- "$node")
+        [[ $node == "$LOCAL_NODE" ]] || others+=("$node")
+    done
+    if (( list_only )) && [[ -z $node_filter || $node_filter == all ]]; then
+        (( ${#others[@]} )) || return 1
+        note "Node $LOCAL_NODE:"; list_cards
+        for node in "${others[@]}"; do
+            note "Node $node:"
+            if cluster_node_ready "$node"; then node_cards "$node"; else relay_status=1; fi
+        done
+        return 0
+    fi
+    [[ $node_filter != all ]] || die '--node all is for --list; name one node.'
+    if [[ -z $node_filter ]]; then
+        [[ -z $(list_cards) ]] || return 1
+        for node in "${others[@]}"; do
+            [[ $(cluster_pct --osr-node-state "$node" 2>/dev/null </dev/null) == ok ]] || { note "Node $node was not searched (offline, or no root SSH)."; continue; }
+            cards=$(node_cards "$node")
+            [[ -n $cards ]] || continue
+            holders+=("$node")
+            while IFS= read -r line; do note "Node $node has: ${line##*|}"; done <<< "$cards"
+        done
+        case ${#holders[@]} in
+            0) return 1 ;;
+            1) node_filter=${holders[0]} ;;
+            *) while true; do
+                   read -r -p "Which node (${holders[*]})? " choice || die 'No node was chosen; nothing was changed.'
+                   [[ -z $choice || " ${holders[*]} " != *" $choice "* ]] || break
+               done
+               node_filter=$choice ;;
+        esac
+    fi
+    [[ $node_filter != "$LOCAL_NODE" ]] || return 1
+    cluster_relay "$node_filter" tools/setup-host-gpu.sh 'GPU_GENERATION INSTALL_HOST_DRIVER' "${host_args[@]}" ||
+        relay_status=$?
+    return 0
+}
+
 main() {
     local suggestion vendor line candidates='' usable=0 gen found=''
     gpus=$(pci_gpus)
@@ -665,8 +738,14 @@ for_targets=''
 allow_rules=()
 vendors=(nvidia)
 gpus=''
+node_filter=''
+ct_filter=''
+host_args=()   # the arguments without --node and --ct, for another node
 while (( $# )); do
+    case $1 in --node|--ct) ;; --need|--vendors|--for|--card|--allow) host_args+=("$1" "${2:-}") ;; *) host_args+=("$1") ;; esac
     case $1 in
+        --node) [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die '--node needs the name of a cluster node.'; node_filter=$2; shift ;;
+        --ct) [[ ${2:-} =~ ^[1-9][0-9]{2,8}$ ]] || die '--ct needs a container ID.'; ct_filter=$2; shift ;;
         --dry-run) dry_run=1 ;;
         --need) [[ ${2:-} =~ ^(required|optional)$ ]] || die '--need takes required or optional.'; need=$2; shift ;;
         --vendors)
@@ -698,6 +777,11 @@ MODULES_LOAD_DIR=${MODULES_LOAD_DIR:-/etc/modules-load.d}
 NVIDIA_PROC=${NVIDIA_PROC:-/proc/driver/nvidia}
 nv_label='GPU 0'
 [[ -z $card_filter ]] || nv_label="The GPU at $card_filter"
+[[ -z $node_filter || -z $ct_filter ]] || die 'Use one of --node and --ct.'
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=cluster-lib.sh
+source "$here/cluster-lib.sh"
+if on_another_node; then exit "$relay_status"; fi
 if (( list_only )); then list_cards; exit 0; fi
 if [[ -n $GPU_GENERATION ]]; then
     GPU_GENERATION=$(normalize_generation "$GPU_GENERATION") && [[ -n $GPU_GENERATION ]] ||
@@ -706,7 +790,6 @@ if [[ -n $GPU_GENERATION ]]; then
         die "GPU_GENERATION: $GPU_GENERATION ($(generation_field "$GPU_GENERATION" label)) is not an option here: ${for_targets:-these targets} need $(vendor_phrase)."
 fi
 [[ -z $INSTALL_HOST_DRIVER || $INSTALL_HOST_DRIVER =~ ^(yes|no)$ ]] || die 'INSTALL_HOST_DRIVER must be yes or no.'
-here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 driver_version=''
 if vendor_allowed nvidia; then
     NVIDIA_HELPER=${NVIDIA_HELPER:-$here/install-nvidia-driver.sh}

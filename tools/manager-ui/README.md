@@ -6,18 +6,18 @@ dependencies: `server.mjs` (HTTP, auth, streaming), `commands.mjs` (the
 allowed commands and how their arguments are built) and `public/` (the page).
 
 The router CT's config repository (`/app/config-repo`) does not carry this
-folder, so copy it in from a clone of this repository on the CT's Proxmox host
-and run its installer there:
+folder. Its installer, run as root from a clone of this repository on any
+Proxmox node, finds the router CT in the cluster (`ROUTER_CT_ID` names another),
+copies the folder in and runs there:
 
 ```bash
-tar -C tools -czf - manager-ui | pct exec <CT_ID> -- tar -xzf - -C /root
-pct exec <CT_ID> -- bash /root/manager-ui/install.sh
+bash tools/manager-ui/install.sh
 # → Manager UI: http://<ct-ip>/  (user: admin)   Password: … (shown once)
 ```
 
 The page and `manage-model-servers` in the CT have to be from the same version:
 a page older or newer than the script offers tiers or commands the script does
-not know. `CT_ID=<CT_ID> bash tools/update-router-services.sh --host` (which
+not know. `bash tools/update-router-services.sh` (which
 `tools/upgrade-all.sh` runs) updates the script, then the UI where it is
 installed.
 

@@ -1,5 +1,29 @@
 # Updating
 
+## From any node
+
+The tools in `tools/` find their CT or host themselves. Start them as root on
+any node of the Proxmox cluster: they look the CT up by its tag in every node's
+configurations and act on the node that holds it, as root over the cluster's
+own SSH, like `upgrade-all.sh`. When several CTs have the tag, a terminal is
+asked and an unattended run stops until `CT_ID` (or the variable it names) is
+set. A node without working root SSH is reported; on a terminal the tool offers
+[tools/setup-cluster-ssh.sh](tools/setup-cluster-ssh.sh) first.
+
+| Tool | Finds | Works |
+|---|---|---|
+| `update-router-services.sh`, `webui-images.sh`, `webui-model-tools.sh`, `manager-ui/install.sh` | the router CT | in the CT |
+| `install-{gitea,mattermost,mqtt}.sh --reconfigure`, `install-circuitbreaker.sh --upgrade`, `install-hcom.sh` | the target's CT (hcom: the agent, broker and Mattermost) | in the CT |
+| `install-monitoring.sh --reconfigure`, `--refresh-targets` | the monitoring CT | on its node |
+| `add-monitoring-host.sh` | the monitoring CT; a cluster node by its `--name` | on the host named |
+| `setup-temperature-exporter.sh` | the router CT, its bridge and address | on its node |
+| `update-gpu-drivers.sh` | nodes with GPU containers (`--node`, `--ct`) | on each |
+| `setup-host-gpu.sh` | by hand on a terminal: the node with a GPU, when this one has none (`--node`, `--ct`) | on that node |
+| `install-nvidia-driver.sh` | nothing by itself: `host --node <node>`, `lxc --ct <id>` | on that node, or in the CT |
+
+A new CT is still created on the node where its installer is started. The
+provisioners in `targets/` run by hand act on this node only.
+
 ## Everything at once
 
 To bring the router and every target in a Proxmox cluster (or on a standalone
@@ -216,11 +240,12 @@ separate: run `tools/update-gpu-drivers.sh` first when they need updating.
 ## Router components
 
 To update the router, monitor, units, requirements and management tools from a
-newer clone without reinstalling, as root on the Proxmox host:
+newer clone without reinstalling, as root on any Proxmox node (the CT tagged
+`osr-router` is found in the cluster and updated on the node that holds it):
 
 ```bash
 bash /path/to/clone/tools/update-router-services.sh --dry-run --diff   # review
-bash /path/to/clone/tools/update-router-services.sh                     # prompts for the CT (or CT_ID; --host skips the location prompt)
+bash /path/to/clone/tools/update-router-services.sh                     # CT_ID=<id> names the CT when several are tagged
 ```
 
 Inside the CT, use a clone separate from `/app/config-repo` and add
@@ -296,8 +321,8 @@ Rerun hcom everywhere after changing the broker's advertised host or port.
 
 ## GPU drivers
 
-To check and update the drivers of the host and every GPU container, as root
-on the Proxmox host:
+To check and update the drivers of the hosts and every GPU container, as root
+on any Proxmox node:
 
 ```bash
 bash /path/to/clone/tools/update-gpu-drivers.sh --check   # report only (exit 3: updates available)
@@ -306,7 +331,10 @@ bash /path/to/clone/tools/update-gpu-drivers.sh           # shows the plan and a
 
 GPU containers are found from their configs (`/dev/nvidia*`, `/dev/dri/*`,
 `/dev/kfd`); running ones are checked, stopped ones with `--include-stopped`
-(started, then stopped again).
+(started, then stopped again). In a cluster it covers this node and every
+other node with a GPU container, one after the other, each with its own plan
+and questions, over the cluster's root SSH; `--node pve1,pve2` or `--ct` limits
+it. With `--yes` that means every one of those hosts is updated.
 
 **NVIDIA.** Host driver and every container's libraries must be the same
 release. It offers the newest production release (recommended), the newest of

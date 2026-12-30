@@ -25,6 +25,8 @@ umask 077
 SCRIPT_DIR=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -P -- "$SCRIPT_DIR/.." && pwd)
 source "$REPO_ROOT/targets/pve-select.sh"
+# shellcheck source=cluster-lib.sh
+source "$REPO_ROOT/tools/cluster-lib.sh"
 # Every node's CT configurations, and corosync's member list (online state
 # and address of each node), both shared by the cluster filesystem.
 PVE_NODES_DIR=${PVE_NODES_DIR:-/etc/pve/nodes}
@@ -325,47 +327,11 @@ ask_yes() {  # ask_yes TEXT y|n
 # this script see the whole cluster) and put tools/pct-cluster.sh first on
 # PATH as "pct". A generated stub runs it with bash, so its exec bit does not
 # matter. Everything is exported for the provisioners.
-declare -A CT_NODE=() NODE_STATE=()
-LOCAL_NODE=''
-# real_pct_path: Proxmox's own pct for OSR_REAL_PCT: the first pct on PATH that
-# is not a stub of tools/pct-cluster.sh (one another run or shell left on PATH
-# would send the wrapper back into itself), else /usr/sbin/pct.
-real_pct_path() {
-    local candidate
-    while IFS= read -r candidate; do
-        [[ -n $candidate && -x $candidate && ! -d $candidate ]] || continue
-        if grep -q 'pct-cluster' "$candidate" 2>/dev/null; then
-            note "Ignoring $candidate on PATH: it runs tools/pct-cluster.sh, not Proxmox's pct."
-            continue
-        fi
-        printf '%s\n' "$candidate"
-        return 0
-    done < <(type -ap pct; echo /usr/sbin/pct)
-    return 1
-}
+# tools/cluster-lib.sh does it, for the other tools as well.
+declare -A NODE_STATE=()
 setup_cluster() {
-    local conf id node dir real
-    [[ -d $PVE_NODES_DIR ]] || die "$PVE_NODES_DIR is missing: run this on a Proxmox node."
-    LOCAL_NODE=${OSR_LOCAL_NODE:-}
-    if [[ -z $LOCAL_NODE ]] && dir=$(readlink -f /etc/pve/lxc 2>/dev/null) && [[ $dir == */lxc ]]; then
-        LOCAL_NODE=$(basename -- "$(dirname -- "$dir")")
-    fi
-    [[ -n $LOCAL_NODE ]] || LOCAL_NODE=$(hostname -s)
-    [[ -d $PVE_NODES_DIR/$LOCAL_NODE ]] || die "This node ($LOCAL_NODE) is not in $PVE_NODES_DIR."
-    PVE_LXC_DIR=$RUN_DIR/pve-lxc
-    install -d -m 0700 "$PVE_LXC_DIR" "$RUN_DIR/bin" "$RUN_DIR/ssh" || die "Cannot write to $RUN_DIR"
-    for conf in "$PVE_NODES_DIR"/*/lxc/*.conf; do
-        [[ -f $conf ]] || continue
-        id=${conf##*/}; id=${id%.conf}
-        node=${conf%/lxc/*}; node=${node##*/}
-        CT_NODE[$id]=$node
-        ln -sfn -- "$conf" "$PVE_LXC_DIR/$id.conf"
-    done
-    real=$(real_pct_path) || die "Missing Proxmox's pct (only tools/pct-cluster.sh stubs are on PATH; run this on a Proxmox node)."
-    printf '#!/bin/sh\nexec bash %q "$@"\n' "$REPO_ROOT/tools/pct-cluster.sh" > "$RUN_DIR/bin/pct"
-    chmod 0700 "$RUN_DIR/bin/pct"
-    export PVE_LXC_DIR OSR_REAL_PCT=$real OSR_LOCAL_NODE=$LOCAL_NODE OSR_PVE_NODES_DIR=$PVE_NODES_DIR \
-           OSR_PVE_MEMBERS=$PVE_MEMBERS OSR_SSH_CONTROL_DIR=$RUN_DIR/ssh PATH="$RUN_DIR/bin:$PATH"
+    cluster_load
+    cluster_shim "$RUN_DIR"
 }
 
 validate_node_filter() {

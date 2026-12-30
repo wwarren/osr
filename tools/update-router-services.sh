@@ -9,10 +9,12 @@ usage() {
     cat <<'USAGE'
 Usage: bash /path/to/repo/tools/update-router-services.sh [options]
 
-Run as root from any working directory. Choose Proxmox host or inside the
-router CT when prompted. Host mode lists running CTs and asks for the router
-CT_ID (set CT_ID to skip that prompt). Container mode uses this script's clone
-directly; it must be separate from the deployed config repository.
+Run as root from any working directory, on any Proxmox node: it finds the CT
+tagged osr-router in the cluster and updates it on whichever node holds it, as
+root over the cluster's SSH. CT_ID names the CT instead (needed only when none
+or several are tagged). Elsewhere it asks whether this is a Proxmox host or the
+router CT. Container mode uses this script's clone directly; it must be
+separate from the deployed config repository.
 
 Before updating, the script checks that the target really is a router
 installation: the four service units, the runtime files and venv, and the
@@ -112,6 +114,9 @@ if (( ${#crlf[@]} )); then
     die 'Convert them to LF first (git add --renormalize . after a Windows checkout, or dos2unix).'
 fi
 
+# shellcheck source=cluster-lib.sh
+source "$script_dir/cluster-lib.sh"
+if [[ -z $location ]] && cluster_present; then location=host; fi
 if [[ -z $location ]]; then
     printf 'Where is this script running?\n  1) Proxmox host\n  2) Inside the router container\n' >&2
     printf 'Choose 1 or 2: ' >&2
@@ -127,6 +132,14 @@ if [[ $location == host ]]; then
     for command_name in pct tar mktemp; do
         command -v "$command_name" >/dev/null 2>&1 || die "Missing host command: $command_name"
     done
+    if cluster_present; then
+        trap cluster_cleanup EXIT
+        cluster_env
+        CT_ID=$ct_id
+        cluster_find_ct CT_ID osr-router 'the router'
+        ct_id=$CT_ID
+        cluster_ct_ready "$ct_id"
+    fi
     if [[ -z $ct_id ]]; then
         printf 'Running Proxmox containers:\n'
         pct list || die 'Could not list Proxmox containers.'
@@ -271,6 +284,7 @@ cleanup() {
             printf 'Warning: could not remove CT staging directory %s\n' "$remote_stage" >&2
     fi
     rm -rf -- "$local_stage"
+    cluster_cleanup
     exit "$status"
 }
 trap cleanup EXIT

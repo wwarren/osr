@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run on the Proxmox host that holds the monitoring CT, as root: put a host
+# Run on the Proxmox host that holds the monitoring CT, as root
+# (tools/add-monitoring-host.sh runs it from any node of the cluster): put a host
 # under the monitoring target's watch. It installs and configures
 # node_exporter on the host (host-agent.sh, run over SSH or right here), then
 # registers it with the monitoring CT's Prometheus and waits until it is
@@ -15,9 +16,12 @@ source "$here/pve-select.sh"
 usage() {
   cat <<'USAGE'
 Usage:
-  add-host.sh --name NAME (--ssh [USER@]HOST | --local) [options]   add or update one host
+  add-host.sh --name NODE [options]                                 one node of this Proxmox cluster
+  add-host.sh --name NAME (--ssh [USER@]HOST | --local) [options]   any other host
   add-host.sh --pve-nodes [options]                                 every node of this Proxmox cluster
-  add-host.sh --remove NAME [--ssh [USER@]HOST | --local]           stop watching (and uninstall there)
+  add-host.sh --remove NAME [--ssh [USER@]HOST | --local]           stop watching (and uninstall there;
+                                                                    always on a cluster node)
+                                                                    (a cluster node needs neither)
   add-host.sh --list                                                registered hosts and their state
 
 Options:
@@ -78,15 +82,47 @@ for pair in ${labels//,/ }; do
   [[ $pair =~ ^([a-z_][a-z0-9_]{0,31})=([A-Za-z0-9._-]{0,64})$ ]] || die "Invalid --labels entry (key=value): '$pair'"
   case ${BASH_REMATCH[1]} in host|job|instance|__*) die "--labels cannot set '${BASH_REMATCH[1]}'." ;; esac
 done
+PVE_ETC=${PVE_ETC:-/etc/pve}
+# pve_nodes: "NAME IP ONLINE" for every member of this Proxmox cluster.
+pve_nodes() {
+  [[ -r $PVE_ETC/.members ]] || return 0
+  python3 - "$PVE_ETC/.members" <<'PY'
+import json, sys
+members = json.load(open(sys.argv[1]))
+for name, info in sorted(members.get("nodelist", {}).items()):
+    print(name, info.get("ip", ""), info.get("online", 1))
+PY
+}
+# use_node NODE IP: dest becomes that node: this one locally, another as root
+# over SSH with the options Proxmox itself uses (see tools/pct-cluster.sh).
+node_opts=()
+use_node() {
+  local pinned=$PVE_ETC/nodes/$1/ssh_known_hosts
+  node_opts=()
+  if [[ $1 == "$(hostname -s)" ]]; then dest=local; return; fi
+  dest=root@$2
+  node_opts=(-o EscapeChar=none -o BatchMode=yes -o "HostKeyAlias=$1")
+  [[ ! -f $pinned ]] || node_opts+=(-o "UserKnownHostsFile=$pinned" -o GlobalKnownHostsFile=none)
+}
+dest=''
+if [[ $local_run == true ]]; then dest=local; else dest=$ssh_dest; fi
+if [[ -z $dest && -n $name && ( $action == add || $action == remove ) ]]; then
+  while read -r node ip online; do
+    [[ $node == "$name" ]] || continue
+    if [[ $online == 0 && $keep_agent == false ]]; then
+      die "Node $name is offline in the cluster.$([[ $action != remove ]] || echo ' With --keep-agent it is only unregistered.')"
+    fi
+    use_node "$node" "$ip"
+  done < <(pve_nodes)
+fi
 case $action in
   add) [[ -n $name ]] || die '--name needs a value.'
-       [[ -n $ssh_dest || $local_run == true ]] || die "Say where host $name is: --ssh [USER@]HOST, or --local for this Proxmox host." ;;
+       [[ -n $dest ]] || die "$name is not a node of this cluster. Say where it is: --ssh [USER@]HOST, or --local for this Proxmox host." ;;
   remove) [[ -n $name ]] || die '--remove needs a host name.' ;;
 esac
 read -r -a ssh_opts <<< "${SSH_OPTIONS:-}"
 
 # --- The monitoring CT --------------------------------------------------------------------
-PVE_ETC=${PVE_ETC:-/etc/pve}
 PVE_LXC_DIR=${PVE_LXC_DIR:-$PVE_ETC/lxc}
 export PVE_LXC_DIR
 CT=${MONITORING_CT_ID:-$(pve_tagged_ct monitoring)}
@@ -129,7 +165,7 @@ run_agent() {
     remote=$(printf '%q ' env "${envs[@]}" bash)
     $use_sudo && remote="sudo $remote"
     remote="t=\$(mktemp) && cat > \"\$t\" && $remote \"\$t\" ${args[*]:+$(printf '%q ' "${args[@]}")} </dev/null; s=\$?; rm -f \"\$t\"; exit \$s"
-    output=$(ssh -o ConnectTimeout=15 "${ssh_opts[@]}" "$dest" "$remote" < "$here/host-agent.sh" 2>&1) || status=$?
+    output=$(ssh -o ConnectTimeout=15 "${node_opts[@]}" "${ssh_opts[@]}" "$dest" "$remote" < "$here/host-agent.sh" 2>&1) || status=$?
   fi
   printf '%s\n' "$output" | grep -v '^bind=' | sed 's/^/  | /' >&2
   agent_bind=$(printf '%s\n' "$output" | sed -n 's/^bind=//p' | tail -n 1)
@@ -171,24 +207,18 @@ add_one() {
 
 case $action in
   add)
-    add_one "$name" "$([[ $local_run == true ]] && echo local || echo "$ssh_dest")" "$labels" ;;
+    add_one "$name" "$dest" "$labels" ;;
   pve-nodes)
     [[ -z $address ]] || die '--address applies to one host, not --pve-nodes.'
     [[ -r $PVE_ETC/.members ]] || die "$PVE_ETC/.members is missing: run this on a Proxmox node."
     self=$(hostname -s)
-    mapfile -t nodes < <(python3 - "$PVE_ETC/.members" <<'PY'
-import json, sys
-members = json.load(open(sys.argv[1]))
-for name, info in sorted(members.get("nodelist", {}).items()):
-    print(name, info.get("ip", ""), info.get("online", 1))
-PY
-)
+    mapfile -t nodes < <(pve_nodes)
     (( ${#nodes[@]} )) || nodes=("$self 127.0.0.1 1")
     failed=()
     for line in "${nodes[@]}"; do
       read -r node ip online <<< "$line"
       if [[ $online == 0 ]]; then note "Node $node is offline: skipped."; failed+=("$node"); continue; fi
-      if [[ $node == "$self" ]]; then dest=local; else dest=root@$ip; fi
+      use_node "$node" "$ip"
       add_one "$node" "$dest" "role=pve-node${labels:+,$labels}" || failed+=("$node")
     done
     if (( ${#failed[@]} )); then die "Not done for: ${failed[*]}"; fi
@@ -199,8 +229,8 @@ PY
     else
       ct_installer "HOST_NAME=$name" -- --remove-host
     fi
-    if [[ $keep_agent == false && ( -n $ssh_dest || $local_run == true ) ]]; then
+    if [[ $keep_agent == false && -n $dest ]]; then
       note "== $name: uninstalling node_exporter =="
-      run_agent "$([[ $local_run == true ]] && echo local || echo "$ssh_dest")" -- --uninstall "${dry_args[@]}"
+      run_agent "$dest" -- --uninstall "${dry_args[@]}"
     fi ;;
 esac

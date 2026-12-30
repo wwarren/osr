@@ -3,10 +3,12 @@ set -euo pipefail
 # ==============================================================================
 # tools/manager-ui/install.sh — install the OSR manager UI in the router CT.
 #
-# Run as root INSIDE the router CT, from a copy of this folder (the CT's config
-# repo does not carry it). From a clone of the repo on the Proxmox host:
-#   tar -C tools -czf - manager-ui | pct exec <CT_ID> -- tar -xzf - -C /root
-#   pct exec <CT_ID> -- bash /root/manager-ui/install.sh
+# From a clone of the repo, as root on any Proxmox node:
+#   bash tools/manager-ui/install.sh
+# It finds the router CT (tag osr-router, or ROUTER_CT_ID) in the cluster,
+# copies this folder there over the cluster's root SSH and runs itself in it.
+# It can also be run INSIDE the router CT, from a copy of this folder (the CT's
+# config repo does not carry it).
 #
 # It installs Node.js 26 from nodejs.org into /opt/node (SHA-256 checked
 # against the release's SHASUMS256.txt), copies the UI to /opt/osr-manager-ui,
@@ -30,10 +32,32 @@ UNIT=/etc/systemd/system/osr-manager-ui.service
 MMS_BIN=/usr/local/bin/manage-model-servers
 SET_PORT="$(sed -n 's/^PORT=//p' "${ETC_DIR}/env" 2>/dev/null | tail -n1 || true)"
 SET_PORT="${SET_PORT:-80}"
+CHOSEN_PORT="${UI_PORT:-}"
 UI_PORT="${UI_PORT:-$SET_PORT}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run as root"
+
+if [[ -r ${SRC_DIR}/../cluster-lib.sh ]]; then
+  # shellcheck source=../cluster-lib.sh
+  source "${SRC_DIR}/../cluster-lib.sh"
+  if cluster_present; then
+    trap cluster_cleanup EXIT
+    cluster_env
+    cluster_find_ct ROUTER_CT_ID osr-router 'the router'
+    router=$ROUTER_CT_ID
+    cluster_ct_ready "$router"
+    [[ $(pct status "$router") == 'status: running' ]] || die "router CT ${router} is not running"
+    stage=$(pct exec "$router" -- mktemp -d /root/manager-ui.XXXXXX </dev/null)
+    [[ $stage =~ ^/root/manager-ui\.[A-Za-z0-9]{6}$ ]] || die "unexpected staging path in CT ${router}: ${stage}"
+    trap 'pct exec "$router" -- rm -rf -- "$stage" </dev/null >/dev/null 2>&1 || true; cluster_cleanup' EXIT
+    tar -C "$SRC_DIR" --owner=0 --group=0 --numeric-owner -czf - . | pct exec "$router" -- tar --no-same-owner -xzf - -C "$stage"
+    envs=("NODE_MAJOR=$NODE_MAJOR" "NODE_VERSION=$NODE_VERSION")
+    [[ -z $CHOSEN_PORT ]] || envs+=("UI_PORT=$CHOSEN_PORT")
+    pct exec "$router" -- env "${envs[@]}" bash "$stage/install.sh" "$@" </dev/null
+    exit
+  fi
+fi
 
 if [[ "${1:-}" == --uninstall ]]; then
   systemctl disable --now osr-manager-ui.service 2>/dev/null || true

@@ -26,6 +26,10 @@ bash tools/install-monitoring.sh --dry-run      # then without --dry-run
    (default: the template storage with the most free space). A terminal asks
    before downloading.
 
+`--reconfigure` and `--refresh-targets` need no template. They work from any
+node of the cluster: the CT is found by its tag and the script runs on the node
+that holds it, over the cluster's root SSH. A new CT is created on this node.
+
 A dry run downloads nothing: it names the template it would download.
 `--template-only` finds or downloads the template, prints its reference and
 stops. `FIND_TEMPLATE=false` turns the finder off.
@@ -126,11 +130,14 @@ reconfigure.
 
 The CTs are found by their tags. Anything else, such as the Proxmox nodes
 themselves, a GPU workstation, a NAS or another Linux server, is added with
-[add-host.sh](add-host.sh) (wrapper: `tools/add-monitoring-host.sh`). Run it
-as root on the Proxmox host that holds the monitoring CT:
+`tools/add-monitoring-host.sh`. Run it as root on any node of the cluster: it
+finds the monitoring CT by its tag. (It runs [add-host.sh](add-host.sh), which
+by itself needs the node that holds that CT.) A cluster node needs only its
+name; `--remove` also uninstalls the agent there unless `--keep-agent` is given:
 
 ```bash
 bash tools/add-monitoring-host.sh --pve-nodes                                  # every node of this cluster
+bash tools/add-monitoring-host.sh --name pve2                                  # one node of this cluster
 bash tools/add-monitoring-host.sh --name gpu1 --ssh root@192.0.2.50 --labels role=gpu
 bash tools/add-monitoring-host.sh --name nas --ssh admin@nas.lan --sudo --dry-run
 bash tools/add-monitoring-host.sh --list

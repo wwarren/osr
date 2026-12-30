@@ -223,14 +223,15 @@ the setup inside the CT after fixing package access:
 pct exec <CT_ID> -- bash /app/config-repo/install/setup-metrics.sh install
 ```
 
-To add host temperatures to an existing metrics installation, run this on the
-Proxmox host from an updated OSR checkout. Refresh the dashboard in the CT
+To add host temperatures to an existing metrics installation, run this on any
+Proxmox node from an updated OSR checkout. It finds the router CT and installs
+the exporter on the node that holds it (`CT_ID`, `BRIDGE` and `ROUTER_IP`
+override what it finds). Refresh the dashboard in the CT
 first so its CPU and GPU panels are provisioned:
 
 ```bash
-pct exec <router-ct-id> -- bash /app/config-repo/install/setup-metrics.sh install
-CT_ID=<router-ct-id> BRIDGE=<host-bridge> ROUTER_IP=<router-ct-ip> \
-  bash tools/setup-temperature-exporter.sh
+bash tools/pct-cluster.sh exec <router-ct-id> -- bash /app/config-repo/install/setup-metrics.sh install
+bash tools/setup-temperature-exporter.sh
 ```
 
 This installs and starts `osr-temperature-exporter.service`, copies the scrape
