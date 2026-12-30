@@ -64,7 +64,7 @@ Web UI:   OPENCODE_WEB=true (listen on the CT address; false: loopback only),
           CT's own network, on --reconfigure the range in its firewall).
 Open WebUI: OPENWEBUI=true (false: no chat endpoint, no registration; a
           --reconfigure keeps the recorded choice), OPENWEBUI_PORT (read from
-          the router), TASK_MODEL=fast (router model for Open WebUI titles and
+          the router), TASK_MODEL=small (router model for Open WebUI titles and
           tags; blank leaves the setting alone), OPENCODE_API_PORT=4097,
           OPENCODE_API_PERMISSIONS=allow (what the endpoint answers OpenCode's
           permission requests with, since nobody is there to ask; or reject).
@@ -488,7 +488,7 @@ OPENCODE_API_PERMISSIONS=${OPENCODE_API_PERMISSIONS:-}
 HONCHO_PLUGIN_VERSION=${HONCHO_PLUGIN_VERSION:-}
 OPENWEBUI=${OPENWEBUI:-}
 OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
-TASK_MODEL=${TASK_MODEL-fast}
+TASK_MODEL=${TASK_MODEL-small}
 # Taken out of the environment at once so no child process (pct, ssh) inherits it.
 saved_admin_token=${OPENWEBUI_ADMIN_TOKEN:-}
 unset OPENWEBUI_ADMIN_TOKEN

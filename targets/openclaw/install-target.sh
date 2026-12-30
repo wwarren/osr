@@ -381,6 +381,9 @@ OPENCLAW_MODEL=${OPENCLAW_MODEL:-auto}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-auto}
 OPENCLAW_MAX_TOKENS=${OPENCLAW_MAX_TOKENS:-8192}
 OPENCLAW_SUBAGENT_MODEL=${OPENCLAW_SUBAGENT_MODEL:-subagent}
+# "fast" is what the small tier was called before.
+[[ $OPENCLAW_MODEL != fast ]] || OPENCLAW_MODEL=small
+[[ $OPENCLAW_SUBAGENT_MODEL != fast ]] || OPENCLAW_SUBAGENT_MODEL=small
 subagent_offered=true
 OPENCLAW_VERSION=${OPENCLAW_VERSION:-latest}
 # The Honcho plugin this target installs. OpenClaw asks for consent to what a

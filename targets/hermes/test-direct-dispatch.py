@@ -107,7 +107,7 @@ class Router(Quiet):
         self.requests.append(("GET", self.path, self.headers.get("Authorization")))
         if self.path == "/v1/models":
             self.send_json({"data": [{"id": name} for name in
-                                     ("auto", "fast", "medium", "large", "xlarge",
+                                     ("auto", "small", "medium", "large", "xlarge",
                                       "tool-model", "other-model", *self.extra_models)]})
         else:
             self.send_json(self.inventory)
@@ -171,7 +171,7 @@ class TestDirect(unittest.TestCase):
     def test_inventory_and_direct_auth(self):
         with urlopen(self.base + "/v1/models", timeout=5) as response:
             names = {m["id"] for m in json.load(response)["data"]}
-        self.assertEqual(names, {"auto", "fast", "medium", "large", "xlarge",
+        self.assertEqual(names, {"auto", "small", "medium", "large", "xlarge",
                                  "tool-model", "other-model"})
         response, answer = self.post({"model": "auto", "messages": [{"role": "user", "content": "Do work"}],
                                       "tools": [{"type": "function"}]})
@@ -889,7 +889,7 @@ class TestDirect(unittest.TestCase):
         self.assertEqual((contexts["other-model"], contexts["auto"], contexts["large"]), (64000,) * 3)
         models[1]["served_context_length"] = 131072
         contexts = self.listed_contexts()
-        self.assertEqual((contexts["other-model"], contexts["auto"], contexts["fast"]), (131072,) * 3)
+        self.assertEqual((contexts["other-model"], contexts["auto"], contexts["small"]), (131072,) * 3)
         # A replica that serves less lowers its model's window.
         Router.inventory["models"].append({"server": models[1]["server"], "name": "tool-model",
                                            "tools": True, "is_embedding": False,

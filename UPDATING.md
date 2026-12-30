@@ -41,6 +41,15 @@ settings or rollback changes:
 | Circuit Breaker | `provision-lxc.sh --reconfigure` runs the pinned upstream native installer in upgrade mode, before monitoring rediscovers targets | Upstream installer backs up its database and preserves its app settings; the CT firewall and OSR tags stay in place |
 | hcom | `provision-lxc.sh` per CT | Role, native mode, instructions file and observer webhook read back from the CT |
 
+**The `fast` tier is now `small`.** Updating the router renames it in
+`router.env`, `router.ini` and `litellm_config.yaml` when the update is applied
+(an alias you chose under `[tiers]` stays). Upgrading Honcho, Memora, Mem0,
+Agentic Memora or an agent does the same with its recorded model, and with Open
+WebUI's external task model where that is `fast`. Update the router first: an
+older one does not know `small`. The router still accepts requests for `fast`,
+but no longer lists it, so choose `small` in clients that pick from the model
+list. `manage-model-servers` takes only the new name.
+
 **Clusters.** Everything runs from the node you start it on, which needs
 root SSH to the other nodes, as Proxmox itself uses. The installer sets that up
 ([Cluster SSH](INSTALLATION.md#cluster-ssh)); check or repair it at any time with

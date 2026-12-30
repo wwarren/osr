@@ -121,7 +121,7 @@ class Upstream:
                 raise httpx.ConnectError("refused", request=request)
             return httpx.Response(200, json={"capabilities": caps, **self.show_extra.get(name, {})})
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "fast"}]})
+            return httpx.Response(200, json={"data": [{"id": "small"}]})
         return httpx.Response(404)
 
 
@@ -151,7 +151,7 @@ def user(text, **extra):
 ])
 def test_substrings_inside_other_words_do_not_match(router, prompt):
     need = router.classify_request([user(prompt)])
-    assert need["class"] == "fast" and need["code"] is False
+    assert need["class"] == "small" and need["code"] is False
 
 
 @pytest.mark.parametrize("prompt", [
@@ -180,13 +180,13 @@ def test_whole_word_heavy_keyword_still_promotes(router):
 # --- classification scope ---------------------------------------------------------
 def test_system_prompt_no_longer_pins_the_tier(router):
     messages = [{"role": "system", "content": "Analyze carefully. " * 5}, user("hi")]
-    assert router.classify_request(messages)["class"] == "fast"
+    assert router.classify_request(messages)["class"] == "small"
 
 
 def test_only_the_latest_user_turn_is_judged(router):
     messages = [user("analyze the architecture"), {"role": "assistant", "content": "ok"},
                 user("thanks!")]
-    assert router.classify_request(messages)["class"] == "fast"
+    assert router.classify_request(messages)["class"] == "small"
 
 
 def test_conversation_scope_keeps_old_behaviour(router, monkeypatch):
@@ -203,9 +203,9 @@ def test_an_earlier_image_still_needs_vision(router):
 
 
 def test_litellm_path_uses_the_same_classifier(router):
-    assert router.analyze_complexity("hello") == router.TIER_FAST
+    assert router.analyze_complexity("hello") == router.TIER_SMALL
     assert router.analyze_complexity("please analyze this") == router.TIER_LARGE
-    assert router.analyze_complexity("improve this") == router.TIER_FAST
+    assert router.analyze_complexity("improve this") == router.TIER_SMALL
 
 
 def test_cloud_models_are_explicit_and_use_litellm(monkeypatch):
@@ -249,8 +249,8 @@ def test_litellm_gets_its_own_key_and_never_the_callers(monkeypatch):
     caller = {"Authorization": "Bearer caller", "X-LiteLLM-API-Key": "caller"}
     with TestClient(router.app) as client:
         client.get("/v1/models", headers=caller)
-        client.post("/v1/embeddings", headers=caller, json={"model": "fast", "input": "x"})
-        for model in ("openai/gpt-example", "fast"):
+        client.post("/v1/embeddings", headers=caller, json={"model": "small", "input": "x"})
+        for model in ("openai/gpt-example", "small"):
             client.post("/v1/chat/completions", headers=caller,
                         json={"model": model, "messages": [user("hi")]})
         client.post("/v1/images/generations", headers=caller, json={"model": "openai/gpt-example", "prompt": "x"})
@@ -639,8 +639,8 @@ def test_litellm_read_timeout_follows_configured_kindi(router, monkeypatch):
     monkeypatch.setattr(router, "SERVERS", ["http://10.0.0.51:11434"])
     monkeypatch.setenv("MODEL_SERVERS", "kindi+http://10.0.0.14:8093")
     assert router.litellm_read_timeout() == router.READ_TIMEOUT
-    monkeypatch.setenv("BACKEND_FAST", "http://10.0.0.51:11434,kindi+http://10.0.0.14:8093")
-    assert router.litellm_read_timeout("fast") == router.KINDI_READ_TIMEOUT == 3600
+    monkeypatch.setenv("BACKEND_SMALL", "http://10.0.0.51:11434,kindi+http://10.0.0.14:8093")
+    assert router.litellm_read_timeout("small") == router.KINDI_READ_TIMEOUT == 3600
     assert router.litellm_read_timeout() == router.READ_TIMEOUT
 
 
@@ -668,7 +668,7 @@ def test_litellm_kindi_tier_caps_retries(served, monkeypatch):
 
 def test_litellm_embeddings_keep_normal_timeout_with_kindi_tier(served, monkeypatch):
     router, _, client = served
-    monkeypatch.setenv("BACKEND_FAST", "kindi+http://10.0.0.14:8093")
+    monkeypatch.setenv("BACKEND_SMALL", "kindi+http://10.0.0.14:8093")
     captured = {}
 
     def litellm(request):
@@ -984,7 +984,7 @@ def test_lmstudio_without_token_sends_none(monkeypatch):
 
 
 def test_loaded_model_wins_a_near_tie(router):
-    need = {"class": "fast", "code": False, "vision": False}
+    need = {"class": "small", "code": False, "vision": False}
     cold = router.build_entry(LMS, {"name": "a-8b", "details": {"parameter_size": "8B"}, "loaded": False})
     warm = router.build_entry(LMS, {"name": "b-8b", "details": {"parameter_size": "8B"}, "loaded": True})
     inv = {"models": [cold, warm], "servers": {LMS: {"up": True}}}
@@ -993,7 +993,7 @@ def test_loaded_model_wins_a_near_tie(router):
 
 def test_loaded_only_skips_cold_models(router, monkeypatch):
     monkeypatch.setattr(router, "LMSTUDIO_LOADED_ONLY", True)
-    need = {"class": "fast", "code": False, "vision": False}
+    need = {"class": "small", "code": False, "vision": False}
     cold = router.build_entry(LMS, {"name": "a-8b", "details": {"parameter_size": "8B"}, "loaded": False})
     ollama = router.build_entry(HOST_A, {"name": "c-8b", "details": {"parameter_size": "8B"}})
     inv = {"models": [cold, ollama], "servers": {}}
@@ -1860,7 +1860,7 @@ def test_kindi_stream_timeout_after_first_chunk_marks_it_draining(router):
             response = await router._dispatch_direct(
                 [{"server": kindi, "name": "bonsai2-2b", "kind": "kindi"}],
                 {"stream": True, "messages": [user("hi")]}, {},
-                {"class": "fast", "code": False, "vision": False, "tools": False,
+                {"class": "small", "code": False, "vision": False, "tools": False,
                  "approx_tokens": 1})
             assert response.status_code == 200
             chunks = []
@@ -1894,7 +1894,7 @@ def test_last_fallback_503_does_not_hide_kindi_no_reply(router):
                 [{"server": kindi, "name": "bonsai2-2b", "kind": "kindi"},
                  {"server": other, "name": "other", "kind": "strata"}],
                 {"messages": [user("hi")]}, {},
-                {"class": "fast", "code": False, "vision": False, "tools": False,
+                {"class": "small", "code": False, "vision": False, "tools": False,
                  "approx_tokens": 1})
         finally:
             await router._HTTP["client"].aclose()
@@ -2396,7 +2396,7 @@ def test_tool_request_is_raised_to_tools_min_class(served):
     plain = client.post("/routing/explain", json={"messages": [user("hi")]}).json()
     tooled = client.post("/routing/explain",
                          json={"messages": [user("hi")], "tools": TOOLS}).json()
-    assert plain["request"]["class"] == "fast"
+    assert plain["request"]["class"] == "small"
     assert tooled["request"]["class"] == router.TOOLS_MIN_CLASS == "large"
     assert tooled["request"]["tools"] is True
     assert chat(client, tools=TOOLS).headers["x-router-class"] == "large"
@@ -2418,13 +2418,13 @@ def test_tool_floor_never_lowers_a_class(router):
 def test_blank_tools_min_class_disables_the_floor(served, monkeypatch):
     router, _, client = served
     monkeypatch.setattr(router, "TOOLS_MIN_CLASS", "")
-    assert chat(client, tools=TOOLS).headers["x-router-class"] == "fast"
+    assert chat(client, tools=TOOLS).headers["x-router-class"] == "small"
 
 
 def test_tier_alias_still_pins_the_class_of_a_tool_request(served):
     router, _, client = served
-    response = chat(client, model=router.TIER_FAST, tools=TOOLS)
-    assert response.headers["x-router-class"] == "fast"
+    response = chat(client, model=router.TIER_SMALL, tools=TOOLS)
+    assert response.headers["x-router-class"] == "small"
 
 
 def test_invalid_tools_min_class_is_ignored(monkeypatch, tmp_path):
@@ -2820,7 +2820,7 @@ def test_busy_penalty_zero_turns_load_awareness_off(served, monkeypatch):
 
 # --- spill: a full server's requests go to other classes --------------------------
 def _sized_pool(router, sizes, cold=(), **fields):
-    """One server per model, named by its class: {"fast": 8, ...}."""
+    """One server per model, named by its class: {"small": 8, ...}."""
     hosts = {name: f"http://10.1.0.{n}:11434" for n, name in enumerate(sizes, 1)}
     models = [router.build_entry(hosts[name], dict(
         {"name": name, "details": {"parameter_size": f"{size}B"}, "tools": True,
@@ -2833,7 +2833,7 @@ def _sized_pool(router, sizes, cold=(), **fields):
     return hosts
 
 
-FOUR = {"fast": 8, "medium": 14, "large": 32, "xlarge": 125}
+FOUR = {"small": 8, "medium": 14, "large": 32, "xlarge": 125}
 
 
 def _landed(router, need, times):
@@ -2849,9 +2849,9 @@ def _landed(router, need, times):
 
 
 @pytest.mark.parametrize("wanted, order", [
-    ("fast", ["fast", "medium", "large", "xlarge"]), ("medium", ["medium", "large", "xlarge", "fast"]),
-    ("large", ["large", "xlarge", "medium", "fast"]), ("xlarge", ["xlarge", "large", "medium", "fast"])])
-@pytest.mark.parametrize("cold", [(), ("xlarge", "fast")])
+    ("small", ["small", "medium", "large", "xlarge"]), ("medium", ["medium", "large", "xlarge", "small"]),
+    ("large", ["large", "xlarge", "medium", "small"]), ("xlarge", ["xlarge", "large", "medium", "small"])])
+@pytest.mark.parametrize("cold", [(), ("xlarge", "small")])
 def test_a_busy_class_spills_up_then_down_then_queues_evenly(router, wanted, order, cold):
     _sized_pool(router, FOUR, cold)
     need = dict(_need(router), **{"class": wanted})
@@ -2872,7 +2872,7 @@ def test_slots_are_filled_before_spilling(router):
     hosts = _sized_pool(router, FOUR)
     router.SERVER_SLOTS[hosts["large"]] = 3
     need = dict(_need(router), **{"class": "large"})
-    assert _landed(router, need, 6) == ["large"] * 3 + ["xlarge", "medium", "fast"]
+    assert _landed(router, need, 6) == ["large"] * 3 + ["xlarge", "medium", "small"]
 
 
 def test_a_tier_asked_for_by_name_is_a_minimum(router):
@@ -2880,7 +2880,7 @@ def test_a_tier_asked_for_by_name_is_a_minimum(router):
     assert _landed(router, router.tier_need(_need(router), "large"), 4) == ["large", "xlarge"] * 2
     assert _landed(router, router.tier_need(_need(router), "xlarge"), 3) == ["xlarge"] * 3
     # With no xlarge model at all, what comes closest is the minimum.
-    _sized_pool(router, {"fast": 8, "large": 32, "large2": 27})
+    _sized_pool(router, {"small": 8, "large": 32, "large2": 27})
     assert set(_landed(router, router.tier_need(_need(router), "xlarge"), 4)) == {"large", "large2"}
 
 
@@ -2889,11 +2889,11 @@ def test_spill_passes_over_models_that_cannot_do_the_work(router, monkeypatch):
     long = [user("word " * 4000)]
     need = dict(router.apply_tool_needs(router.classify_request(long), {"messages": long}), **{"class": "large"})
     assert need["context"] > 4096
-    assert _landed(router, need, 3) == ["large", "medium", "fast"]           # the prompt does not fit xlarge
+    assert _landed(router, need, 3) == ["large", "medium", "small"]           # the prompt does not fit xlarge
     agent = _need(router, tools=TOOLS)
     monkeypatch.setattr(router, "TOOLS_SPILL_MIN_CLASS", "medium")
-    assert "fast" not in _landed(router, agent, 6)
-    _sized_pool(router, {"fast": 8, "medium-vl": 14, "large-vl": 32, "xlarge": 125})
+    assert "small" not in _landed(router, agent, 6)
+    _sized_pool(router, {"small": 8, "medium-vl": 14, "large-vl": 32, "xlarge": 125})
     picture = dict(_need(router), vision=True, **{"class": "large"})
     seeing = {e["name"] for e in router.INVENTORY["models"] if e["is_vision"]}
     assert set(_landed(router, picture, 4)) == seeing and len(seeing) == 2
@@ -2923,7 +2923,7 @@ def test_an_agents_task_moves_up_but_never_down(router):
     busy.release()
     assert home()["name"] == "xlarge"                                       # its prompt cache is there now
     held = [router.InFlight(hosts[name], name) for name in ("large", "xlarge")]
-    assert home()["name"] == "xlarge"                                       # medium and fast are free: it waits
+    assert home()["name"] == "xlarge"                                       # medium and small are free: it waits
     assert router.rank_candidates(need)[0]["name"] == "medium"              # a new task does not
     for slot in held:
         slot.release()
@@ -2953,7 +2953,7 @@ def test_placements_spill_and_mark_stopgaps(served):
         return client.post("/routing/place", json=dict(
             {"client": "ct", "id": f"p{n}", "min_context": 32768, "request": request}, **more)).json()["candidates"]
     placed = [place(n)[0] for n in range(4)]
-    assert [p["model"] for p in placed] == ["large", "xlarge", "medium", "fast"]
+    assert [p["model"] for p in placed] == ["large", "xlarge", "medium", "small"]
     assert [p.get("stopgap", False) for p in placed] == [False, False, True, True]
     # A task's own last request, already over, does not push it off its server.
     home = {"server": hosts["large"], "model": "large"}
@@ -2979,7 +2979,7 @@ def test_sub_tasks_use_small_models_once_the_others_are_full(router, monkeypatch
         return names
     assert batch(2) == ["large", "xlarge"]
     slots = [router.InFlight(router.INVENTORY["models"][n]["server"], name) for n, name in ((2, "large"), (3, "xlarge"))]
-    assert {batch(1)[0] for _ in range(4)} <= {"medium", "fast"}
+    assert {batch(1)[0] for _ in range(4)} <= {"medium", "small"}
     monkeypatch.setattr(router, "SUBAGENT_MODELS", ["large", "xlarge"])
     assert batch(1)[0] in ("large", "xlarge")                               # a list is a list
     for slot in slots:
@@ -2993,7 +2993,7 @@ def test_spill_settings_are_read(monkeypatch, tmp_path):
     assert (router.spilling(), router.TOOLS_SPILL_MIN_CLASS) == (False, "medium")
     ini.write_text("[balancing]\ntools_spill_min_class = huge\n")
     router = load_router(monkeypatch, ROUTER_INI=str(ini))
-    assert (router.spilling(), router.TOOLS_SPILL_MIN_CLASS) == (True, "fast")
+    assert (router.spilling(), router.TOOLS_SPILL_MIN_CLASS) == (True, "small")
 
 
 def test_busy_penalty_is_a_setting(monkeypatch, tmp_path):
@@ -3331,10 +3331,10 @@ def test_metrics_count_requests_by_how_they_were_served(served):
     page = client.get("/metrics")
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/plain; version=0.0.4")
     text = page.text
-    served_ok = [_metric(text, "osr_requests_total", **{"class": "fast"}, mode="discovery", model="qwen3:14b",
+    served_ok = [_metric(text, "osr_requests_total", **{"class": "small"}, mode="discovery", model="qwen3:14b",
                          route="chat", server=host, status="200") or 0 for host in (HOST_A, HOST_B)]
     assert sum(served_ok) == 3
-    assert sum(_metric(text, "osr_requests_total", **{"class": "fast"}, mode="discovery", model="qwen3:14b",
+    assert sum(_metric(text, "osr_requests_total", **{"class": "small"}, mode="discovery", model="qwen3:14b",
                        route="chat", server=host, status="500") or 0 for host in (HOST_A, HOST_B)) == 1
     assert _metric(text, "osr_requests_total", **{"class": ""}, mode="", model="", route="chat",
                    server="", status="400") == 1
@@ -3966,7 +3966,7 @@ XL_YAML = """model_list:
     litellm_params:
       model: ollama/deepseek-r1:671b  # the biggest
       api_base: http://10.0.0.2:11434
-  - model_name: fast
+  - model_name: small
     litellm_params:
       model: ollama/qwen3:4b
       api_base: http://10.0.0.2:11434
@@ -4005,7 +4005,7 @@ def xl(served, tmp_path):
 
 def test_parse_tier_models_reads_every_deployment_of_a_tier(router):
     assert router.parse_tier_models(XL_YAML) == {
-        "xlarge": XL_MODELS, "fast": {"qwen3:4b"}}
+        "xlarge": XL_MODELS, "small": {"qwen3:4b"}}
     # Key order inside an item, quotes, comments and ":latest" do not matter;
     # cloud models, router_settings and other sections are not tiers.
     assert router.parse_tier_models(
@@ -4283,7 +4283,7 @@ def test_subagent_pool_rules(served, monkeypatch):
           (HOST_B, "no-tools", 70, True, {"tools": False}))
     names = lambda: {e["name"] for e in router.subagent_pool()}   # noqa: E731
     assert names() == {"mid"}
-    monkeypatch.setattr(router, "TIER_MEMBERS", {"large": {"unsized"}, "fast": {"tiny"}})
+    monkeypatch.setattr(router, "TIER_MEMBERS", {"large": {"unsized"}, "small": {"tiny"}})
     assert names() == {"mid", "unsized"}
     monkeypatch.setattr(router, "SUBAGENT_EXCLUDE", ["mid"])
     assert names() == {"unsized"}
@@ -4349,3 +4349,41 @@ def test_subagent_settings_are_read(monkeypatch, tmp_path):
     router = load_router(monkeypatch, ROUTER_INI=str(ini))
     assert (router.SUBAGENTS_ENABLED, router.SUBAGENT_MODELS, router.SUBAGENT_EXCLUDE, router.SUBAGENT_MIN_PARAMS,
             router.PROTECT_SECONDS) == (False, ["a:1"], ["b", "c"], 7.0, 0.0)
+
+
+# --- the small tier's name before: "fast" ------------------------------------
+
+def test_the_old_name_of_the_small_tier_is_accepted_but_not_listed(monkeypatch):
+    module = load_router(monkeypatch)
+    assert module.TIER_NAMES["fast"] == module.TIER_NAMES["small"] == "small"
+    with TestClient(module.app) as client:
+        listed = [m["id"] for m in client.get("/v1/models").json()["data"]]
+        explained = client.post("/routing/explain", json={"model": "fast", "prompt": "prove it"}).json()
+    assert "small" in listed and "fast" not in listed
+    assert explained["request"]["class"] == "small" and explained["request"]["named_tier"] is True
+
+
+def test_a_config_that_still_says_fast_keeps_working(monkeypatch, tmp_path):
+    ini = tmp_path / "router.ini"
+    ini.write_text("[tiers]\nfast = fast\n[discovery]\nfast_params = 0:5\n"
+                   "[classification]\ntools_min_class = fast\n[balancing]\ntools_spill_min_class = fast\n")
+    monkeypatch.delenv("BACKEND_SMALL", raising=False)
+    module = load_router(monkeypatch, ROUTER_INI=str(ini), BACKEND_FAST=HOST_A)
+    # LiteLLM's config still names the deployment "fast", so that is what it is sent.
+    assert module.TIER_SMALL == "fast" and module.analyze_complexity("hello") == "fast"
+    assert module.TIER_NAMES["small"] == "small"
+    assert module.BANDS["small"] == (0.0, 5.0)
+    assert module.TOOLS_MIN_CLASS == module.TOOLS_SPILL_MIN_CLASS == "small"
+    assert module._tier_env("small") == HOST_A
+    assert module.parse_tier_models("model_list:\n  - model_name: fast\n    litellm_params:\n"
+                                    "      model: ollama/a:1b\n") == {"small": {"a:1b"}}
+    with TestClient(module.app) as client:
+        listed = [m["id"] for m in client.get("/v1/models").json()["data"]]
+    assert "small" in listed and "fast" not in listed
+
+
+def test_a_chosen_alias_under_the_old_key_is_kept(monkeypatch, tmp_path):
+    ini = tmp_path / "router.ini"
+    ini.write_text("[tiers]\nfast = mini\n")
+    module = load_router(monkeypatch, ROUTER_INI=str(ini))
+    assert module.TIER_SMALL == "mini" and module.TIER_NAMES["mini"] == "small"

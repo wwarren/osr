@@ -50,7 +50,7 @@ and empty returns to the default.
 
 | Variable | Default | |
 |---|---|---|
-| `AGENTIC_MEMORA_MODEL` | `fast` | The chat model that compares new facts with the known ones: a router tier or a model name. It must produce JSON (tested during install) and needs a context window of 16384 tokens; tool support is not needed |
+| `AGENTIC_MEMORA_MODEL` | `small` | The chat model that compares new facts with the known ones: a router tier or a model name. It must produce JSON (tested during install) and needs a context window of 16384 tokens; tool support is not needed |
 | `AGENTIC_MEMORA_CLIENT_IPS` | none | Agent CT addresses admitted to the gateway; `auto` adds every agent CT in the cluster. An address alone gives no access: each agent also needs a key |
 | `AGENTIC_MEMORA_WEBUI_ACCESS` | `all` | `keep`: a new Open WebUI connection is admin-only until you grant it there, and an existing one is left as it is |
 | `AGENTIC_MEMORA_SKIP_CHAT_PROBE` | `false` | `true`: do not test the model |

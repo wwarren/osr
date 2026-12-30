@@ -47,7 +47,7 @@ Usage: bash install-target.sh
 Run as root inside an existing Memora CT after targets/memora/provision-lxc.sh
 staged its files. ROUTER_URL is required. Settings, kept between runs when
 unset (set and empty: the default):
-  MEMORA_MODEL                   OSR tier or chat model (default fast)
+  MEMORA_MODEL                   OSR tier or chat model (default small)
   MEMORA_STRUCTURED_OUTPUT_MODE  json_schema (default) or json_object
   MEMORA_SKIP_CHAT_PROBE         true skips the check that the model answers in JSON
   MEMORA_QUERY_THRESHOLD         similarity a memory needs to be found (0.4)
@@ -69,7 +69,9 @@ if [[ -f $etc/settings ]]; then
 fi
 router_url=${ROUTER_URL:-}
 kindi_timeout=${KINDI_READ_TIMEOUT_SECONDS:-3600}
-model=${MEMORA_MODEL:-fast}
+# "fast" is what the small tier was called before.
+[[ ${MEMORA_MODEL:-} != fast ]] || MEMORA_MODEL=small
+model=${MEMORA_MODEL:-small}
 output_mode=${MEMORA_STRUCTURED_OUTPUT_MODE:-json_schema}
 skip_probe=${MEMORA_SKIP_CHAT_PROBE:-false}
 rotate_keys=${MEMORA_ROTATE_KEYS:-false}

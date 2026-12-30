@@ -222,7 +222,7 @@ has 'OPENCODE_API=true'; has 'OPENCODE_API_PORT=4097'; has 'OPENCODE_API_PERMISS
 has '/root/opencode-deploy/openai-proxy.py --perms 0644'; has '/root/opencode-deploy/opencode-api.service --perms 0644'
 has '+ pct pull 284 /etc/opencode-target/api-key'
 has 'integrate-webui.py --webui-url http://127.0.0.1:8080 --opencode-url http://192.0.2.84:4097/v1'
-has '--model-name opencode --task-model fast'
+has '--model-name opencode --task-model small'
 has '+ resolve model server host names inside CT 284 and admit their addresses'
 pass 'the default plan reads the router key, admits the CT network to the web UI, installs the pinned release and offers OpenCode in Open WebUI'
 
@@ -491,7 +491,7 @@ grep -qx 'IN ACCEPT -source 192.0.2.80/32 -p tcp -dport 4097 -log nolog # open-s
 grep -qx 'IN ACCEPT -source 192.0.2.80/32 -p tcp -dport 4097 -log nolog # open-smart-router opencode-api' "$fake/fw-at-guest" ||
   fail 'the router was not admitted to the chat endpoint before the guest step'
 args=$(< "$fake/integrate-args")
-[[ $args == *'--webui-url http://127.0.0.1:8080 --opencode-url http://192.0.2.84:4097/v1 --model-name opencode --task-model fast'* &&
+[[ $args == *'--webui-url http://127.0.0.1:8080 --opencode-url http://192.0.2.84:4097/v1 --model-name opencode --task-model small'* &&
    $args == *'--admin-token-file /root/opencode-integration.Ab12Cd/admin-token --opencode-key-file /root/opencode-integration.Ab12Cd/opencode-api-key'* ]] ||
   fail "integrate-webui arguments: $args"
 [[ $(< "$fake/integrate-admin-token") == "$admin_token" ]] || fail 'the admin token did not reach the router as a file'

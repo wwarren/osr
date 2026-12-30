@@ -47,7 +47,7 @@ Run as root inside an existing Mem0 CT after targets/mem0/provision-lxc.sh
 staged its files. Settings:
   ROUTER_URL             the router's base URL, http://address:port (required)
   MEM0_MODEL             the chat model that picks facts out of messages: a tier
-                         (fast, the default) or a model name. Kept between runs
+                         (small, the default) or a model name. Kept between runs
                          when unset; set and empty returns to the default
   MEM0_SKIP_CHAT_PROBE   true: do not test the model's JSON output
 MEM0_ROTATE_KEYS=true replaces Mem0's internal keys and Open WebUI's key.
@@ -60,7 +60,9 @@ fi
 if [[ -f $etc/settings && -z ${MEM0_MODEL+set} ]]; then
   MEM0_MODEL=$(sed -n 's/^MEM0_MODEL=//p' "$etc/settings" | head -n1)
 fi
-model=${MEM0_MODEL:-fast}
+# "fast" is what the small tier was called before.
+[[ ${MEM0_MODEL:-} != fast ]] || MEM0_MODEL=small
+model=${MEM0_MODEL:-small}
 router_url=${ROUTER_URL:-}
 skip_probe=${MEM0_SKIP_CHAT_PROBE:-false}
 rotate_keys=${MEM0_ROTATE_KEYS:-false}

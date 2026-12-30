@@ -128,7 +128,7 @@ fake_uv "uv $UV_VERSION"; uv_ok || fail 'uv_ok: a bare version'
 fake_uv "uv ${UV_VERSION}0"; if uv_ok; then fail 'uv_ok accepted another version'; fi
 pass 'uv: a file and checksum for each machine, and only the pinned version counts'
 
-printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"fast"}]}' > "$tmp_root/osr.json"
+printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"small"}]}' > "$tmp_root/osr.json"
 printf '{"data":[{"id":"tool-model","owned_by":"strata-a"}]}' > "$tmp_root/strata.json"
 printf '{"strata-down":{"baseUrl":"x","models":[{"id":"kept"}]},"gone":{"baseUrl":"y"}}' > "$tmp_root/prev.json"
 providers=$(providers_json 65536 8192 http://127.0.0.1:8765 "$tmp_root/prev.json" \
@@ -141,7 +141,7 @@ osr = p["osr"]
 assert osr["baseUrl"] == "http://127.0.0.1:8765/v1" and osr["api"] == "openai-completions" and osr["apiKey"] == "no-key"
 assert osr["compat"] == {"maxTokensField": "max_tokens", "supportsDeveloperRole": False,
                          "supportsReasoningEffort": False, "supportsStore": False}
-assert [m["id"] for m in osr["models"]] == ["auto", "fast", "qwen3:32b"]
+assert [m["id"] for m in osr["models"]] == ["auto", "qwen3:32b", "small"]
 assert osr["models"][0] == {"id": "auto", "name": "auto", "input": ["text"], "reasoning": False,
                             "contextWindow": 65536, "maxTokens": 8192}
 assert p["strata-a"]["baseUrl"] == "http://127.0.0.1:8765/t/strata-a/v1"
@@ -171,15 +171,15 @@ cat > "$pi/models.json" <<'JSON'
 JSON
 echo '{"theme": "mine", "defaultProvider": "anthropic", "defaultModel": "x", "enableAnalytics": true}' > "$pi/settings.json"
 echo '{"mcpServers": {"context7": {"url": "https://mcp.context7.com/mcp"}}}' > "$pi/mcp.json"
-printf '{"osr":{"baseUrl":"b","models":[{"id":"fast"}]},"t1":{}}' > "$tmp_root/new.json"
+printf '{"osr":{"baseUrl":"b","models":[{"id":"small"}]},"t1":{}}' > "$tmp_root/new.json"
 printf '{"osr":{},"gone-target":{}}' > "$tmp_root/old.json"
 PT_OT_URL=http://192.0.2.70:8000 PT_HONCHO_MCP=http://192.0.2.85:3000/mcp PT_HONCHO_WORKSPACE=pithagoras-284 \
-  pi_config "$pi" "$tmp_root/new.json" "$tmp_root/old.json" fast || fail 'pi_config'
+  pi_config "$pi" "$tmp_root/new.json" "$tmp_root/old.json" small || fail 'pi_config'
 python3 - "$pi" <<'PY' || fail "merged config: $(cat "$pi"/*.json)"
 import json, os, sys
 models, settings, mcp = (json.load(open(os.path.join(sys.argv[1], n + ".json"))) for n in ("models", "settings", "mcp"))
 assert models["note"] == 1 and sorted(models["providers"]) == ["mine", "osr", "t1"], models
-assert settings == {"theme": "mine", "defaultProvider": "osr", "defaultModel": "fast",
+assert settings == {"theme": "mine", "defaultProvider": "osr", "defaultModel": "small",
                     "enableAnalytics": True, "enableInstallTelemetry": False}, settings
 s = mcp["mcpServers"]
 assert sorted(s) == ["context7", "honcho", "open-terminal"]
@@ -202,7 +202,7 @@ cp "$pi/models.json" "$tmp_root/jsonc.expected"
 msg=$(pi_config "$pi" "$tmp_root/new.json" - auto 2>&1) && fail 'a models.json with comments was rewritten'
 [[ $msg == *'not plain JSON'*'comments'* ]] && cmp -s "$pi/models.json" "$tmp_root/jsonc.expected" ||
   fail "comments: no reason given, or the file changed: $msg"
-provider_has "$tmp_root/new.json" fast || fail provider_has
+provider_has "$tmp_root/new.json" small || fail provider_has
 if provider_has "$tmp_root/new.json" slow; then fail 'provider_has found a missing model'; fi
 pass 'pi config: provider, default model and MCP servers set; the operator'"'"'s own entries kept; no key written; comments refused'
 
@@ -251,9 +251,9 @@ chat_probe_body auto | python3 -c 'import json,sys; b=json.load(sys.stdin); asse
   fail 'the chat probe must offer a tool'
 [[ $(printf '{"error":{"message":"m does not support tools"}}' | error_message) == 'm does not support tools' ]] ||
   fail error_message
-listing='{"models":[{"provider":"x","id":"auto"},{"provider":"osr","id":"fast"}]}'
-portal_offers fast <<< "$listing" || fail portal_offers
-if portal_offers auto <<< "$listing" || portal_offers fast <<< 'oops'; then fail 'portal_offers accepted another provider or no JSON'; fi
+listing='{"models":[{"provider":"x","id":"auto"},{"provider":"osr","id":"small"}]}'
+portal_offers small <<< "$listing" || fail portal_offers
+if portal_offers auto <<< "$listing" || portal_offers small <<< 'oops'; then fail 'portal_offers accepted another provider or no JSON'; fi
 prefs='{"settings":{"provider":"cloud","model":"m"},"defaults":{"provider":"osr","model":"auto"}}'
 [[ $(portal_default defaults <<< "$prefs") == osr/auto && $(portal_default settings <<< "$prefs") == cloud/m ]] || fail portal_default
 pass 'settings, model listing, the tool probe body, error parsing and the portal checks'
@@ -459,14 +459,14 @@ if url.startswith(router):
     if bearer != os.environ.get("FAKE_ROUTER_KEY", ""):
         reply(401, {"error": {"message": "Invalid or missing API key", "code": "invalid_api_key"}})
     if url.endswith("/v1/models"):
-        ids = os.environ.get("FAKE_MODELS", "auto,fast,large,qwen3:32b").split(",")
+        ids = os.environ.get("FAKE_MODELS", "auto,small,large,qwen3:32b").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
 if url.startswith("http://127.0.0.1:8765"):
     if not os.path.exists(os.path.join(state, "direct-active")): refused()
     path = url[len("http://127.0.0.1:8765"):]
     if path == "/healthz": reply(200, {"status": "ok"})
     if path == "/v1/models":
-        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b,subagent").split(",")
+        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,small,qwen3:32b,subagent").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
     if path.startswith("/t/") and path.endswith("/v1/models"):
         name = path.split("/")[2]
@@ -615,7 +615,7 @@ models, settings, mcp = (json.load(open(os.path.join(sys.argv[1], n + ".json")))
 osr = models["providers"]["osr"]
 assert settings["defaultProvider"] == "osr" and settings["defaultModel"] == "auto" and "httpIdleTimeoutMs" not in settings
 assert osr["baseUrl"] == "http://127.0.0.1:8765/v1" and mcp == {"mcpServers": {}}
-assert [m["id"] for m in osr["models"]] == ["auto", "fast", "qwen3:32b", "subagent"]
+assert [m["id"] for m in osr["models"]] == ["auto", "qwen3:32b", "small", "subagent"]
 assert all((m["contextWindow"], m["maxTokens"]) == (65536, 8192) for m in osr["models"])
 PY
 password=$(< "$etc/password")
@@ -663,12 +663,12 @@ pass 'an installation without uv gets it on a rerun, without a build'
 
 # 4. A new pool model, then a rotated router key: applied without a build.
 : > "$log"
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
 [[ $(jq_ "$config" providers.osr.models.gemma4:27b.id) == gemma4:27b ]] || fail 'the new model is not in provider osr'
 old_password=$(< "$etc/password")
 router_key=sk-router-rotated-999999
 push_key
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
 [[ $(kv ROUTER_API_KEY "$etc/router.env") == "$router_key" && $(< "$etc/password") == "$old_password" ]] ||
   fail 'the rotated key was not applied, or the password changed'
 grep -qE '^(git|npm) ' "$log" && fail 'a model change or key rotation built Pithagoras again'
@@ -951,7 +951,7 @@ out=$(guest PITHAGORAS_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-tas
 [[ $(jq_ "$sub" model) == osr/qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
 out=$(guest PITHAGORAS_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
 [[ $(jq_ "$sub" model) == null ]] || fail 'inherit left a sub-task setting'
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b) || fail "a router without the alias: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b) || fail "a router without the alias: $out"
 [[ $out == *"does not offer 'subagent' yet"* && $(jq_ "$sub" model) == null ]] || fail "a missing alias: $out"
 out=$(guest) || fail "after the router update: $out"
 [[ $(jq_ "$sub" model) == osr/subagent ]] || fail 'the alias was not picked up once offered'

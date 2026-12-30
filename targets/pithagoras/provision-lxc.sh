@@ -74,7 +74,7 @@ Web UI:   PITHAGORAS_ACCESS_CIDR (the range admitted to the web UI; default the
           CT's own network, on --reconfigure the range in its firewall).
 Open WebUI: OPENWEBUI=true (false: no chat endpoint, no registration; a
           --reconfigure keeps the recorded choice), OPENWEBUI_PORT (read from
-          the router), TASK_MODEL=fast (router model for Open WebUI titles and
+          the router), TASK_MODEL=small (router model for Open WebUI titles and
           tags; blank leaves the setting alone), PITHAGORAS_API_PORT=4101,
           PITHAGORAS_API_PERMISSIONS=reject (how the endpoint answers when
           Pithagoras asks to confirm something, since nobody is there to ask.
@@ -522,7 +522,7 @@ PITHAGORAS_API_PORT=${PITHAGORAS_API_PORT:-}
 PITHAGORAS_API_PERMISSIONS=${PITHAGORAS_API_PERMISSIONS:-}
 OPENWEBUI=${OPENWEBUI:-}
 OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
-TASK_MODEL=${TASK_MODEL-fast}
+TASK_MODEL=${TASK_MODEL-small}
 # Taken out of the environment at once so no child process (pct, ssh) inherits it.
 saved_admin_token=${OPENWEBUI_ADMIN_TOKEN:-}
 unset OPENWEBUI_ADMIN_TOKEN

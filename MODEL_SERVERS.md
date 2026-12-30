@@ -20,7 +20,7 @@ config lock; `--apply` validates, applies and health-checks
 ```bash
 manage-model-servers list | status | discover | models     # config, live probe, router inventory, tags per host
 manage-model-servers add 10.0.0.55 --tier large --apply      # probed before it is accepted (--no-probe skips)
-manage-model-servers add lmstudio://10.0.0.9:1234 --tier fast   # or --type <kind>
+manage-model-servers add lmstudio://10.0.0.9:1234 --tier small   # or --type <kind>
 manage-model-servers remove 10.0.0.55 --apply                # by address or list number
 manage-model-servers set-tier large 10.0.0.54 10.0.0.55 --apply
 manage-model-servers set-model large qwen3:32b --apply       # every server in the tier

@@ -116,7 +116,7 @@ Commands:
                              needs polystrata://host.
                              Detection sends no API key.
   remove <addr> [addr...]    Remove server(s) by address (or by list number)
-  set-tier <tier> <addr...>  Replace a tier's servers (tier: fast|medium|large|xlarge)
+  set-tier <tier> <addr...>  Replace a tier's servers (tier: small|medium|large|xlarge)
   set-model <tier> <model[,model...]>
                              Set the model(s) for EVERY server in a tier
   set-server-model <tier> <server> <model[,model...]>
@@ -243,13 +243,13 @@ Examples (one or more for every command and option):
 
   Adding and removing servers
     manage-model-servers.sh add 10.0.0.55 --tier large --apply
-    manage-model-servers.sh add ollama7.lan:11434 --tier fast,medium --apply --commit
+    manage-model-servers.sh add ollama7.lan:11434 --tier small,medium --apply --commit
     manage-model-servers.sh add http://10.0.0.56:11434 10.0.0.57 --tier medium
-    manage-model-servers.sh add lmstudio://10.0.0.9 --tier fast --apply
+    manage-model-servers.sh add lmstudio://10.0.0.9 --tier small --apply
     manage-model-servers.sh add 10.0.0.14:8093 --type kindi --tier xlarge --apply
     manage-model-servers.sh add colibri://10.0.0.15 --tier large --apply
     manage-model-servers.sh add polystrata://10.0.0.16 --tier medium --apply
-    manage-model-servers.sh add 10.0.0.60 --no-probe --type ollama --tier fast
+    manage-model-servers.sh add 10.0.0.60 --no-probe --type ollama --tier small
     manage-model-servers.sh add 10.0.0.61 --tier large --dry-run
     manage-model-servers.sh remove 10.0.0.52 --apply
     manage-model-servers.sh remove 3 --yes --apply
@@ -257,9 +257,9 @@ Examples (one or more for every command and option):
 
   Tiers and models
     manage-model-servers.sh set-tier large 10.0.0.54 10.0.0.55 --apply
-    manage-model-servers.sh set-tier fast strata://10.0.0.8 --type strata --apply
+    manage-model-servers.sh set-tier small strata://10.0.0.8 --type strata --apply
     manage-model-servers.sh set-model large qwen3:32b --apply --commit
-    manage-model-servers.sh set-model fast llama3.2:3b --no-probe
+    manage-model-servers.sh set-model small llama3.2:3b --no-probe
     manage-model-servers.sh set-server-model large 10.0.0.54 llama3.3:70b --apply
     manage-model-servers.sh set-server-model medium 192.0.2.14 smtek/Qwen3.8-27B:Q3_K_XL-16gb --apply
     manage-model-servers.sh set-model xlarge llama3.3:70b,qwen3:235b --apply
@@ -762,6 +762,85 @@ ini_get() {
     }' "$1"
 }
 
+# Rename the "fast" tier to "small" in a config repo written before the rename:
+# router.env's keys, router.ini's options and the tier's model_name and
+# fallbacks in litellm_config.yaml. An alias chosen in router.ini is kept. Runs
+# before every commit, apply and change of servers or models; a renamed repo
+# is left alone.
+migrate_small_tier() {
+  local changed
+  $DRY_RUN && return 0
+  changed="$(python3 - "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML" <<'PY'
+import os, re, sys
+
+env, ini, yaml = sys.argv[1:4]
+
+
+def read(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", newline="") as source:
+        return source.read()
+
+
+def save(path, old, new):
+    if new == old:
+        return
+    # In place, so the file keeps its owner and mode.
+    with open(path, "w", encoding="utf-8", newline="") as target:
+        target.write(new)
+    print(os.path.basename(path))
+
+
+text = read(env)
+if text is not None:
+    new = text
+    for old_key, key in (("BACKEND_FAST", "BACKEND_SMALL"), ("MODEL_FAST", "MODEL_SMALL")):
+        if re.search(r"(?m)^%s=" % key, new):
+            new = re.sub(r"(?m)^%s=.*\n?" % old_key, "", new)
+        else:
+            new = re.sub(r"(?m)^%s=" % old_key, key + "=", new)
+    save(env, text, new)
+
+alias = "small"
+text = read(ini)
+if text is not None:
+    out, section = [], ""
+    for line in text.splitlines(keepends=True):
+        header = re.match(r"\s*\[([^]]+)\]", line)
+        if header:
+            section = header.group(1).strip()
+        elif section == "tiers":
+            line = re.sub(r"^fast(\s*[=:])", r"small\1", line)
+            line = re.sub(r"^(small\s*[=:]\s*)fast(\s*)$", r"\1small\2", line)
+            chosen = re.match(r"small\s*[=:]\s*(\S+)", line)
+            alias = chosen.group(1) if chosen else alias
+        elif section == "discovery":
+            line = re.sub(r"^fast_params(\s*[=:])", r"small_params\1", line)
+        elif section in ("classification", "balancing"):
+            line = re.sub(r"(?i)^(tools_(?:spill_)?min_class\s*[=:]\s*)fast(\s*)$", r"\1small\2", line)
+        out.append(line)
+    save(ini, text, "".join(out))
+
+text = read(yaml)
+if text is not None and alias == "small":
+    new = re.sub(r"(?m)^(\s*-\s*model_name:\s*)fast(\s*)$", r"\1small\2", text)
+    out, block = [], ""
+    for line in new.splitlines(keepends=True):
+        key = re.match(r"  (\w+):", line)
+        if key or re.match(r"\S", line):
+            block = key.group(1) if key else ""
+        elif block == "fallbacks":
+            line = re.sub(r"^(\s*-\s*)fast:", r"\1small:", line).replace('"fast"', '"small"')
+        elif block == "model_group_retry_policy":
+            line = re.sub(r"^    fast:", "    small:", line)
+        out.append(line)
+    save(yaml, text, "".join(out))
+PY
+)" || die "Could not rename the fast tier to small in ${REPO_DIR}."
+  [[ -z "$changed" ]] || note "The fast tier is now called small: renamed it in $(paste -sd, - <<< "$changed" | sed 's/,/, /g')."
+}
+
 # Take out of the version-controlled env file the settings older installers
 # wrote there that do nothing, or only repeat another setting:
 #   * LITELLM_HEALTH_URL and MODEL_SERVER_COUNT are read by nothing;
@@ -811,19 +890,21 @@ SETTINGS
 # or an invalid tier silently yields an empty key and corrupts router.env.
 tier_env_key() {
   case "$1" in
-    fast)   echo "BACKEND_FAST" ;;
+    small)  echo "BACKEND_SMALL" ;;
     medium) echo "BACKEND_MEDIUM" ;;
     large)  echo "BACKEND_LARGE" ;;
     xlarge) echo "BACKEND_XLARGE" ;;
-    *) die "unknown tier '$1' (expected fast, medium, large or xlarge)" ;;
+    *) die "unknown tier '$1' (expected small, medium, large or xlarge)" ;;
   esac
 }
 
-# Tier model_name comes from router.ini so custom names are honoured.
+# Tier model_name comes from router.ini so custom names are honoured. The small
+# tier was called "fast" before; migrate_small_tier renames it in the files.
 tier_model_name() {
   local key="$1" val=""
   if [[ -f "$ROUTER_INI" ]]; then
     val="$(awk -v k="$key" '/^\[tiers\]/{f=1;next} /^\[/{f=0} f && $1==k {print $3; exit}' "$ROUTER_INI")"
+    if [[ "$key" == small && -z "$val" ]]; then val="$(ini_get "$ROUTER_INI" tiers fast)"; fi
   fi
   printf '%s' "${val:-${key}}"
 }
@@ -861,6 +942,8 @@ get_servers()  { csv_to_lines "$(env_get MODEL_SERVERS)"; }
 get_tier() {
   local __k
   __k="$(tier_env_key "$1")" || return 1
+  # Not migrated yet (list and --dry-run write nothing): the old key.
+  if [[ "$__k" == BACKEND_SMALL ]] && ! kv_has "$ENV_FILE" "$__k"; then __k=BACKEND_FAST; fi
   csv_to_lines "$(env_get "$__k")"
 }
 
@@ -1025,7 +1108,7 @@ tags_contain() { [[ ",$1," == *",$2,"* ]]; }
 # --- rendering ----------------------------------------------------------------
 tiers_of() {  # which tiers reference this URL
   local url="$1" tier out=""
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     if get_tier "$tier" | contains_line "$url"; then
       out="${out}${out:+,}${tier}"
     fi
@@ -1069,7 +1152,7 @@ cmd_list() {
   echo "Tier assignments (one row per server):"
   printf '  %-7s %-14s %-34s %s\n' "TIER" "ALIAS" "SERVER" "MODEL"
   local tier alias tag url any
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     alias="$(tier_model_name "$tier")"
     any=false
     while IFS= read -r url || [[ -n "$url" ]]; do
@@ -1329,7 +1412,7 @@ regenerate_litellm() {
   tmp="$(mktemp)"
   {
     echo "model_list:"
-    for tier in fast medium large xlarge; do
+    for tier in small medium large xlarge; do
       name="$(tier_model_name "$tier")"
       tier_tag="${TIER_MODEL_OVERRIDE[$tier]:-}"
       [[ -n "$tier_tag" ]] || tier_tag="$(current_tier_tag "$name")"
@@ -1553,7 +1636,7 @@ cmd_remove() {
     env_set MODEL_SERVER_SLOTS "$(slots_without "${to_remove[@]}" | lines_to_csv)"
   fi
 
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     key="$(tier_env_key "$tier")" || exit 1
     kept="$(get_tier "$tier" | grep -vxF -f <(printf '%s\n' "${to_remove[@]}") | lines_to_csv || true)"
     if [[ "$kept" != "$(get_tier "$tier" | lines_to_csv)" ]]; then
@@ -1837,8 +1920,8 @@ cmd_models() {
     END { if (prev != "") printf "  %-30s %s\n", prev, hosts }'
   rm -f "$tmp"
   echo
-  echo "Set one for a tier with:  $0 set-model <fast|medium|large|xlarge> <model>"
-  echo "Add one more to a tier:   $0 add-model <fast|medium|large|xlarge> <model> [server...]"
+  echo "Set one for a tier with:  $0 set-model <small|medium|large|xlarge> <model>"
+  echo "Add one more to a tier:   $0 add-model <small|medium|large|xlarge> <model> [server...]"
 }
 
 cmd_set_model() {
@@ -2319,7 +2402,7 @@ try:
     for option in ("xlarge", "large", "medium"):
         if cp.has_option("thresholds", option):
             int(cp.get("thresholds", option))
-    for option in ("fast_params", "medium_params", "large_params", "xlarge_params"):
+    for option in ("small_params", "medium_params", "large_params", "xlarge_params"):
         if cp.has_option("discovery", option):
             low, high = cp.get("discovery", option).split(":", 1)
             if float(low) > float(high):
@@ -2331,9 +2414,9 @@ try:
             err(rel, "[%s] %s must not be negative" % (section, option))
     if cp.has_option("balancing", "spill"):
         cp.getboolean("balancing", "spill")
-    if cp.get("balancing", "tools_spill_min_class", fallback="fast").strip().lower() \
-            not in ("", "fast", "medium", "large", "xlarge"):
-        err(rel, "[balancing] tools_spill_min_class must be fast, medium, large or xlarge")
+    if cp.get("balancing", "tools_spill_min_class", fallback="small").strip().lower() \
+            not in ("", "small", "medium", "large", "xlarge"):
+        err(rel, "[balancing] tools_spill_min_class must be small, medium, large or xlarge")
 except (configparser.Error, ValueError) as exc:
     err(rel, str(exc))
 
@@ -2707,6 +2790,7 @@ cmd_apply() {
   # preserve the executable bit, and we invoke it via `bash` anyway.
   [[ -f "$APPLY_SCRIPT" ]] || die "apply script not found: ${APPLY_SCRIPT}"
   migrate_secrets
+  migrate_small_tier
   tidy_env
   sync_kindi_timeouts
 
@@ -3391,6 +3475,7 @@ cmd_commit() {
     return 0
   }
   migrate_secrets
+  migrate_small_tier
   tidy_env
   git -C "$REPO_DIR" add -A
   if git -C "$REPO_DIR" diff --cached --quiet; then
@@ -3674,6 +3759,10 @@ ensure_config_or_forward
 if command_writes "$COMMAND" && ! $DRY_RUN && ! lock_inherited; then
   acquire_config_lock
 fi
+case "$COMMAND" in
+  add|remove|set-tier|set-model|set-server-model|add-model|remove-model|set-keepalive|set-cloud-models)
+    migrate_small_tier ;;
+esac
 $DRY_RUN && note "(dry run — no files will be written)"
 
 case "$COMMAND" in

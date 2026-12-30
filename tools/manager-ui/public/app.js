@@ -9,7 +9,7 @@ const el = (tag, props = {}, ...kids) => {
   return node;
 };
 
-const TIERS = ['fast', 'medium', 'large', 'xlarge'];
+const TIERS = ['small', 'medium', 'large', 'xlarge'];
 const KINDS = ['auto', 'ollama', 'lmstudio', 'strata', 'basalt', 'maya', 'xolotl', 'avalon', 'kindi', 'colibri', 'polystrata', 'magnitude', 'trashcanai'];
 const FLAG_LABELS = { apply: 'Apply after the change', commit: 'Commit & push', noProbe: 'Skip probe (--no-probe)',
   dryRun: 'Dry run', all: 'Restart every service (--all)' };
@@ -80,7 +80,7 @@ function select(name) {
     flags.append(el('label', {}, el('input', { type: 'checkbox', id: 'off' }), current.clearable));
   }
   for (const f of current.flags) {
-    if (f === 'tier') flags.append(field('Also assign to tiers (comma list)', input('opt-tier', 'large or fast,medium')));
+    if (f === 'tier') flags.append(field('Also assign to tiers (comma list)', input('opt-tier', 'large or small,medium')));
     else if (f === 'type') flags.append(field('Server kind (--type)', select_('opt-type', KINDS)));
     else if (f === 'channel') flags.append(field('Channel (--channel)', input('opt-channel')));
     else if (f === 'username') flags.append(field('Username (--username)', input('opt-username')));

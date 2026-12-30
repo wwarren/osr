@@ -49,7 +49,7 @@ OPENWEBUI_ADMIN_TOKEN is asked for without echo unless it is set.
 Settings (a reconfigure keeps the CT's when they are unset; set and empty
 returns to the default):
   MEM0_MODEL            the chat model that picks facts out of messages: a router
-                        tier (fast, the default) or a model name. It needs a
+                        tier (small, the default) or a model name. It needs a
                         context window of 32768 tokens; no tool support
   MEM0_CLIENT_IPS       agent CT addresses admitted to the gateway. "auto" adds
                         every agent CT in the cluster. Each agent also needs a
@@ -145,7 +145,7 @@ if [[ $mode == create ]]; then
   pve_section 'Mem0 settings'
   if [[ -z ${MEM0_MODEL+set} ]] && pve_asks; then
     pve_note 'A chat model picks the facts out of what is remembered. A tier follows the router; a model name stays fixed.'
-    pve_ask MEM0_MODEL 'Chat model or tier' fast valid_model 'Use a tier (fast, balanced ...) or a model name as the router lists it.'
+    pve_ask MEM0_MODEL 'Chat model or tier' small valid_model 'Use a tier (small, medium ...) or a model name as the router lists it.'
   fi
   if [[ -z $clients_given ]] && pve_asks; then
     pve_note 'Agents reach Mem0 only when their CT address is admitted here and they have a key.'
@@ -207,7 +207,7 @@ for file in "${guest_files[@]/#/$here/}" "$here/integrate-webui.py" "$here/../pv
 done
 
 # --- Plan -----------------------------------------------------------------------
-model_label=${MEM0_MODEL:-fast}
+model_label=${MEM0_MODEL:-small}
 [[ $mode == create || -n ${MEM0_MODEL+set} ]] || model_label='kept from the CT'
 access_label=${MEM0_WEBUI_ACCESS:-the recorded choice}
 [[ $access_label != keep ]] || access_label=$([[ $mode == create ]] && echo 'admin-only until you grant it in Open WebUI' || echo 'left as it is set in Open WebUI')

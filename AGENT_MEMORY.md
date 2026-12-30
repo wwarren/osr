@@ -67,7 +67,7 @@ bash targets/mem0/provision-lxc.sh
 ```
 
 You need an Open WebUI admin API key, and for the four memory targets a chat
-model that meets the needs above. The default model, the `fast` tier, is
+model that meets the needs above. The default model, the `small` tier, is
 resolved to a suitable model at install and on every reconfigure.
 
 ## Open WebUI

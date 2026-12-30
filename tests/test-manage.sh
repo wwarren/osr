@@ -407,19 +407,57 @@ assert_ok "and leaves the file" kv_has "$ENV_FILE" MODEL_SERVER_COUNT
 DRY_RUN=false
 reset_repo
 
+describe migrate_small_tier
+# A config repo from before the "fast" tier was renamed to "small".
+old_fast_repo() {
+  reset_repo
+  sed -i 's/^BACKEND_SMALL=/BACKEND_FAST=/; s/^MODEL_SMALL=/MODEL_FAST=/' "$ENV_FILE"
+  sed -i 's/model_name: small/model_name: fast/; s/"small"/"fast"/g' "$LITELLM_YAML"
+  printf '    - fast: ["medium"]\n  model_group_retry_policy:\n    fast:\n      TimeoutErrorRetries: 3\n' >> "$LITELLM_YAML"
+  printf '%s\n' '# a fast comment' '[tiers]' 'fast = fast' 'medium = medium' '[classification]' 'tools_min_class = fast' \
+    '[discovery]' 'fast_params = 0:7' '[balancing]' 'tools_spill_min_class = fast' '[model_sizes]' 'trash-fast = 1.5B' > "$ROUTER_INI"
+}
+old_fast_repo
+assert_eq "an unmigrated tier is still read" "http://10.0.0.51:11434" "$(get_tier small)"
+assert_eq "with its alias" "fast" "$(tier_model_name small)"
+DRY_RUN=true; _before="$(cat "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML")"
+migrate_small_tier >/dev/null 2>&1
+assert_eq "a dry run changes nothing" "$_before" "$(cat "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML")"
+DRY_RUN=false
+out="$(migrate_small_tier 2>&1)"
+assert_contains "says what it renamed" "router.env, router.ini, litellm_config.yaml" "$out"
+assert_eq "the servers move to the new key" "http://10.0.0.51:11434" "$(kv_get "$ENV_FILE" BACKEND_SMALL)"
+assert_eq "and the model" "qwen2.5-coder:7b" "$(kv_get "$ENV_FILE" MODEL_SMALL)"
+assert_fail "the old key is gone" kv_has "$ENV_FILE" BACKEND_FAST
+assert_eq "router.ini's options" $'# a fast comment\n[tiers]\nsmall = small\nmedium = medium\n[classification]\ntools_min_class = small\n[discovery]\nsmall_params = 0:7\n[balancing]\ntools_spill_min_class = small\n[model_sizes]\ntrash-fast = 1.5B' "$(cat "$ROUTER_INI")"
+assert_fail "nothing in litellm_config.yaml says fast" grep -q fast "$LITELLM_YAML"
+assert_file_contains "the fallbacks follow" '- small: ["medium"]' "$LITELLM_YAML"
+assert_file_contains "and the retry policy" '    small:' "$LITELLM_YAML"
+assert_eq "the tier keeps its model" "qwen2.5-coder:7b" "$(current_pair_tag small http://10.0.0.51:11434)"
+assert_ok "the result is valid" validate_config
+_before="$(cat "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML")"
+assert_eq "a second run is silent" "" "$(migrate_small_tier 2>&1)"
+assert_eq "and changes nothing" "$_before" "$(cat "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML")"
+old_fast_repo
+sed -i 's/^fast = fast/fast = mini/' "$ROUTER_INI"; sed -i 's/model_name: fast/model_name: mini/' "$LITELLM_YAML"
+migrate_small_tier >/dev/null 2>&1
+assert_eq "a chosen alias is kept" "mini" "$(tier_model_name small)"
+assert_file_contains "in litellm_config.yaml too" "model_name: mini" "$LITELLM_YAML"
+reset_repo
+
 describe tier_env_key
-assert_eq "fast"   "BACKEND_FAST"   "$(tier_env_key fast)"
+assert_eq "small"  "BACKEND_SMALL"   "$(tier_env_key small)"
 assert_eq "medium" "BACKEND_MEDIUM" "$(tier_env_key medium)"
 assert_eq "large"  "BACKEND_LARGE"  "$(tier_env_key large)"
 assert_eq "xlarge" "BACKEND_XLARGE" "$(tier_env_key xlarge)"
 assert_fail "rejects an unknown tier" bash -c "source '$FUNCS'; tier_env_key turbo"
-assert_not_contains "no longer Qwen-specific" "QWEN" "$(tier_env_key fast)"
+assert_not_contains "no longer Qwen-specific" "QWEN" "$(tier_env_key small)"
 
 describe tier_model_name
 reset_repo
-assert_eq "reads from router.ini" "fast" "$(tier_model_name fast)"
-printf '[tiers]\nfast = custom-fast\n' > "$ROUTER_INI"
-assert_eq "honours a custom alias" "custom-fast" "$(tier_model_name fast)"
+assert_eq "reads from router.ini" "small" "$(tier_model_name small)"
+printf '[tiers]\nsmall = custom-small\n' > "$ROUTER_INI"
+assert_eq "honours a custom alias" "custom-small" "$(tier_model_name small)"
 rm -f "$ROUTER_INI"
 assert_eq "falls back when ini is missing" "large" "$(tier_model_name large)"
 reset_repo
@@ -456,7 +494,7 @@ assert_eq "no servers configured yields nothing" "0" "$(get_servers | grep -c . 
 reset_repo
 
 describe get_tier
-assert_eq "fast tier"        "1" "$(get_tier fast | grep -c .)"
+assert_eq "small tier"       "1" "$(get_tier small | grep -c .)"
 assert_eq "large tier (two)" "2" "$(get_tier large | grep -c .)"
 assert_fail "an unknown tier is rejected" get_tier turbo
 
@@ -468,7 +506,7 @@ assert_ok   "matches a final line without newline" \
 
 describe tiers_of
 reset_repo
-assert_eq "server in one tier"   "fast"        "$(tiers_of http://10.0.0.51:11434)"
+assert_eq "server in one tier"   "small"        "$(tiers_of http://10.0.0.51:11434)"
 assert_eq "server in two tiers"  "medium,large" "$(tiers_of http://10.0.0.52:11434)"
 assert_eq "unassigned server"    "—"           "$(tiers_of http://10.0.0.99:11434)"
 
@@ -483,7 +521,7 @@ assert_eq "unknown pair is empty" "" "$(current_pair_tag large http://10.0.0.99:
 
 describe current_tier_tag
 assert_eq "first tag for the tier" "qwen3:32b" "$(current_tier_tag large)"
-assert_eq "fast tier"              "qwen2.5-coder:7b" "$(current_tier_tag fast)"
+assert_eq "small tier"              "qwen2.5-coder:7b" "$(current_tier_tag small)"
 assert_eq "unknown alias is empty" ""          "$(current_tier_tag nope)"
 
 describe current_tier_tags
@@ -967,27 +1005,27 @@ cat >> "$LITELLM_YAML" <<'EOF'
 litellm_settings:
   drop_params: true
 EOF
-sed -i 's/    - xlarge: \["large", "medium", "fast"\]/    - qwen-heavy: ["qwen-fast"]/' "$LITELLM_YAML"
+sed -i 's/    - xlarge: \["large", "medium", "small"\]/    - qwen-heavy: ["qwen-fast"]/' "$LITELLM_YAML"
 regenerate_litellm >/dev/null 2>&1
 assert_file_contains "keeps other router_settings keys" "  num_retries: 2" "$LITELLM_YAML"
 assert_file_contains "keeps later sections"             "litellm_settings:" "$LITELLM_YAML"
 assert_fail "drops fallbacks to tiers that no longer exist" grep -q "qwen-heavy" "$LITELLM_YAML"
-assert_file_contains "regenerates fallbacks for current tiers" '- fast: ["medium", "large", "xlarge"]' "$LITELLM_YAML"
+assert_file_contains "regenerates fallbacks for current tiers" '- small: ["medium", "large", "xlarge"]' "$LITELLM_YAML"
 assert_eq "exactly one fallbacks key" "1" "$(grep -c '^  fallbacks:' "$LITELLM_YAML")"
 assert_ok "the result is valid for LiteLLM" validate_config
 reset_repo
 
 # An LM Studio server gets LiteLLM's lm_studio provider and its /v1 base.
 env_set MODEL_SERVERS "http://10.0.0.51:11434,lmstudio+http://10.0.0.9:1234"
-env_set BACKEND_FAST "lmstudio+http://10.0.0.9:1234"
+env_set BACKEND_SMALL "lmstudio+http://10.0.0.9:1234"
 env_set OLLAMA_KEEP_ALIVE "2h"
-TIER_MODEL_OVERRIDE[fast]="qwen/qwen3-8b"
+TIER_MODEL_OVERRIDE[small]="qwen/qwen3-8b"
 regenerate_litellm >/dev/null 2>&1
 TIER_MODEL_OVERRIDE=()
 assert_file_contains "lm_studio provider"  "model: lm_studio/qwen/qwen3-8b" "$LITELLM_YAML"
 assert_file_contains "OpenAI /v1 base"     "api_base: http://10.0.0.9:1234/v1" "$LITELLM_YAML"
 assert_eq "keep_alive only on Ollama deployments" "4" "$(grep -c 'keep_alive: 2h' "$LITELLM_YAML")"
-assert_eq "reads back its own tag" "qwen/qwen3-8b" "$(current_pair_tag fast lmstudio+http://10.0.0.9:1234)"
+assert_eq "reads back its own tag" "qwen/qwen3-8b" "$(current_pair_tag small lmstudio+http://10.0.0.9:1234)"
 assert_not_contains "no api_key without a token" "api_key" "$(cat "$LITELLM_YAML")"
 env_set LMSTUDIO_API_TOKEN "tok"
 regenerate_litellm >/dev/null 2>&1
@@ -1067,8 +1105,8 @@ assert_fail "Avalon key never enters YAML" grep -q 'avalon-key' "$LITELLM_YAML"
 reset_repo
 
 env_set MODEL_SERVERS "kindi+http://10.0.0.14:8093"
-env_set BACKEND_FAST "kindi+http://10.0.0.14:8093"
-TIER_MODEL_OVERRIDE[fast]="bonsai2-2b"
+env_set BACKEND_SMALL "kindi+http://10.0.0.14:8093"
+TIER_MODEL_OVERRIDE[small]="bonsai2-2b"
 env_set KINDI_API_KEY "kindi-key"
 printf '  num_retries: 1\n' >> "$LITELLM_YAML"
 cat >> "$LITELLM_YAML" <<'YAML'
@@ -1107,7 +1145,7 @@ assert_eq "regenerating keeps one retry policy" "1" "$(grep -c '^  model_group_r
 sed -i '/^  model_group_retry_policy:$/a\    no-such-tier:\n      TimeoutErrorRetries: 0' "$LITELLM_YAML"
 assert_fail "a retry policy for a tier without deployments is refused" validate_config
 env_set MODEL_SERVERS "http://10.0.0.51:11434"
-env_set BACKEND_FAST "http://10.0.0.51:11434"
+env_set BACKEND_SMALL "http://10.0.0.51:11434"
 regenerate_litellm >/dev/null 2>&1
 assert_file_contains "removing Kindi keeps the other tier policy" "      RateLimitErrorRetries: 4" "$LITELLM_YAML"
 assert_file_contains "and the flow-style one" "    large: {TimeoutErrorRetries: 3}" "$LITELLM_YAML"
@@ -1117,22 +1155,22 @@ assert_file_contains "the hand-set router retries are untouched" "  num_retries:
 reset_repo
 
 describe litellm_fallbacks
-out="$(printf 'fast a@1\nmedium b@2\nlarge b@2\nxlarge c@3\n' | litellm_fallbacks)"
-assert_contains "nearest tier first"             '- fast: ["medium", "large", "xlarge"]' "$out"
-assert_contains "identical deployments skipped"  '- medium: ["fast", "xlarge"]' "$out"
+out="$(printf 'small a@1\nmedium b@2\nlarge b@2\nxlarge c@3\n' | litellm_fallbacks)"
+assert_contains "nearest tier first"             '- small: ["medium", "large", "xlarge"]' "$out"
+assert_contains "identical deployments skipped"  '- medium: ["small", "xlarge"]' "$out"
 assert_not_contains "never falls back to itself" '"medium", "medium"' "$out"
 assert_eq "no tiers -> no block" "" "$(printf '' | litellm_fallbacks)"
-assert_eq "one tier -> no block" "" "$(printf 'fast a@1\n' | litellm_fallbacks)"
-out="$(printf 'fast a@http://o:11434\nmedium b@kindi+http://k:8093\nlarge c@http://o:11434\n' | litellm_fallbacks)"
-assert_not_contains "a non-Kindi tier never falls back into Kindi" '- fast: ["medium"' "$out"
-assert_contains "Kindi can fall back to another tier" '- medium: ["fast", "large"]' "$out"
-out="$(printf 'fast a@kindi+http://k:8093
+assert_eq "one tier -> no block" "" "$(printf 'small a@1\n' | litellm_fallbacks)"
+out="$(printf 'small a@http://o:11434\nmedium b@kindi+http://k:8093\nlarge c@http://o:11434\n' | litellm_fallbacks)"
+assert_not_contains "a non-Kindi tier never falls back into Kindi" '- small: ["medium"' "$out"
+assert_contains "Kindi can fall back to another tier" '- medium: ["small", "large"]' "$out"
+out="$(printf 'small a@kindi+http://k:8093
 medium b@http://o:11434,c@kindi+http://k:8093
 large d@kindi+http://j:8093
 ' | litellm_fallbacks)"
-assert_contains "a Kindi tier falls back only to tiers without its Kindi server" '- fast: ["large"]' "$out"
+assert_contains "a Kindi tier falls back only to tiers without its Kindi server" '- small: ["large"]' "$out"
 assert_contains "including a tier on another Kindi server" '- medium: ["large"]' "$out"
-assert_contains "which falls back to both" '- large: ["medium", "fast"]' "$out"
+assert_contains "which falls back to both" '- large: ["medium", "small"]' "$out"
 
 describe kindi_budget_note
 reset_repo
@@ -1160,12 +1198,12 @@ kindi_timeout_at() { ROUTER_INI=$1 kindi_timeout_seconds; }
 assert_fail "a bad value fails" kindi_timeout_at "$WORK/kindi.ini"
 
 describe litellm_retry_policy
-out="$(printf 'fast a@http://h:11434\nmedium b@kindi+http://k:8093,c@http://h:11434\nlarge d@kindi+http://k:8093\n' | litellm_retry_policy)"
+out="$(printf 'small a@http://h:11434\nmedium b@kindi+http://k:8093,c@http://h:11434\nlarge d@kindi+http://k:8093\n' | litellm_retry_policy)"
 assert_contains "a tier with Kindi gets a policy"   "    medium:" "$out"
 assert_contains "a tier of Kindi alone too"          "    large:" "$out"
-assert_not_contains "a tier without Kindi keeps num_retries" "    fast:" "$out"
+assert_not_contains "a tier without Kindi keeps num_retries" "    small:" "$out"
 assert_contains "no retry after a timeout"           "      TimeoutErrorRetries: 0" "$out"
-assert_eq "no Kindi -> no block" "" "$(printf 'fast a@http://h:11434\n' | litellm_retry_policy)"
+assert_eq "no Kindi -> no block" "" "$(printf 'small a@http://h:11434\n' | litellm_retry_policy)"
 
 describe confirm
 ASSUME_YES=true
@@ -1270,7 +1308,7 @@ reset_repo; NO_PROBE=true
 cmd_set_server_model large http://10.0.0.53:11434 solo:7b >/dev/null 2>&1
 assert_file_contains "sets the chosen host"       "ollama/solo:7b"   "$LITELLM_YAML"
 assert_file_contains "leaves the other host alone" "ollama/qwen3:32b" "$LITELLM_YAML"
-assert_fail "rejects a host outside the tier" cmd_set_server_model fast http://10.0.0.53:11434 x:1b
+assert_fail "rejects a host outside the tier" cmd_set_server_model small http://10.0.0.53:11434 x:1b
 assert_fail "rejects an unconfigured host"    cmd_set_server_model large 10.9.9.9 x:1b
 assert_fail "rejects an ollama/ prefix"       cmd_set_server_model large http://10.0.0.53:11434 ollama/x
 reset_repo
@@ -1323,7 +1361,7 @@ reset_repo
 assert_eq "every server of the tier" "http://10.0.0.52:11434 http://10.0.0.53:11434" \
   "$(tier_servers_arg large | paste -sd' ' -)"
 assert_eq "the ones named, by address or number" "http://10.0.0.53:11434" "$(tier_servers_arg large 3)"
-assert_fail "a server outside the tier" tier_servers_arg fast 10.0.0.53
+assert_fail "a server outside the tier" tier_servers_arg small 10.0.0.53
 
 describe cmd_add_model
 reset_repo; NO_PROBE=false
@@ -1344,7 +1382,7 @@ assert_contains "a model already there changes nothing" "Nothing to do" "$out"
 assert_fail "a named host without the model is refused" cmd_add_model large big:70b 10.0.0.53
 assert_fail "no host of the tier has it"                cmd_add_model large nowhere:1b
 assert_fail "one model at a time"                        cmd_add_model large a:1b,b:2b
-assert_fail "a host outside the tier"                    cmd_add_model fast big:70b 10.0.0.52
+assert_fail "a host outside the tier"                    cmd_add_model small big:70b 10.0.0.52
 assert_fail "an unknown tier"                            cmd_add_model turbo big:70b
 assert_fail "no model"                                   cmd_add_model large
 NO_PROBE=true; PAIR_MODEL_OVERRIDE=()
@@ -1727,7 +1765,7 @@ out="$(validate_config)"; rc=$?
 assert_ne "broken YAML fails" "0" "$rc"
 assert_contains "and says why" "not valid YAML" "$out"
 reset_repo
-sed -i 's/- large: \["medium", "fast"\]/- large: ["ghost"]/' "$LITELLM_YAML"
+sed -i 's/- large: \["medium", "small"\]/- large: ["ghost"]/' "$LITELLM_YAML"
 assert_contains "fallback to an unknown tier fails" "'ghost'" "$(validate_config)"
 reset_repo
 printf 'not a key value line\n' >> "$ENV_FILE"

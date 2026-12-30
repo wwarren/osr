@@ -15,7 +15,7 @@ plan() { env "${common[@]}" "$@" bash "$provision" --dry-run 2>&1; }
 describe memora_dry_run
 out=$(plan MEMORA_CLIENT_IPS='192.0.2.82 192.0.2.83')
 assert_contains "a valid setup gets a plan" 'Would create Memora CT 289 at 192.0.2.89' "$out"
-assert_contains "with a tier as its chat model" 'Chat model                 fast' "$out"
+assert_contains "with a tier as its chat model" 'Chat model                 small' "$out"
 assert_contains "or the one named" 'Chat model                 qwen3:8b' "$(plan MEMORA_MODEL=qwen3:8b)"
 assert_contains "the CT embeds by itself" "Qwen3-Embedding-0.6B on the CT's CPU" "$out"
 assert_contains "every Open WebUI user gets the tools" 'all users, each with a memory of their own' "$out"
@@ -127,7 +127,7 @@ assert_contains "the CT is unprivileged" '--unprivileged 1' "$(calls)"
 assert_contains "and tagged" '--tags ai;ai-tools;osr-target;memora' "$(calls)"
 assert_contains "the firewall drops the rest" 'policy_in: DROP' "$(cat "$FAKE/fw-at-start")"
 assert_contains "before the CT first starts" '# osr-memora-client' "$(cat "$FAKE/fw-at-start")"
-assert_contains "the guest gets the settings" 'MEMORA_QUERY_THRESHOLD=0.5 MEMORA_MODEL=fast' "$(calls)"
+assert_contains "the guest gets the settings" 'MEMORA_QUERY_THRESHOLD=0.5 MEMORA_MODEL=small' "$(calls)"
 assert_contains "the router's address" 'ROUTER_URL=http://192.0.2.80:8000 KINDI_READ_TIMEOUT_SECONDS=3600' "$(calls)"
 assert_not_contains "no key is on a command line" secret-1 "$(calls)"
 assert_not_contains "nor in the output" secret "$out"
@@ -180,7 +180,7 @@ mv "$tmp/live.saved" "$live"
 # At a terminal the agents already in the cluster are offered at the end.
 rm -f "$live"
 printf 'net0: name=eth0,ip=192.0.2.82/24\ntags: osr-target;hermes\n' > "$nodes/pve1/lxc/210.conf"
-run PVE_NODES_DIR="$nodes" OSR_LOCAL_NODE=pve1 MEMORA_CLIENT_IPS=192.0.2.82 MEMORA_MODEL=fast PVE_INTERACTIVE=true PVE_CONFIRM=false --
+run PVE_NODES_DIR="$nodes" OSR_LOCAL_NODE=pve1 MEMORA_CLIENT_IPS=192.0.2.82 MEMORA_MODEL=small PVE_INTERACTIVE=true PVE_CONFIRM=false --
 assert_eq "an install without an answer still succeeds" 0 "$rc"
 assert_contains "a new CT offers the agents in the cluster" 'Agents for Memora CT 289' "$out"
 assert_contains "and says when they were not connected" 'not every agent was connected' "$out"
@@ -207,7 +207,7 @@ assert_contains "and rules of others" 'dport 22' "$(cat "$live")"
 assert_contains "the recorded access is reused" '--access=all' "$(calls)"
 assert_not_contains "unset settings are not forwarded" MEMORA_QUERY_THRESHOLD= "$(calls)"
 run MEMORA_CLIENT_IPS= MEMORA_MODEL= -- --reconfigure
-assert_contains "an empty model returns to the tier" MEMORA_MODEL=fast "$(calls)"
+assert_contains "an empty model returns to the tier" MEMORA_MODEL=small "$(calls)"
 assert_not_contains "an empty list withdraws the agents" osr-memora-client "$(cat "$live")"
 run -- --reconfigure --rotate-keys
 assert_contains "keys are rotated in the guest" MEMORA_ROTATE_KEYS=true "$(calls)"

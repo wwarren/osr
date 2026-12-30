@@ -235,7 +235,8 @@ pve_ask_model() {
         pve_note 'auto is recommended: OSR picks from the models it serves, so a renamed or removed model'
         pve_note 'does not stop the agent. A model name pins that one model.'
     fi
-    if [[ $recorded =~ ^(auto|fast|medium|large|xlarge)$ ]]; then
+    [[ $recorded != fast ]] || recorded=small   # the tier's name before
+    if [[ $recorded =~ ^(auto|small|medium|large|xlarge)$ ]]; then
         default=$recorded
     elif [[ -n $recorded ]] && pve_asks; then
         pve_note "This CT is pinned to $recorded: type that name to keep it, or press Enter for $default."

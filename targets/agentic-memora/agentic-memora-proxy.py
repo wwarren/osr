@@ -118,7 +118,7 @@ def wait_for_model(dispatcher, model, wait=None, poll=MODEL_POLL_SECONDS, sleep=
             names = dispatcher.usable_names()
             raise ValueError(
                 f"the router does not list {model!r} (waited {wait} s): the model is gone or its host is down. "
-                "Start that host, or set AGENTIC_MEMORA_MODEL to a tier such as fast, or to a model Memora can use now: "
+                "Start that host, or set AGENTIC_MEMORA_MODEL to a tier such as small, or to a model Memora can use now: "
                 + (", ".join(names[:8]) or "none is listed"))
         if not noted:
             print(f"Agentic Memora proxy: the router does not list {model!r} yet; asking it to poll its servers again "

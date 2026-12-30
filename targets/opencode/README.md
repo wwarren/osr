@@ -141,7 +141,7 @@ Open WebUI's is unset or points at an agent.
 | `OPENWEBUI` | `true` (`--reconfigure`: the recorded choice; off for a CT made before the endpoint existed) | Run the chat endpoint and register it in Open WebUI as `opencode` |
 | `OPENCODE_API_PORT` | `4097` | Chat endpoint port, admitted from the router's address only |
 | `OPENCODE_API_PERMISSIONS` | `allow` | What the endpoint answers OpenCode's permission requests with: `allow` (once) or `reject` |
-| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model for its titles and tags (blank leaves the setting alone) |
+| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `small` | Open WebUI's port; the router model for its titles and tags (blank leaves the setting alone) |
 | `HONCHO_URL`, `HONCHO_CT_ID` | Offered when a CT tagged `honcho` is on this host | Honcho memory; `HONCHO_API_KEY_FILE` for a key issued by hand; `HONCHO_PLUGIN_VERSION` (`0.3.1`) |
 | `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | Offered when a CT tagged `open-terminal` is on this host | Open Terminal workspace; `OPEN_TERMINAL_KEY_FILE` for a key issued by hand |
 | `EGRESS` | `restricted` | See [Network](#network) |

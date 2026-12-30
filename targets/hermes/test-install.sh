@@ -297,7 +297,7 @@ if url.startswith(router):
     if auth != os.environ.get("FAKE_ROUTER_KEY", ""):
         reply(401, {"error": {"message": "Invalid or missing API key", "code": "invalid_api_key"}})
     if url.endswith("/v1/models"):
-        ids = os.environ.get("FAKE_MODELS", "auto,fast,large,qwen3:32b").split(",")
+        ids = os.environ.get("FAKE_MODELS", "auto,small,large,qwen3:32b").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
     if url.endswith("/v1/chat/completions"):
         with open(os.path.join(state, "probe.json"), "w") as f: f.write(data or "")

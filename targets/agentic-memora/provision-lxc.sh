@@ -50,7 +50,7 @@ OPENWEBUI_ADMIN_TOKEN is asked for without echo unless it is set.
 Settings (a reconfigure keeps the CT's when they are unset; set and empty
 returns to the default):
   AGENTIC_MEMORA_MODEL            the chat model that compares new facts with the
-                                  known ones: a router tier (fast, the default)
+                                  known ones: a router tier (small, the default)
                                   or a model name. It needs a context window of
                                   16384 tokens; no tool support
   AGENTIC_MEMORA_CLIENT_IPS       agent CT addresses admitted to the gateway.
@@ -150,7 +150,7 @@ if [[ $mode == create ]]; then
   pve_section 'Agentic Memora settings'
   if [[ -z ${AGENTIC_MEMORA_MODEL+set} ]] && pve_asks; then
     pve_note 'A chat model compares new facts with the known ones, and merges or replaces them. A tier follows the router; a model name stays fixed.'
-    pve_ask AGENTIC_MEMORA_MODEL 'Chat model or tier' fast valid_model 'Use a tier (fast, balanced ...) or a model name as the router lists it.'
+    pve_ask AGENTIC_MEMORA_MODEL 'Chat model or tier' small valid_model 'Use a tier (small, medium ...) or a model name as the router lists it.'
   fi
   if [[ -z $clients_given ]] && pve_asks; then
     pve_note 'Agents reach Agentic Memora only when their CT address is admitted here and they have a key.'
@@ -213,7 +213,7 @@ for file in "${guest_files[@]/#/$here/}" "$here/integrate-webui.py" "$here/../pv
 done
 
 # --- Plan -----------------------------------------------------------------------
-model_label=${AGENTIC_MEMORA_MODEL:-fast}
+model_label=${AGENTIC_MEMORA_MODEL:-small}
 [[ $mode == create || -n ${AGENTIC_MEMORA_MODEL+set} ]] || model_label='kept from the CT'
 access_label=${AGENTIC_MEMORA_WEBUI_ACCESS:-the recorded choice}
 [[ $access_label != keep ]] || access_label=$([[ $mode == create ]] && echo 'admin-only until you grant it in Open WebUI' || echo 'left as it is set in Open WebUI')

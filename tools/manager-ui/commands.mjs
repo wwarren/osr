@@ -3,7 +3,7 @@
 // command name, positional arguments and a few named options, and buildArgv()
 // turns them into an argv array (no shell is ever involved).
 
-export const TIERS = ['fast', 'medium', 'large', 'xlarge'];
+export const TIERS = ['small', 'medium', 'large', 'xlarge'];
 export const KINDS = ['ollama', 'lmstudio', 'strata', 'basalt', 'maya', 'xolotl',
   'avalon', 'kindi', 'colibri', 'polystrata', 'magnitude', 'trashcanai'];
 export const TOKEN_KINDS = KINDS.filter((k) => k !== 'ollama');

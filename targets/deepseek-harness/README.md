@@ -95,7 +95,7 @@ is ever deleted.
 | `OPENWEBUI` | `true` for a new CT; a reconfigure keeps the recorded choice (`false` for a CT made before the endpoint) | Run the chat endpoint and register it in Open WebUI; needs `OPENWEBUI_ADMIN_TOKEN` unattended |
 | `DSH_API_PORT` | `3081` | Chat endpoint port, other than `DSH_PORT`; admitted from the router only |
 | `DSH_API_PERMISSIONS` | `allow` | What the endpoint answers DeepSeek's permission requests with (`allow` once, or `reject`) |
-| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model Open WebUI uses for titles and tags (blank leaves that setting alone) |
+| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `small` | Open WebUI's port; the router model Open WebUI uses for titles and tags (blank leaves that setting alone) |
 | `CORES`, `MEMORY_MB`, `ROOTFS_GB` | 2, 4096, 32 | Each release takes ~860 MB in `/opt/deepseek-harness/releases/`; an upgrade briefly holds two |
 
 The main installer accepts `DEEPSEEK_HARNESS_*` equivalents (`_MODEL`,

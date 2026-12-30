@@ -121,7 +121,7 @@ assert_fail "the pushed keys are removed" test -e "$deploy/router-api-key"
 assert_ok "Open WebUI's client is per-user" grep -q '"per_user": true' "$ROOT/etc/clients.json"
 assert_eq "server and gateway share a key" "$(grep '^AGENTIC_MEMORA_SERVER_KEY=' "$ROOT/etc/server.env")" \
   "$(grep '^AGENTIC_MEMORA_SERVER_KEY=' "$ROOT/etc/gateway.env")"
-assert_file_contains "Memora asks for the tier" 'AGENTIC_MEMORA_CHAT_MODEL=fast' "$ROOT/etc/server.env"
+assert_file_contains "Memora asks for the tier" 'AGENTIC_MEMORA_CHAT_MODEL=small' "$ROOT/etc/server.env"
 assert_file_contains "which the proxy resolves" 'RESOLVED_MODEL=chat-model' "$ROOT/etc/proxy.settings"
 assert_file_contains "the chat client outlasts the proxy" 'AGENTIC_MEMORA_CHAT_TIMEOUT=7200' "$ROOT/etc/server.env"
 assert_file_contains "and the gateway outlasts both" 'AGENTIC_MEMORA_GATEWAY_UPSTREAM_TIMEOUT=7320' "$ROOT/etc/gateway.env"
@@ -147,7 +147,7 @@ run AGENTIC_MEMORA_MODEL=qwen3:8b
 assert_file_contains "a model can be named" 'AGENTIC_MEMORA_CHAT_MODEL=qwen3:8b' "$ROOT/etc/server.env"
 run; assert_contains "and is kept" 'nothing to do' "$out"
 run AGENTIC_MEMORA_MODEL=
-assert_file_contains "until it is set empty" 'AGENTIC_MEMORA_CHAT_MODEL=fast' "$ROOT/etc/server.env"
+assert_file_contains "until it is set empty" 'AGENTIC_MEMORA_CHAT_MODEL=small' "$ROOT/etc/server.env"
 
 describe refused_before_any_change
 before=$(state)

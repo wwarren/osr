@@ -207,7 +207,7 @@ key on a non-loopback address the router logs a warning.
 * **Discovery** polls each host every `refresh_seconds` through its own API
   (§15) and swaps in a new inventory atomically. A host whose connection fails
   during dispatch is marked down until its next good poll.
-* **Classifier**: size class (fast/medium/large/xlarge), code, image, tools.
+* **Classifier**: size class (small/medium/large/xlarge), code, image, tools.
   Only the newest user message is judged (`[classification] scope =
   last_user`), so a system prompt cannot pin a conversation to one tier;
   images are looked for in every message. A request offering tools
@@ -331,7 +331,7 @@ true`); a tool request whose candidates all lack tools gets `no-tool-model`
 | Signal | Effect |
 |---|---|
 | **Size-band fit** | Class → band `0:9`, `9:20`, `20:70`, `70:999` B (ceilings exclusive). In band scores 1.0, outside decays by `band_falloff`; if nothing is in band, candidates are ordered by distance to it |
-| **Extremes within class** | Large requests bias larger, fast requests smaller |
+| **Extremes within class** | Large requests bias larger, small requests smaller |
 | **Code** | `+code_match` for code→code model; `−code_match × offtask_penalty` for a code model on prose |
 | **Vision** | `+vision_match` for image→vision model; `−vision_match` otherwise; small penalty for a vision model on text |
 | **Residency** | `+loaded_bonus` for models reported loaded (LM Studio, Strata-style); `lmstudio_loaded_only` excludes cold LM Studio models |
@@ -1114,7 +1114,7 @@ follow Hermes; the Control UI port is open to the LAN when enabled.
 13 CT: PostgreSQL with pgvector, the Honcho API (8000) and deriver from a
 pinned upstream release, and its Streamable HTTP MCP server (3000) on a
 checksum-pinned Bun. Its chat model is a router tier or model
-(`HONCHO_MODEL=fast`), reached through a local copy of the Hermes dispatcher
+(`HONCHO_MODEL=small`), reached through a local copy of the Hermes dispatcher
 (`honcho-proxy`, 127.0.0.1:8765) that picks a model reporting tools and enough
 context and probes tool calls and JSON-schema output before anything changes.
 Embeddings stay in the CT: `honcho-embedding.service` runs the llama.cpp

@@ -48,7 +48,9 @@ if [[ -f $etc/settings.env ]]; then
 fi
 
 ref=${HONCHO_REF:-v3.9.0}
-model=${HONCHO_MODEL:-fast}
+# "fast" is what the small tier was called before.
+[[ ${HONCHO_MODEL:-} != fast ]] || HONCHO_MODEL=small
+model=${HONCHO_MODEL:-small}
 router_url=${ROUTER_URL:-}
 # Honcho's embeddings come from this CT: llama.cpp's llama-server on the CPU
 # with Qwen3-Embedding-0.6B (Q8_0, 1024 dimensions), on loopback only.

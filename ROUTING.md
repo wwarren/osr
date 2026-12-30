@@ -1,7 +1,7 @@
 # How routing works
 
 The router polls configured hosts every 60 s, classifies the newest user
-message as `fast`, `medium`, `large` or `xlarge`, and scores each host/model
+message as `small`, `medium`, `large` or `xlarge`, and scores each host/model
 pair by size, code or vision fit, tool support and residency. An equally good
 server that is less busy is used first, and a server with no free slot is
 passed over for a free one of another class
@@ -61,10 +61,10 @@ is full, the request goes to one with a free slot, in this order:
 
 | Asked for | Then |
 |---|---|
-| `fast` | `medium`, `large`, `xlarge` |
-| `medium` | `large`, `xlarge`, `fast` |
-| `large` (every agent request, by `tools_min_class`) | `xlarge`, `medium`, `fast` |
-| `xlarge` | `large`, `medium`, `fast` |
+| `small` | `medium`, `large`, `xlarge` |
+| `medium` | `large`, `xlarge`, `small` |
+| `large` (every agent request, by `tools_min_class`) | `xlarge`, `medium`, `small` |
+| `xlarge` | `large`, `medium`, `small` |
 
 Only when every server is full does a request queue, and then where the fewest
 are waiting. While servers have free slots nothing changes: the best fit wins.

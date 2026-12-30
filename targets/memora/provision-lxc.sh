@@ -78,7 +78,7 @@ OPENWEBUI_ADMIN_TOKEN is asked for without echo unless it is set.
 
 Settings (a reconfigure keeps the CT's when they are unset; set and empty
 returns to the default):
-  MEMORA_MODEL           OSR tier (default fast) or chat model that extracts the
+  MEMORA_MODEL           OSR tier (default small) or chat model that extracts the
                          facts. It needs 16384 tokens of context or more
   MEMORA_STRUCTURED_OUTPUT_MODE
                          json_schema (default), or json_object for a model
@@ -142,7 +142,7 @@ PVE_ETC=${PVE_ETC:-/etc/pve}
 [[ $PVE_ETC == / ]] || PVE_ETC=${PVE_ETC%/}
 # Forwarded only when set here: a plain --reconfigure keeps the CT's values.
 kept_env=()
-[[ -z ${MEMORA_MODEL+set} || -n $MEMORA_MODEL ]] || MEMORA_MODEL=fast
+[[ -z ${MEMORA_MODEL+set} || -n $MEMORA_MODEL ]] || MEMORA_MODEL=small
 for name in MEMORA_STRUCTURED_OUTPUT_MODE MEMORA_SKIP_CHAT_PROBE MEMORA_QUERY_THRESHOLD MEMORA_UPDATE_THRESHOLD; do
   [[ -z ${!name+set} ]] || kept_env+=("$name=${!name}")
 done
@@ -208,17 +208,18 @@ fi
 # The tier (or model) that extracts facts; the proxy in the CT picks from what the
 # router serves, again at every upgrade or reconfigure.
 if [[ -z ${MEMORA_MODEL:-} && ( $mode == create || -n $model_recorded ) ]]; then
-  model_offer=${model_recorded:-fast} pinned=false
-  [[ $model_offer =~ ^(auto|fast|medium|large|xlarge)$ ]] || pinned=true
+  [[ $model_recorded != fast ]] || model_recorded=small   # the tier's name before
+  model_offer=${model_recorded:-small} pinned=false
+  [[ $model_offer =~ ^(auto|small|medium|large|xlarge)$ ]] || pinned=true
   if pve_asks; then
     pve_note 'A tier is recommended: a usable model is picked from what the router serves, again at'
     pve_note 'every upgrade. A model name pins that one model.'
     if $pinned; then
-      pve_note "This CT is pinned to $model_recorded: type that name to keep it, or press Enter for fast."
-      model_offer=fast
+      pve_note "This CT is pinned to $model_recorded: type that name to keep it, or press Enter for small."
+      model_offer=small
     fi
   elif $pinned; then
-    printf 'Note: Memora is pinned to the model %s. A tier is recommended: set MEMORA_MODEL=fast with --reconfigure.\n' "$model_recorded" >&2
+    printf 'Note: Memora is pinned to the model %s. A tier is recommended: set MEMORA_MODEL=small with --reconfigure.\n' "$model_recorded" >&2
   fi
   pve_ask MEMORA_MODEL 'Chat model that extracts the facts (a tier or a model name)' "$model_offer" valid_model
 fi
@@ -280,7 +281,7 @@ if [[ $mode == create ]]; then
 else
   pve_row 'Memora CT' "$CT_ID at ${IP_CIDR:-<existing address>}"
 fi
-pve_row 'Chat model' "$(kept MEMORA_MODEL fast)"
+pve_row 'Chat model' "$(kept MEMORA_MODEL small)"
 pve_row 'Embeddings' "Qwen3-Embedding-0.6B on the CT's CPU"
 pve_row 'Agents admitted (8095)' "${MEMORA_CLIENT_IPS:-none}"
 pve_row 'Open WebUI access' "$access_label"

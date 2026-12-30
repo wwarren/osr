@@ -118,7 +118,7 @@ class IntegrationTests(unittest.TestCase):
                           "OPENAI_API_KEYS": ["router-key"],
                           "OPENAI_API_CONFIGS": {"0": {"enable": True, "prefix_id": ""}}}
         Handler.tasks = copy.deepcopy(TASKS)
-        Handler.models = ["auto", "fast", "large", "pithagoras"]
+        Handler.models = ["auto", "small", "large", "pithagoras"]
         Handler.endpoint_key = "pithagoras-secret"
         Handler.endpoint_models = ["pithagoras", "pithagoras/default", "pithagoras/main"]
         Handler.endpoint_missing = False
@@ -241,39 +241,44 @@ class IntegrationTests(unittest.TestCase):
     def test_the_system_model_of_0_14_is_set(self):
         Handler.system_model = True
         Handler.tasks = {"SYSTEM_MODEL": "", "SYSTEM_MODEL_EXTERNAL": "", "ENABLE_TITLE_GENERATION": True}
-        self.invoke("--task-model", "fast")
-        self.assertEqual(Handler.tasks, {"SYSTEM_MODEL": "", "SYSTEM_MODEL_EXTERNAL": "fast",
+        self.invoke("--task-model", "small")
+        self.assertEqual(Handler.tasks, {"SYSTEM_MODEL": "", "SYSTEM_MODEL_EXTERNAL": "small",
                                          "ENABLE_TITLE_GENERATION": True})
 
     def test_task_model_is_set_when_unset(self):
-        self.invoke("--task-model", "fast")
-        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "fast")
+        self.invoke("--task-model", "small")
+        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "small")
         # Every other field is sent back unchanged (the form requires them all).
         self.assertEqual({k: v for k, v in Handler.tasks.items() if k != "TASK_MODEL_EXTERNAL"},
                          {k: v for k, v in TASKS.items() if k != "TASK_MODEL_EXTERNAL"})
 
     def test_task_model_choice_is_kept_unless_it_is_the_agent(self):
         Handler.tasks["TASK_MODEL_EXTERNAL"] = "large"
-        self.invoke("--task-model", "fast")
+        self.invoke("--task-model", "small")
         self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "large")
         self.assertEqual(Handler.task_updates, 0)
         Handler.tasks["TASK_MODEL_EXTERNAL"] = "pithagoras/default"
-        self.invoke("--task-model", "fast")
-        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "fast")
+        self.invoke("--task-model", "small")
+        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "small")
         Handler.tasks["TASK_MODEL_EXTERNAL"] = "pithagoras"
-        self.invoke("--task-model", "fast")
-        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "fast")
+        self.invoke("--task-model", "small")
+        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "small")
+
+    def test_the_small_tiers_old_name_is_replaced(self):
+        Handler.tasks["TASK_MODEL_EXTERNAL"] = "fast"
+        self.invoke("--task-model", "small")
+        self.assertEqual(Handler.tasks["TASK_MODEL_EXTERNAL"], "small")
 
     def test_task_model_problems_warn_but_keep_the_connection(self):
-        Handler.models = ["auto", "pithagoras"]          # "fast" is not listed
+        Handler.models = ["auto", "pithagoras"]          # "small" is not listed
         with patch("builtins.print") as printed:
-            self.invoke("--task-model", "fast")
+            self.invoke("--task-model", "small")
         self.assertEqual(Handler.task_updates, 0)
         self.assertIn("WARNING", " ".join(str(c) for c in printed.call_args_list))
-        Handler.models = ["fast", "pithagoras"]
+        Handler.models = ["small", "pithagoras"]
         Handler.task_update_status = 422
         with patch("builtins.print") as printed:
-            self.invoke("--task-model", "fast")
+            self.invoke("--task-model", "small")
         self.assertIn("could not set the task model", " ".join(str(c) for c in printed.call_args_list))
         self.assertEqual(len(Handler.config["OPENAI_API_BASE_URLS"]), 2)
 

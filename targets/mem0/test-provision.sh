@@ -16,7 +16,7 @@ describe mem0_dry_run
 out=$(plan MEM0_CLIENT_IPS='192.0.2.82 192.0.2.83')
 assert_contains "a valid setup gets a plan" 'Would create Mem0 CT 289 at 192.0.2.89' "$out"
 assert_contains "the CT embeds by itself" "Qwen3-Embedding-0.6B on the CT's CPU" "$out"
-assert_contains "the chat model is a tier" 'Chat model                 fast' "$out"
+assert_contains "the chat model is a tier" 'Chat model                 small' "$out"
 assert_contains "or the named one" 'qwen3:8b' "$(plan MEM0_MODEL=qwen3:8b)"
 assert_contains "every Open WebUI user gets the tools" 'all users, each with a memory of their own' "$out"
 assert_contains "or admins only when asked" 'admin-only until you grant it' "$(plan MEM0_WEBUI_ACCESS=keep)"
@@ -146,11 +146,11 @@ printf 'net0: name=eth0,ip=192.0.2.83/24\ntags: osr-target;openclaw\n' > "$nodes
 admitted='Agents admitted (8888)    '
 assert_contains "auto admits every agent CT in the cluster" "$admitted 192.0.2.82 192.0.2.83" "$(plan PVE_NODES_DIR="$nodes" MEM0_CLIENT_IPS=auto)"
 out=$(plan PVE_NODES_DIR="$nodes" PVE_INTERACTIVE=true PVE_CONFIRM=false <<< $'\n\n\n')
-assert_contains "a person is asked for the model" 'Chat model or tier [fast]' "$out"
+assert_contains "a person is asked for the model" 'Chat model or tier [small]' "$out"
 assert_contains "and offered the agents, from every node" '[192.0.2.82 192.0.2.83]' "$out"
 assert_contains "Enter admits them" "$admitted 192.0.2.82 192.0.2.83" "$out"
 assert_contains "an unattended run admits none by itself" "$admitted none" "$(plan PVE_NODES_DIR="$nodes" NONINTERACTIVE=true)"
-run PVE_NODES_DIR="$nodes" OSR_LOCAL_NODE=pve1 MEM0_MODEL=fast MEM0_CLIENT_IPS=192.0.2.82 PVE_INTERACTIVE=true PVE_CONFIRM=false --
+run PVE_NODES_DIR="$nodes" OSR_LOCAL_NODE=pve1 MEM0_MODEL=small MEM0_CLIENT_IPS=192.0.2.82 PVE_INTERACTIVE=true PVE_CONFIRM=false --
 assert_eq "an install without an answer still succeeds" 0 "$rc"
 assert_contains "a new CT offers the agents in the cluster" 'Agents for Mem0 CT 289' "$out"
 assert_contains "and says when they were not connected" 'not every agent was connected' "$out"

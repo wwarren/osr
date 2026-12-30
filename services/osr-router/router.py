@@ -187,7 +187,7 @@ _DEFAULTS = {
                               "entire codebase", "whole repository",
                               "research report", "literature review"]),
     },
-    "tiers": {"fast": "fast", "medium": "medium", "large": "large",
+    "tiers": {"small": "small", "medium": "medium", "large": "large",
               "xlarge": "xlarge"},
     "classification": {
         # What the keyword and length heuristics look at:
@@ -264,7 +264,7 @@ _DEFAULTS = {
         # request may use the whole context_length.
         "lmstudio_unified_kv": "false",
         # Parameter-count bands (in billions) each request class prefers.
-        "fast_params": "0:9",
+        "small_params": "0:9",
         "medium_params": "9:20",
         "large_params": "20:70",
         "xlarge_params": "70:999",
@@ -312,7 +312,7 @@ _DEFAULTS = {
         # another model (a bigger class first, then a smaller) before queueing.
         "spill": "true",
         # The smallest class a request with tools may spill down to.
-        "tools_spill_min_class": "fast",
+        "tools_spill_min_class": "small",
         # How long a conversation prefers the server and model that answered
         # it last, among equally good candidates. 0 turns it off.
         "sticky_seconds": "1800",
@@ -421,12 +421,32 @@ ROUTER_INI = os.getenv(
 )
 
 
+# The small tier's name before it was renamed. Clients, dispatchers and config
+# files may still use it: it is accepted everywhere, but never listed.
+LEGACY_SMALL = "fast"
+
+
 def _load_config(path: str) -> configparser.ConfigParser:
     cp = configparser.ConfigParser()
     cp.read_dict(_DEFAULTS)
     if os.path.exists(path):
         cp.read(path)
+        _read_fast_tier(cp, path)
     return cp
+
+
+def _read_fast_tier(cp: configparser.ConfigParser, path: str) -> None:
+    """Take the small tier's settings from a router.ini that still calls it
+    "fast", its name before. manage-model-servers renames them on its next
+    apply; until then they keep working."""
+    own = configparser.ConfigParser()
+    own.read(path)
+    for section, old, new in (("tiers", "fast", "small"), ("discovery", "fast_params", "small_params")):
+        if own.has_option(section, old) and not own.has_option(section, new):
+            cp.set(section, new, own.get(section, old))
+    for section, option in (("classification", "tools_min_class"), ("balancing", "tools_spill_min_class")):
+        if cp.get(section, option).strip().lower() == LEGACY_SMALL:
+            cp.set(section, option, "small")
 
 
 def _json_list(cp: configparser.ConfigParser, section: str, option: str) -> list:
@@ -504,12 +524,15 @@ XLARGE_KEYWORDS = _json_list(_cfg, "keywords", "xlarge")
 CODE_RE = keyword_pattern(CODE_KEYWORDS)
 LARGE_RE = keyword_pattern(LARGE_KEYWORDS)
 XLARGE_RE = keyword_pattern(XLARGE_KEYWORDS)
-TIER_FAST = _cfg.get("tiers", "fast")
+TIER_SMALL = _cfg.get("tiers", "small")
 TIER_MEDIUM = _cfg.get("tiers", "medium")
 TIER_LARGE = _cfg.get("tiers", "large")
 TIER_XLARGE = _cfg.get("tiers", "xlarge")
-TIER_NAMES = {TIER_FAST: "fast", TIER_MEDIUM: "medium", TIER_LARGE: "large",
+TIER_NAMES = {TIER_SMALL: "small", TIER_MEDIUM: "medium", TIER_LARGE: "large",
               TIER_XLARGE: "xlarge"}
+TIER_NAMES.setdefault(LEGACY_SMALL, "small")
+if TIER_SMALL == LEGACY_SMALL:      # router.ini and litellm_config.yaml not renamed yet
+    TIER_NAMES.setdefault("small", "small")
 
 # Cloud models are explicit choices. They are never mixed into local discovery
 # or automatic routing, which could otherwise incur API charges unexpectedly.
@@ -710,7 +733,7 @@ def _model_sizes(cp: configparser.ConfigParser) -> dict:
 
 MODEL_SIZES = _model_sizes(_cfg)
 BANDS = {
-    "fast": _band(_cfg, "fast_params"),
+    "small": _band(_cfg, "small_params"),
     "medium": _band(_cfg, "medium_params"),
     "large": _band(_cfg, "large_params"),
     "xlarge": _band(_cfg, "xlarge_params"),
@@ -824,17 +847,17 @@ def backend_headers(server: str) -> dict:
 
 CLASSIFY_SCOPE = _cfg.get("classification", "scope").strip().lower()
 VISION_STRICT = _cfg.getboolean("classification", "vision_strict")
-CLASS_ORDER = ("fast", "medium", "large", "xlarge")
+CLASS_ORDER = ("small", "medium", "large", "xlarge")
 TOOLS_MIN_CLASS = _cfg.get("classification", "tools_min_class").strip().lower()
 if TOOLS_MIN_CLASS and TOOLS_MIN_CLASS not in CLASS_ORDER:
     log.warning("ignoring [classification] tools_min_class = %r (use one of %s, "
                 "or blank)", TOOLS_MIN_CLASS, ", ".join(CLASS_ORDER))
     TOOLS_MIN_CLASS = ""
-TOOLS_SPILL_MIN_CLASS = _cfg.get("balancing", "tools_spill_min_class").strip().lower() or "fast"
+TOOLS_SPILL_MIN_CLASS = _cfg.get("balancing", "tools_spill_min_class").strip().lower() or "small"
 if TOOLS_SPILL_MIN_CLASS not in CLASS_ORDER:
     log.warning("ignoring [balancing] tools_spill_min_class = %r (use one of %s)",
                 TOOLS_SPILL_MIN_CLASS, ", ".join(CLASS_ORDER))
-    TOOLS_SPILL_MIN_CLASS = "fast"
+    TOOLS_SPILL_MIN_CLASS = "small"
 TOOLS_STRICT = _cfg.getboolean("classification", "tools_strict")
 TOOL_KINDS = frozenset(k for k in _json_list(_cfg, "classification", "tool_kinds")
                        if k in OPENAI_KINDS)
@@ -869,12 +892,13 @@ ROUTER_PORT = int(os.getenv("ROUTER_PORT", "8000"))
 
 # Historical names for each tier's backend env key, newest first. The keys
 # dropped their QWEN_ infix when the router stopped being Qwen-specific, and
-# "heavy" was then renamed "large" when the xlarge tier was added. A service
+# "heavy" was then renamed "large" when the xlarge tier was added, and "fast"
+# later became "small". A service
 # can start against a router.env that manage-model-servers.sh has not migrated
 # yet -- without these fallbacks such a start looks healthy while resolving no
 # backends at all.
 _TIER_ENV_ALIASES = {
-    "fast": ("BACKEND_FAST", "BACKEND_QWEN_FAST"),
+    "small": ("BACKEND_SMALL", "BACKEND_FAST", "BACKEND_QWEN_FAST"),
     "medium": ("BACKEND_MEDIUM", "BACKEND_QWEN_MEDIUM"),
     "large": ("BACKEND_LARGE", "BACKEND_HEAVY", "BACKEND_QWEN_HEAVY"),
     "xlarge": ("BACKEND_XLARGE",),
@@ -912,7 +936,7 @@ def _discovery_servers() -> list:
     if every_host:
         return every_host
     return _split(",".join(
-        _tier_env(t) for t in ("fast", "medium", "large", "xlarge")))
+        _tier_env(t) for t in ("small", "medium", "large", "xlarge")))
 
 
 SERVERS = _discovery_servers()
@@ -2006,7 +2030,7 @@ app.add_middleware(RequestMiddleware)
 
 
 # --- request analysis ---------------------------------------------------------
-_CLASS_TO_TIER = {"fast": "TIER_FAST", "medium": "TIER_MEDIUM",
+_CLASS_TO_TIER = {"small": "TIER_SMALL", "medium": "TIER_MEDIUM",
                   "large": "TIER_LARGE", "xlarge": "TIER_XLARGE"}
 
 
@@ -2016,7 +2040,7 @@ def classify_text(text: str) -> dict:
     approx_tokens = len(text.split()) * 1.3
     is_code = matches_keywords(CODE_RE, text)
     if CODE_FIRST and is_code:
-        request_class = "fast"
+        request_class = "small"
     elif approx_tokens > TOKEN_THRESHOLD_XLARGE or matches_keywords(XLARGE_RE, text):
         request_class = "xlarge"
     elif approx_tokens > TOKEN_THRESHOLD_LARGE or matches_keywords(LARGE_RE, text):
@@ -2024,7 +2048,7 @@ def classify_text(text: str) -> dict:
     elif approx_tokens > TOKEN_THRESHOLD_MEDIUM:
         request_class = "medium"
     else:
-        request_class = "fast"
+        request_class = "small"
     return {"class": request_class, "code": is_code,
             "approx_tokens": round(approx_tokens)}
 
@@ -2206,7 +2230,7 @@ def score_entry(entry: dict, need: dict) -> float:
         position = max(0.0, min(position, 1.0))
         if need["class"] in ("large", "xlarge"):
             score += W_LARGER * position
-        elif need["class"] == "fast":
+        elif need["class"] == "small":
             score += W_SMALLER * (1.0 - position)
     if member:
         # Ahead of any model that is only the right size: the tier's own
@@ -3397,7 +3421,8 @@ async def list_models(request: Request):
     if request.headers.get("x-router-subscription") == "1":
         return await _proxy_subscription(request)
     seen, data = set(), []
-    for alias in ("auto", TIER_FAST, TIER_MEDIUM, TIER_LARGE, TIER_XLARGE):
+    small = "small" if TIER_SMALL == LEGACY_SMALL else TIER_SMALL
+    for alias in ("auto", small, TIER_MEDIUM, TIER_LARGE, TIER_XLARGE):
         if alias and alias not in seen:
             seen.add(alias)
             data.append({"id": alias, "object": "model", "owned_by": "router"})

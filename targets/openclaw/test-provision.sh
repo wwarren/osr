@@ -221,7 +221,7 @@ has 'OPENCLAW_NODE_VERSION=24'
 lacks 'NVM_INSTALLER_SHA256='
 has 'integrate-webui.py --webui-url http://127.0.0.1:8080 --openclaw-url http://192.0.2.83:18789/v1'
 has '--model-name openclaw'
-has '--task-model fast'
+has '--task-model small'
 has '+ resolve model server host names inside CT 283 and admit their addresses'
 pass 'the default plan reads the router key, firewalls the API to the router, installs and registers OpenClaw'
 

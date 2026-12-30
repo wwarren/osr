@@ -74,9 +74,9 @@ get both ports (an agent's MCP rule is tagged `# osr-honcho-client-mcp`). See
 ### Choosing a model for your GPU
 
 Leave VRAM for context (roughly 1 GB per extra 8–16k tokens). The default
-`HONCHO_MODEL=fast` is safe: the proxy picks a target reporting tools and
+`HONCHO_MODEL=small` is safe: the proxy picks a target reporting tools and
 enough context and records it until the next reconfigure or upgrade, which picks
-again. A tier (`fast`, `medium`, `large`, `xlarge`) is what every prompt
+again. A tier (`small`, `medium`, `large`, `xlarge`) is what every prompt
 recommends. An exact name from the router's `/v1/models` pins one model, and an
 upgrade stops when that model has been renamed or removed. Suggestions as of 2026-11-03 (from
 small published tests and self-reported benchmarks, not of Honcho; check
@@ -402,7 +402,7 @@ workspace of their own.
 
 It asks for Honcho's CT ID (default: the next free ID not taken by this
 install) and static IP/CIDR (never chosen automatically)
-and its chat model or tier (default `fast`); the agents' IPs from their own
+and its chat model or tier (default `small`); the agents' IPs from their own
 prompts become Honcho's firewall clients. Presets: `HONCHO_CT_ID`,
 `HONCHO_IP_CIDR`, `HONCHO_STORAGE`, `HONCHO_TEMPLATE`, and guest overrides
 `HONCHO_MODEL`, `HONCHO_REF`, `HONCHO_STRUCTURED_OUTPUT_MODE`,
@@ -431,7 +431,7 @@ which an unattended run takes), static IP/CIDR, the router CT ID and IP, and
 the gateway; no address is inferred. It then reads the router's
 `/routing/inventory` (key from the router CT on curl's stdin; from inside the
 router CT if its firewall turns the host away) and offers the **tiers**, with
-`fast` recommended (Enter), then the **chat models** the proxy can use (tools and at least `HONCHO_CONTEXT_TOKENS`, 32768 with
+`small` recommended (Enter), then the **chat models** the proxy can use (tools and at least `HONCHO_CONTEXT_TOKENS`, 32768 with
 `auto`), loaded and larger ones first, naming the excluded ones and
 why. Answer with a number, a name or a tier; with no usable model it warns. Then optional Hermes, OpenClaw and DeepSeek Harness IPs, the
 Debian 13 template and storage menus, and the admin token (no echo). The router
@@ -460,7 +460,7 @@ to return it to its default. A kept `HONCHO_MODEL` the router no longer lists
 router to poll its servers again and wait up to 3 minutes for it
 (`HONCHO_MODEL_WAIT_SECONDS`); then it stops before anything in the CT changes,
 naming the models Honcho can use. Rerun with `HONCHO_MODEL` set to one of them
-or a tier such as `fast`. A CT that never set `HONCHO_REF` follows the pin
+or a tier such as `small`. A CT that never set `HONCHO_REF` follows the pin
 and is upgraded on the first reconfigure after it moves. Agent firewall
 allowances are kept unless `HONCHO_CLIENT_IPS` is set, which replaces the list
 (include every agent). `HONCHO_CLIENT_IPS=auto` instead adds every agent CT

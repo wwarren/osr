@@ -60,7 +60,7 @@ Router:   ROUTER_URL (default http://<router address>:<router port>),
           ROUTER_IP (the address the router uses to reach this CT; detected),
           ROUTER_SSH_PORT=22.
 Open WebUI: OPENWEBUI=true (false: no /v1/chat/completions, no registration),
-          OPENWEBUI_PORT (read from the router), TASK_MODEL=fast (router model
+          OPENWEBUI_PORT (read from the router), TASK_MODEL=small (router model
           for Open WebUI titles and tags; blank leaves the setting alone).
 Network:  EGRESS=restricted (outbound to router, registered model servers,
           DNS and internet HTTP(S); other private destinations dropped) or open.
@@ -438,7 +438,7 @@ VLAN_TAG=${VLAN_TAG:-}
 EGRESS=${EGRESS:-restricted}
 OPENWEBUI=${OPENWEBUI:-}
 OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
-TASK_MODEL=${TASK_MODEL-fast}
+TASK_MODEL=${TASK_MODEL-small}
 OPENCLAW_MODEL=${OPENCLAW_MODEL:-}
 OPENCLAW_CONTEXT_LENGTH=${OPENCLAW_CONTEXT_LENGTH:-}
 OPENCLAW_SUBAGENT_MODEL=${OPENCLAW_SUBAGENT_MODEL:-}

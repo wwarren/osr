@@ -324,8 +324,8 @@ valid_count() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }
 assert_eq "without a list a number is the value" 1024 "$(choose_from Size '' valid_count <<< '1024' 2>/dev/null)"
 assert_eq "a recorded tier stays the suggestion" large "$(suggested_model large)"
 assert_eq "so does auto" auto "$(suggested_model auto)"
-assert_eq "a recorded model gives way to a tier" fast "$(suggested_model qwen3:14b)"
-assert_eq "as does no record" fast "$(suggested_model '')"
+assert_eq "a recorded model gives way to a tier" small "$(suggested_model qwen3:14b)"
+assert_eq "as does no record" small "$(suggested_model '')"
 assert_ok "a served model is found in any case" inventory_lists "$stubs/inventory.json" Qwen3:14B
 assert_fail "a model no server lists is not" inventory_lists "$stubs/inventory.json" gone-model
 describe honcho_recorded_model
@@ -353,9 +353,9 @@ STUB
   }
   auto=(PVE_ACCEPT_DEFAULTS=true)
   out=$(reconfigure_with qwen3:14b '\nn\n')
-  assert_contains "a reconfigure recommends a tier over the recorded model" "Chat model (number, name or tier) [fast]" "$out"
+  assert_contains "a reconfigure recommends a tier over the recorded model" "Chat model (number, name or tier) [small]" "$out"
   assert_contains "says how to keep the model" "type that name to keep it" "$out"
-  assert_contains "and Enter takes the tier" "Chat model                 fast" "$out"
+  assert_contains "and Enter takes the tier" "Chat model                 small" "$out"
   out=$(reconfigure_with qwen3:14b 'qwen3:14b\nn\n')
   assert_contains "typing the name keeps it" "Chat model                 qwen3:14b" "$out"
   out=$(reconfigure_with large '\nn\n')
@@ -364,10 +364,10 @@ STUB
   out=$(reconfigure_with qwen3:14b 'n\n' "${auto[@]}")
   assert_not_contains "an upgrade does not ask about a model the router lists" "Chat model (number" "$out"
   assert_contains "it keeps the model" "Chat model                 qwen3:14b" "$out"
-  assert_contains "and recommends a tier" "A tier is recommended (HONCHO_MODEL=fast" "$out"
+  assert_contains "and recommends a tier" "A tier is recommended (HONCHO_MODEL=small" "$out"
   out=$(reconfigure_with gone-model '\nn\n' "${auto[@]}")
   assert_contains "an upgrade asks when the router no longer lists the model" "does not list this CT's chat model, gone-model" "$out"
-  assert_contains "and Enter takes the tier then" "Chat model                 fast" "$out"
+  assert_contains "and Enter takes the tier then" "Chat model                 small" "$out"
   out=$(reconfigure_with gone-model '' PVE_INTERACTIVE=false NONINTERACTIVE=true)
   assert_not_contains "an unattended run never asks" "Chat model (number" "$out"
   assert_contains "it keeps the recorded model" "Chat model                 gone-model" "$out"
@@ -377,8 +377,8 @@ STUB
   mkdir -p "$rec/firewall"
   printf '[RULES]\nIN ACCEPT -source 192.0.2.60/32 -p tcp -dport 8000 -log nolog # osr-honcho-api\n' > "$rec/firewall/285.fw"
   printf 'net0: name=eth0,ip=192.0.2.94/24\ntags: osr-target;hermes\n' > "$rec/294.conf"
-  out=$(printf '\n\nn\n' | env PATH="$rec:$PATH" STUBS="$stubs" RECORDED=fast PVE_ETC="$rec" PVE_LXC_DIR="$rec" \
-    CT_ID=285 ROUTER_CT_ID=280 HONCHO_MODEL=fast PVE_INTERACTIVE=true bash "$provision" --reconfigure 2>&1 || true)
+  out=$(printf '\n\nn\n' | env PATH="$rec:$PATH" STUBS="$stubs" RECORDED=small PVE_ETC="$rec" PVE_LXC_DIR="$rec" \
+    CT_ID=285 ROUTER_CT_ID=280 HONCHO_MODEL=small PVE_INTERACTIVE=true bash "$provision" --reconfigure 2>&1 || true)
   assert_contains "a reconfigure names an agent not admitted yet" 'Found hermes: CT 294, 192.0.2.94 - not admitted yet' "$out"
   assert_contains "and Enter adds it" 'Agents allowed             192.0.2.60 192.0.2.94' "$out"
   rm -rf -- "$rec"
@@ -397,12 +397,12 @@ if command -v script >/dev/null; then
   assert_contains "and reaches the CT" "HONCHO_CONTEXT_TOKENS=auto" "$out"
   assert_contains "the router's inventory is read once its address is known" "Reading the models router CT 280 serves" "$out"
   assert_contains "the usable chat model is listed" "5) qwen3:14b  (65536-token context, 14.8B, loaded, on http://192.0.2.90:11434)" "$out"
-  assert_contains "after the tiers, one of them recommended" "1) fast  (tier, recommended)" "$out"
-  assert_contains "which Enter takes, not the best model" "Chat model (number, name or tier) [fast]" "$out"
+  assert_contains "after the tiers, one of them recommended" "1) small  (tier, recommended)" "$out"
+  assert_contains "which Enter takes, not the best model" "Chat model (number, name or tier) [small]" "$out"
   assert_contains "the ones the proxy cannot use are named, with the reason" "gemma3:12b (tool support not reported)" "$out"
   assert_not_contains "embedding models are not offered" "nomic-embed-text" "$out"
   assert_not_contains "nor asked for" "Embedding model (" "$out"
-  assert_contains "and the answer reaches the plan" "chat model: fast; embedding: qwen3-embedding-0.6b (1024 dimensions) in the Honcho CT" "$out"
+  assert_contains "and the answer reaches the plan" "chat model: small; embedding: qwen3-embedding-0.6b (1024 dimensions) in the Honcho CT" "$out"
   out=$(printf '\n5\n' | env "${interactive_env[@]}" STUBS="$stubs" PATH="$PATH" \
     script -qec "bash $provision --dry-run" /dev/null 2>&1 | tr -d '\r') || true
   assert_contains "a model can still be chosen by its number" "chat model: qwen3:14b;" "$out"
@@ -417,13 +417,13 @@ if command -v script >/dev/null; then
   out=$(printf '\n\n' | env "${interactive_env[@]}" STUBS="$stubs" PATH="$PATH" \
     script -qec "bash $provision --dry-run" /dev/null 2>&1 | tr -d '\r') || true
   assert_contains "with no usable model, the install is said to need one" "No model in the inventory reports tool support" "$out"
-  assert_contains "and the fast tier is suggested" "Chat model (number, name or tier) [fast]" "$out"
-  assert_contains "the Enter key takes it" "chat model: fast;" "$out"
+  assert_contains "and the small tier is suggested" "Chat model (number, name or tier) [small]" "$out"
+  assert_contains "the Enter key takes it" "chat model: small;" "$out"
   printf 'not json\n' > "$stubs/inventory.json"
   out=$(printf '\n\n' | env "${interactive_env[@]}" STUBS="$stubs" PATH="$PATH" \
     script -qec "bash $provision --dry-run" /dev/null 2>&1 | tr -d '\r') || true
   assert_contains "an unreadable inventory is said so" "Could not read the router inventory; enter the model name yourself." "$out"
-  assert_contains "and the name is still asked for" "chat model: fast;" "$out"
+  assert_contains "and the name is still asked for" "chat model: small;" "$out"
   mv "$stubs/full.json" "$stubs/inventory.json"
 else
   printf 'SKIP honcho_interactive_choices (no script command for a terminal)\n'
@@ -451,11 +451,11 @@ assert_contains "the router's gateway is offered" 'Honcho gateway [192.0.2.1]' "
 assert_contains "the agent CTs on this host are offered" 'Agent CT IPs (space-separated) (none to skip) [192.0.2.94 192.0.2.81]' "$out"
 assert_contains "Enter admits them" 'Agent IPs allowed to Honcho: 192.0.2.94 192.0.2.81.' "$out"
 assert_contains "the summary names the plan" 'Agents allowed             192.0.2.94 192.0.2.81' "$out"
-assert_contains "a chosen chat model reaches the CT" 'HONCHO_MODEL=fast' "$out"
+assert_contains "a chosen chat model reaches the CT" 'HONCHO_MODEL=small' "$out"
 assert_contains "auto admits every agent CT without asking" 'Agents allowed             192.0.2.94 192.0.2.81' \
-  "$(PATH="$nostub:$PATH" env "${common[@]}" PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS=auto HONCHO_MODEL=fast bash "$provision" --dry-run 2>&1 < /dev/null)"
+  "$(PATH="$nostub:$PATH" env "${common[@]}" PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS=auto HONCHO_MODEL=small bash "$provision" --dry-run 2>&1 < /dev/null)"
 assert_contains "the summary names the local embedding model" 'Qwen3-Embedding-0.6B (1024 dimensions), llama.cpp on the CT' "$out"
-out=$(PATH="$nostub:$PATH" env "${common[@]}" PVE_INTERACTIVE=true PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS= HONCHO_MODEL=fast \
+out=$(PATH="$nostub:$PATH" env "${common[@]}" PVE_INTERACTIVE=true PVE_LXC_DIR=$lxc HONCHO_CLIENT_IPS= HONCHO_MODEL=small \
   bash "$provision" --dry-run 2>&1 <<< $'\n')
 assert_not_contains "presets are not asked again" 'Router CT ID' "$out"
 assert_not_contains "nor agents given as empty" 'Agent CT IPs' "$out"
@@ -492,7 +492,7 @@ assert_contains "an empty one too, to clear it" "HONCHO_STRUCTURED_OUTPUT_MODE="
 assert_not_contains "unset ones are not" "HONCHO_REF=" "$plan"
 plan=$(env "${common[@]}" HONCHO_REF=v3.6.0 bash "$provision" --dry-run --reconfigure)
 assert_contains "a given release is used" "with v3.6.0" "$plan"
-assert_not_contains "and the guest is never handed a default it did not ask for" "HONCHO_MODEL=fast" "$(env "${common[@]}" bash "$provision" --dry-run --reconfigure)"
+assert_not_contains "and the guest is never handed a default it did not ask for" "HONCHO_MODEL=small" "$(env "${common[@]}" bash "$provision" --dry-run --reconfigure)"
 assert_contains "budgets.py is pushed with the guest installer" "install-target.sh budgets.py honcho-proxy.py" "$(cat "$provision")"
 assert_contains "the local proxy is staged" "honcho-proxy.py direct_dispatch.py honcho-proxy.service" "$(cat "$provision")"
 assert_contains "backend keys are staged for the proxy" '"$stage/backend-keys" /root/honcho-deploy/backend-keys' "$(cat "$provision")"

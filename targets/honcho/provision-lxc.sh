@@ -127,13 +127,13 @@ choose_from() {
 # A tier (or auto) is what Honcho should be given: the proxy then takes a usable
 # model from what the router serves at each install, upgrade and reconfigure,
 # where one model's name stops them all once that model is renamed or removed.
-is_tier() { [[ $1 =~ ^(auto|fast|medium|large|xlarge)$ ]]; }
-# suggested_model RECORDED: the tier the CT already uses, else fast.
-suggested_model() { if is_tier "$1"; then printf '%s\n' "$1"; else echo fast; fi; }
+is_tier() { [[ $1 =~ ^(auto|small|medium|large|xlarge)$ ]]; }
+# suggested_model RECORDED: the tier the CT already uses, else small.
+suggested_model() { if is_tier "$1"; then printf '%s\n' "$1"; else echo small; fi; }
 # tier_lines SUGGESTED: the tiers as choose_from lines, SUGGESTED marked.
 tier_lines() {
   local tier
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     printf '%s\ttier%s\t\n' "$tier" "$([[ $tier != "$1" ]] || printf ', recommended')"
   done
 }
@@ -187,7 +187,7 @@ loopback chat proxy and its own embedding model: llama.cpp's llama-server,
 built in the CT for its CPU, runs Qwen3-Embedding-0.6B (Q8_0, 1024 dimensions,
 a pinned 639 MB download) on 127.0.0.1:8766. Nothing outside the CT is needed
 for embeddings. The proxy selects a chat model from router inventory and
-contacts model targets directly; HONCHO_MODEL=fast by default. A tier (fast,
+contacts model targets directly; HONCHO_MODEL=small by default. A tier (small,
 medium, large, xlarge) is recommended over one model's name: the proxy then
 picks a usable model again at each upgrade or reconfigure. HONCHO_REF
 (default v3.9.0) may select another upstream tag, main, or a commit.
@@ -358,6 +358,7 @@ fi
 choices=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/model_choices.py
 chat_lines=()
 model_recorded=$(recorded_value HONCHO_MODEL)
+[[ $model_recorded != fast ]] || model_recorded=small   # the tier's name before
 # An upgrade takes recorded answers unasked, except a single model the router no
 # longer lists: the run would only wait for it and stop, so it is asked again.
 ask_model=$interactive check_model=false
@@ -405,7 +406,7 @@ if [[ -z $honcho_model_given ]]; then
     # Forwarded (and recorded) when it changes what the CT runs.
     [[ $HONCHO_MODEL == "$model_recorded" ]] || honcho_model_given='set'
   else
-    HONCHO_MODEL=${model_recorded:-fast}
+    HONCHO_MODEL=${model_recorded:-small}
     is_tier "$HONCHO_MODEL" ||
       printf '  Note: Honcho is pinned to the model %s. A tier is recommended (HONCHO_MODEL=%s with --reconfigure): an upgrade\n  then picks a usable model by itself instead of stopping when this one is renamed or removed.\n' "$HONCHO_MODEL" "$model_suggested" >&2
   fi

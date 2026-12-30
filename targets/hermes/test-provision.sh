@@ -302,7 +302,7 @@ has 'HERMES_DASHBOARD=true'
 has 'IN ACCEPT -p tcp -dport 9119 -log nolog # open-smart-router hermes-dashboard'
 has 'ROUTER_URL=http://\<router-source-ip\>:8000'
 has 'integrate-webui.py --webui-url http://127.0.0.1:8080 --hermes-url http://192.0.2.82:8642/v1'
-has '--task-model fast'
+has '--task-model small'
 has '+ resolve model server host names inside CT 282 and admit their addresses'
 pass 'the default plan reads the router key, firewalls the API to the router, installs and registers Hermes'
 

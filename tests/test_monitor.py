@@ -17,14 +17,14 @@ def load_monitor(monkeypatch, **env):
     base = {
         "MONITOR_INI": str(ROOT / "services/osr-monitor/monitor.ini"),
         "MODEL_SERVERS": f"{A},{B},{C}",
-        "BACKEND_FAST": A,
+        "BACKEND_SMALL": A,
         "BACKEND_MEDIUM": B,
         "BACKEND_LARGE": B,
         "MATTERMOST_WEBHOOK_URL": "",
         "OLLAMA_KEEP_ALIVE": "",
     }
     base.update(env)
-    for key in ("BACKEND_XLARGE", "OPENWEBUI_HEALTH_URL", "MONITOR_STATE_DIR", "LMSTUDIO_API_TOKEN", "STRATA_API_KEY", "BASALT_API_KEY", "MAYA_API_KEY", "XOLOTL_API_KEY", "MODEL_FAST", "MODEL_MEDIUM",
+    for key in ("BACKEND_XLARGE", "OPENWEBUI_HEALTH_URL", "MONITOR_STATE_DIR", "LMSTUDIO_API_TOKEN", "STRATA_API_KEY", "BASALT_API_KEY", "MAYA_API_KEY", "XOLOTL_API_KEY", "MODEL_SMALL", "MODEL_MEDIUM",
                 "MODEL_LARGE", "MONITOR_FAIL_THRESHOLD", "MONITOR_RECOVER_THRESHOLD"):
         monkeypatch.delenv(key, raising=False)
     for key, value in base.items():
@@ -141,7 +141,7 @@ def test_new_host_alerts_once_during_provisioning_then_recovers(
     exactly the FAIL_THRESHOLD-th failed check and is not repeated, and the
     recovery notice on exactly the RECOVER_THRESHOLD-th passing check. A
     startup notice suppressed by the hourly limit does not delay either."""
-    module = load_monitor(monkeypatch, MODEL_SERVERS=B, BACKEND_FAST="", BACKEND_MEDIUM=B,
+    module = load_monitor(monkeypatch, MODEL_SERVERS=B, BACKEND_SMALL="", BACKEND_MEDIUM=B,
                           BACKEND_LARGE="", MONITOR_STATE_DIR=str(tmp_path),
                           MATTERMOST_WEBHOOK_URL="http://mm.test/hooks/x")
     if notice_throttled:
@@ -200,7 +200,7 @@ def test_probes_run_in_parallel(monitor):
 
 
 def test_keep_alive_skips_down_hosts(monkeypatch):
-    module = load_monitor(monkeypatch, MODEL_FAST="qwen3:8b", MODEL_MEDIUM="qwen3:14b",
+    module = load_monitor(monkeypatch, MODEL_SMALL="qwen3:8b", MODEL_MEDIUM="qwen3:14b",
                           OLLAMA_KEEP_ALIVE="2h")
     pinned = []
     monkeypatch.setattr(module, "pin_model", lambda url, model: pinned.append((url, model)) or True)
@@ -209,7 +209,7 @@ def test_keep_alive_skips_down_hosts(monkeypatch):
 
 
 def test_keep_alive_pins_hosts_side_by_side(monkeypatch):
-    module = load_monitor(monkeypatch, BACKEND_FAST=f"{A},{B},{C}", MODEL_FAST="qwen3:8b",
+    module = load_monitor(monkeypatch, BACKEND_SMALL=f"{A},{B},{C}", MODEL_SMALL="qwen3:8b",
                           BACKEND_MEDIUM="", BACKEND_LARGE="", OLLAMA_KEEP_ALIVE="2h")
     together = threading.Barrier(3)
 
@@ -235,7 +235,7 @@ def test_keep_alive_pins_a_shared_model_once_per_host(monkeypatch):
 def shared_host(monkeypatch, capacity):
     """B serves medium and large with different models and holds `capacity` of
     them: loading one more unloads the oldest, as Ollama does."""
-    module = load_monitor(monkeypatch, BACKEND_FAST="", BACKEND_MEDIUM=B, BACKEND_LARGE=B,
+    module = load_monitor(monkeypatch, BACKEND_SMALL="", BACKEND_MEDIUM=B, BACKEND_LARGE=B,
                           MODEL_MEDIUM="qwen3:14b", MODEL_LARGE="qwen3:32b", OLLAMA_KEEP_ALIVE="2h")
     loaded, loads = [], []
 
@@ -342,7 +342,7 @@ def test_resident_models_reads_api_ps(monkeypatch):
 
 
 def test_keep_alive_runs_off_the_health_loop(monkeypatch):
-    module = load_monitor(monkeypatch, MODEL_FAST="qwen3:8b", OLLAMA_KEEP_ALIVE="2h")
+    module = load_monitor(monkeypatch, MODEL_SMALL="qwen3:8b", OLLAMA_KEEP_ALIVE="2h")
     started = threading.Event()
 
     def slow_pin(url, model):
@@ -462,8 +462,8 @@ def test_rejected_token_counts_as_down(monkeypatch):
 
 
 def test_keep_alive_skips_lmstudio(monkeypatch):
-    module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{LMS}", BACKEND_FAST=f"{A},{LMS}",
-                          MODEL_FAST="qwen3:8b", OLLAMA_KEEP_ALIVE="2h")
+    module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{LMS}", BACKEND_SMALL=f"{A},{LMS}",
+                          MODEL_SMALL="qwen3:8b", OLLAMA_KEEP_ALIVE="2h")
     pinned = []
     monkeypatch.setattr(module, "pin_model", lambda url, model: pinned.append(url) or True)
     module.refresh_keep_alive(lambda url: True)
@@ -474,7 +474,7 @@ def test_keep_alive_skips_lmstudio(monkeypatch):
 def test_strata_health_key_and_keep_alive(monkeypatch, port):
     strata = f"strata+http://10.0.0.8:{port}"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{strata}",
-                          BACKEND_FAST=f"{A},{strata}", MODEL_FAST="strata",
+                          BACKEND_SMALL=f"{A},{strata}", MODEL_SMALL="strata",
                           STRATA_API_KEY="strata-secret", OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == strata][0]
     assert check.url == f"http://10.0.0.8:{port}/v1/models"
@@ -490,7 +490,7 @@ def test_strata_health_key_and_keep_alive(monkeypatch, port):
 def test_basalt_health_key_and_keep_alive(monkeypatch, port):
     basalt = f"basalt+http://10.0.0.7:{port}"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{basalt}",
-                          BACKEND_FAST=f"{A},{basalt}", MODEL_FAST="qwen3.8-flash-next",
+                          BACKEND_SMALL=f"{A},{basalt}", MODEL_SMALL="qwen3.8-flash-next",
                           BASALT_API_KEY="basalt-secret", OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == basalt][0]
     assert check.url == f"http://10.0.0.7:{port}/v1/models"
@@ -505,7 +505,7 @@ def test_basalt_health_key_and_keep_alive(monkeypatch, port):
 def test_maya_health_key_and_keep_alive(monkeypatch):
     maya = "maya+http://10.0.0.9:8080"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{maya}",
-                          BACKEND_FAST=f"{A},{maya}", MODEL_FAST="glm-5.3-flash",
+                          BACKEND_SMALL=f"{A},{maya}", MODEL_SMALL="glm-5.3-flash",
                           MAYA_API_KEY="maya-secret", OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == maya][0]
     assert check.url == "http://10.0.0.9:8080/v1/models"
@@ -539,7 +539,7 @@ def test_openai_host_with_an_empty_model_list_is_down(monkeypatch, kind):
 def test_xolotl_health_key_and_keep_alive(monkeypatch):
     xolotl = "xolotl+http://10.0.0.12:8080"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{xolotl}",
-                          BACKEND_XLARGE=xolotl, MODEL_FAST="deepseek-v4.1-flash",
+                          BACKEND_XLARGE=xolotl, MODEL_SMALL="deepseek-v4.1-flash",
                           STRATA_API_KEY="strata-secret", XOLOTL_API_KEY="xolotl-secret",
                           OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == xolotl][0]
@@ -555,7 +555,7 @@ def test_xolotl_health_key_and_keep_alive(monkeypatch):
 def test_avalon_health_key_and_keep_alive(monkeypatch):
     avalon = "avalon+http://10.0.0.13:8080"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{avalon}",
-                          BACKEND_XLARGE=avalon, MODEL_FAST="qwen3.8-flash-next-avalon",
+                          BACKEND_XLARGE=avalon, MODEL_SMALL="qwen3.8-flash-next-avalon",
                           XOLOTL_API_KEY="xolotl-secret", AVALON_API_KEY="avalon-secret",
                           OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == avalon][0]
@@ -575,7 +575,7 @@ def test_avalon_health_key_and_keep_alive(monkeypatch):
 def test_kindi_health_key_and_keep_alive(monkeypatch):
     kindi = "kindi+http://10.0.0.14:8093"
     module = load_monitor(monkeypatch, MODEL_SERVERS=f"{A},{kindi}",
-                          BACKEND_FAST=f"{A},{kindi}", MODEL_FAST="bonsai2-2b",
+                          BACKEND_SMALL=f"{A},{kindi}", MODEL_SMALL="bonsai2-2b",
                           AVALON_API_KEY="avalon-secret", KINDI_API_KEY="kindi-secret",
                           OLLAMA_KEEP_ALIVE="2h")
     check = [c for c in module.build_checks() if c.key == kindi][0]
@@ -651,7 +651,7 @@ def test_router_monitor_and_manager_agree_on_server_kinds(monkeypatch):
 
 # --- keep-alive follows litellm_config.yaml --------------------------------------------
 TIER_YAML = f"""model_list:
-  - model_name: fast
+  - model_name: small
     litellm_params:
       model: ollama/qwen3:4b
       api_base: {A}
@@ -684,7 +684,7 @@ def test_keep_alive_pins_every_configured_model_of_each_host(monkeypatch, tmp_pa
     config = tmp_path / "litellm_config.yaml"
     config.write_text(TIER_YAML)
     module = load_monitor(monkeypatch, MONITOR_LITELLM_CONFIG=str(config),
-                          MODEL_FAST="stale:1b", OLLAMA_KEEP_ALIVE="2h")
+                          MODEL_SMALL="stale:1b", OLLAMA_KEEP_ALIVE="2h")
     assert module.keep_alive_plan() == {A: ["qwen3:4b"], B: ["llama3.3:70b", "qwen3:235b"]}
     # Read again on every pass: a set-model or add-model needs no restart.
     config.write_text(TIER_YAML.replace("ollama/qwen3:4b", "ollama/qwen3:8b"))
@@ -711,7 +711,14 @@ def test_keep_alive_without_the_config_uses_tier_model_lists(monkeypatch, tmp_pa
 def test_configured_ollama_models_reads_a_zero_indent_list(monkeypatch, tmp_path):
     module = load_monitor(monkeypatch)
     config = tmp_path / "c.yaml"
-    config.write_text(f"model_list:\n- model_name: fast\n  litellm_params:\n    model: ollama/a:1b\n"
+    config.write_text(f"model_list:\n- model_name: small\n  litellm_params:\n    model: ollama/a:1b\n"
                       f"    api_base: {A}\n- litellm_params:\n    api_base: {A}\n    model: ollama/b\n"
-                      f"  model_name: fast\nrouter_settings:\n  model: ollama/nope\n")
+                      f"  model_name: small\nrouter_settings:\n  model: ollama/nope\n")
     assert module.configured_ollama_models(str(config)) == {A: ["a:1b", "b"]}
+
+
+def test_env_keys_from_before_the_small_tier_was_renamed(monkeypatch):
+    for key in ("BACKEND_SMALL", "MODEL_SMALL"):
+        monkeypatch.delenv(key, raising=False)
+    module = load_monitor(monkeypatch, BACKEND_SMALL="", MODEL_SMALL="", BACKEND_FAST=A, MODEL_FAST="qwen3:8b")
+    assert module.BACKENDS["small"] == [A] and module.TIER_MODELS["small"] == "qwen3:8b"

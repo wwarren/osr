@@ -85,9 +85,9 @@ class Kindi(BaseHTTPRequestHandler):
 
 
 def router_settings(base):
-    """router_settings for one fast tier on a Kindi server, from the installer."""
+    """router_settings for one small tier on a Kindi server, from the installer."""
     script = ("source <(sed -n '/^litellm_router_settings() {/,/^}/p' \"$1\"); "
-              "printf 'fast bonsai2-2b@kindi+%s\\n' \"$2\" | litellm_router_settings")
+              "printf 'small bonsai2-2b@kindi+%s\\n' \"$2\" | litellm_router_settings")
     out = subprocess.run(["bash", "-c", script, "-", str(INSTALLER), base],
                          check=True, capture_output=True, text=True).stdout
     return yaml.safe_load(out)["router_settings"]
@@ -109,7 +109,7 @@ class KindiRetries(unittest.TestCase):
         # As the proxy builds it: every router_settings key Router accepts.
         accepted = set(inspect.signature(litellm.Router).parameters)
         settings = {k: v for k, v in self.settings.items() if k in accepted}
-        model_list = [{"model_name": "fast", "litellm_params": {
+        model_list = [{"model_name": "small", "litellm_params": {
             "model": "openai/bonsai2-2b", "api_base": self.base + "/v1",
             "api_key": "none", "timeout": 1}}]
         return litellm.Router(model_list=model_list, retry_after=0, disable_cooldowns=True,
@@ -122,7 +122,7 @@ class KindiRetries(unittest.TestCase):
 
         async def call():
             try:
-                await router.acompletion(model="fast", messages=[{"role": "user", "content": "hi"}],
+                await router.acompletion(model="small", messages=[{"role": "user", "content": "hi"}],
                                          **request)
             except Exception as exc:  # noqa: BLE001 - the attempt count is what matters
                 return exc
@@ -145,7 +145,7 @@ class KindiRetries(unittest.TestCase):
         self.assertEqual(importlib.metadata.version("litellm"), pinned_version())
 
     def test_policy_is_what_the_installer_writes(self):
-        policy = self.settings["model_group_retry_policy"]["fast"]
+        policy = self.settings["model_group_retry_policy"]["small"]
         self.assertEqual(policy, {"TimeoutErrorRetries": 0, "RateLimitErrorRetries": 1})
         self.assertEqual(self.settings["num_retries"], 2)
 

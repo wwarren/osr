@@ -33,7 +33,7 @@ Open WebUI admin API key. Defaults: 4 cores, 8 GiB RAM, 32 GiB disk. The first
 install compiles llama.cpp and downloads a 639 MB embedding model. `--help`
 lists every setting.
 
-The chat model comes from OSR. A tier (`MEMORA_MODEL=fast`, the default) is
+The chat model comes from OSR. A tier (`MEMORA_MODEL=small`, the default) is
 recommended: a usable model is picked at each upgrade or reconfigure. It needs
 16384 tokens of context and must answer in JSON, but no tool calling. If the
 check fails, try `MEMORA_STRUCTURED_OUTPUT_MODE=json_object`.

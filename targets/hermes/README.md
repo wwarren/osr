@@ -153,7 +153,7 @@ connection by URL, keeping all others.
 | `HERMES_INSTALLER_SHA256` | — | Refuse another `install.sh`; every run prints its checksum |
 | `OPENWEBUI` | `true` | `false`: no Open WebUI connection or API server, no admin token |
 | `HERMES_DASHBOARD` | `true` | The web UI on TCP 9119 (the gateway's Webapp, or the older dashboard). `false` turns it off (`webapp.enabled false`, no dashboard unit, no gateway unless the API server needs it) and closes the port |
-| `TASK_MODEL` | `fast` | Open WebUI's external System Model (Task Model before 0.14) for titles, tags, follow-ups; set only when unset or pointing at Hermes; blank leaves it alone |
+| `TASK_MODEL` | `small` | Open WebUI's external System Model (Task Model before 0.14) for titles, tags, follow-ups; set only when unset or pointing at Hermes; blank leaves it alone |
 | `HERMES_API_PORT` / `HERMES_API_MODEL_NAME` | `8642` / `hermes-agent` | API port (8644–8646 are reserved by Hermes) and model name in Open WebUI. Kept by `--reconfigure` and `--integrate-only`, like `HERMES_CHANNEL` |
 | `OPEN_TERMINAL_URL` | — | Open Terminal gateway (`http://IP:port`); offered when a CT tagged `open-terminal` is on this host. Kept by `--reconfigure`; `OPEN_TERMINAL_URL=` disconnects and revokes. `OPEN_TERMINAL_CT_ID` (detected from the address) or `OPEN_TERMINAL_KEY_FILE` |
 | `EGRESS` | `restricted` | See [Network](#network) |

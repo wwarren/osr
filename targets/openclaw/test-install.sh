@@ -116,7 +116,7 @@ if exact_version latest || exact_version beta; then fail 'a dist-tag is not an e
 [[ $(origins_json 18789 192.0.2.83 10.0.0.9) == '["http://192.0.2.83:18789","http://10.0.0.9:18789"]' ]] || fail origins_json
 pass 'versions: target security floor (>=24.24.0 <25 or >=26.15.1), Node line pins, exact npm versions, Control UI origins'
 
-printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"fast"}]}' > "$tmp_root/osr.json"
+printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"small"}]}' > "$tmp_root/osr.json"
 printf '{"data":[{"id":"tool-model","owned_by":"strata-a"}]}' > "$tmp_root/strata.json"
 printf '{"strata-down":{"baseUrl":"x","models":[{"id":"kept"}]},"gone":{"baseUrl":"y"}}' > "$tmp_root/prev.json"
 providers=$(providers_json 65536 8192 http://127.0.0.1:8765 "$tmp_root/prev.json" \
@@ -127,7 +127,7 @@ p = json.loads(sys.argv[1])
 assert sorted(p) == ["osr", "strata-a", "strata-down"], sorted(p)
 osr = p["osr"]
 assert osr["baseUrl"] == "http://127.0.0.1:8765/v1" and osr["api"] == "openai-completions" and osr["apiKey"] == "no-key"
-assert [m["id"] for m in osr["models"]] == ["auto", "fast", "qwen3:32b"]
+assert [m["id"] for m in osr["models"]] == ["auto", "qwen3:32b", "small"]
 m = osr["models"][0]
 assert m["contextWindow"] == 65536 and m["maxTokens"] == 8192 and m["input"] == ["text"]
 assert m["compat"] == {"supportsTools": True, "maxTokensField": "max_tokens"}
@@ -422,14 +422,14 @@ if url.startswith(router):
     if auth != os.environ.get("FAKE_ROUTER_KEY", ""):
         reply(401, {"error": {"message": "Invalid or missing API key", "code": "invalid_api_key"}})
     if url.endswith("/v1/models"):
-        ids = os.environ.get("FAKE_MODELS", "auto,fast,large,qwen3:32b").split(",")
+        ids = os.environ.get("FAKE_MODELS", "auto,small,large,qwen3:32b").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
 if url.startswith("http://127.0.0.1:8765"):
     if not os.path.exists(os.path.join(state, "direct-active")): refused()
     path = url[len("http://127.0.0.1:8765"):]
     if path == "/healthz": reply(200, {"status": "ok"})
     if path == "/v1/models":
-        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b,subagent").split(",")
+        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,small,qwen3:32b,subagent").split(",")
         reply(200, {"object": "list", "data": [dict({"id": m}, **({"slots": 3} if m == "subagent" else {})) for m in ids]})
     if path.startswith("/t/") and path.endswith("/v1/models"):
         name = path.split("/")[2]
@@ -528,7 +528,7 @@ python3 - "$(kv models.providers.osr "$config")" <<'PY' || fail "osr provider: $
 import json, sys
 p = json.loads(sys.argv[1])
 assert p["baseUrl"] == "http://127.0.0.1:8765/v1" and p["apiKey"] == "no-key" and p["api"] == "openai-completions"
-assert [m["id"] for m in p["models"]] == ["auto", "fast", "qwen3:32b", "subagent"]
+assert [m["id"] for m in p["models"]] == ["auto", "qwen3:32b", "small", "subagent"]
 assert all(m["contextWindow"] == 65536 and m["maxTokens"] == 8192 for m in p["models"])
 PY
 grep -q '^openclaw config set models.providers.osr .* --strict-json --replace$' "$log" || fail 'providers are not replaced as a whole'
@@ -564,7 +564,7 @@ pass 'an unchanged, healthy installation is left alone'
 
 # 4. A new model in the pool: the provider follows, nothing is reinstalled.
 : > "$log"
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
 [[ $out != *'nothing to do'* ]] || fail 'a new pool model was not picked up'
 [[ $(kv models.providers.osr "$config") == *'"gemma4:27b"'* ]] || fail 'the new model is not in provider osr'
 grep -qE '^(nvm|npm)' "$log" && fail 'a model change reinstalled Node or OpenClaw'
@@ -574,7 +574,7 @@ pass 'a model added to the pool is added to provider osr on rerun, without reins
 old_api_key=$(< "$etc/api-key")
 router_key=sk-router-rotated-999999
 push_key
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
 [[ $(kv ROUTER_API_KEY "$etc/router.env") == "$router_key" ]] || fail 'the rotated key was not applied'
 [[ $(< "$etc/api-key") == "$old_api_key" ]] || fail 'the Gateway token changed on a router key rotation'
 grep -qE '^(nvm-install|npm)' "$log" && fail 'a key rotation reinstalled OpenClaw'
@@ -765,8 +765,8 @@ reset_tree; push_key
 guest >/dev/null || fail 'setup for the model string'
 sed -i '/^agents.defaults.model/d' "$config"
 printf 'agents.defaults.model="other/model"\n' >> "$config"
-out=$(guest OPENCLAW_MODEL=fast) || fail "string model: $out"
-[[ $(kv agents.defaults.model "$config") == '{"primary":"osr/fast"}' ]] || fail "string model not replaced: $(cat "$config")"
+out=$(guest OPENCLAW_MODEL=small) || fail "string model: $out"
+[[ $(kv agents.defaults.model "$config") == '{"primary":"osr/small"}' ]] || fail "string model not replaced: $(cat "$config")"
 pass 'a string default model is replaced by the object form with the osr primary'
 
 # 18. One run at a time.
@@ -865,7 +865,7 @@ out=$(guest OPENCLAW_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-task 
 [[ $(kv $sub.model "$config") == osr/qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
 out=$(guest OPENCLAW_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
 grep -q "^$sub" "$config" && fail 'inherit left a sub-task setting'
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b) || fail "a router without the alias: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b) || fail "a router without the alias: $out"
 [[ $out == *"does not offer 'subagent' yet"* ]] || fail "no word about the missing alias: $out"
 grep -q "^$sub" "$config" && fail 'a missing alias was configured'
 out=$(guest) || fail "after the router update: $out"

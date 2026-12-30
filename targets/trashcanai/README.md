@@ -175,7 +175,7 @@ Host-side settings (`CORES=12`, `MEMORY_MB`, `ROOTFS_GB=64`,
 ```bash
 pct exec 256 -- cat /etc/trashcanai-target/api-key
 manage-model-servers set-trashcanai-token --apply
-manage-model-servers add trashcanai://192.0.2.56 --tier fast --apply
+manage-model-servers add trashcanai://192.0.2.56 --tier small --apply
 ```
 
 With an API key the server does not name itself, so give the kind

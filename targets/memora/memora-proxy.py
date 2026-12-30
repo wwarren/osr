@@ -76,7 +76,7 @@ def wait_for_model(dispatcher, wait=None, poll=POLL_SECONDS):
     while dispatcher.alias.lower() not in (name.lower() for name in dispatcher.router_models()):
         if time.monotonic() >= deadline:
             raise ValueError(f"the router does not list {dispatcher.alias!r} (waited {wait} s for it). Start its host, or choose "
-                             "another model; a tier such as MEMORA_MODEL=fast is recommended")
+                             "another model; a tier such as MEMORA_MODEL=small is recommended")
         try:
             direct.request_json(dispatcher.router_url + "/routing/refresh?probe=false", dispatcher.router_key, {}, timeout=60)
         except (HTTPError, URLError, OSError, ValueError):

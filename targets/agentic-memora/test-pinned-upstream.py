@@ -136,7 +136,7 @@ def setUpModule():
     threading.Thread(target=models.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{models.server_port}"
     start("agentic-memora-server.py", str(CHECKOUT), AGENTIC_MEMORA_STORES=str(STORES), AGENTIC_MEMORA_EMBEDDING_URL=url,
-          AGENTIC_MEMORA_CHAT_URL=url + "/v1", AGENTIC_MEMORA_CHAT_MODEL="fast", AGENTIC_MEMORA_CHAT_TIMEOUT="20")
+          AGENTIC_MEMORA_CHAT_URL=url + "/v1", AGENTIC_MEMORA_CHAT_MODEL="small", AGENTIC_MEMORA_CHAT_TIMEOUT="20")
     clients = {name: {"key_sha256": hashlib.sha256(key.encode()).hexdigest(),
                       **({"per_user": True} if name == "openwebui" else {"scope": name})} for name, key in KEYS.items()}
     (TMP / "clients.json").write_text(json.dumps({"clients": clients}), encoding="utf-8")
@@ -265,7 +265,7 @@ class Pinned(unittest.TestCase):
         Models.relationship = "UPDATE"
         second = self.tool("memory_absorb", facts=["The boat of Dora is called Tuna"], **who)
         self.assertEqual(second["superseded"], 1, second)
-        self.assertEqual({chat["model"] for chat in Models.chats}, {"fast"})
+        self.assertEqual({chat["model"] for chat in Models.chats}, {"small"})
         self.assertGreaterEqual(len(Models.chats), 2, "sorted, then checked")
         self.assertEqual(self.tool("memory_hybrid_search", query="boat called", follow="active", **who)["results"][0]["memory"]
                          ["content_preview"], "The boat of Dora is called Tuna")

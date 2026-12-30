@@ -38,7 +38,8 @@ KEY_NAMES = {
 }
 PREFIXES = {kind: kind + "+" for kind in KEY_NAMES}
 MAX_BODY = 64 * 1024 * 1024
-TIER_ALIASES = frozenset(("fast", "medium", "large", "xlarge"))
+# "fast" is what the small tier was called before; the router still takes it.
+TIER_ALIASES = frozenset(("small", "medium", "large", "xlarge", "fast"))
 # The router's alias for an agent's sub-tasks: each goes to the least busy
 # capable server. Listed only when the router offers it (inventory "subagents").
 SUBAGENT_ALIAS = "subagent"

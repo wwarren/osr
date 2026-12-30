@@ -56,7 +56,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                                         "server_status": {server: {"up": True}},
                                         "models": models})
             if self.path == "/v1/models":
-                ids = ["fast"] + ([] if state.get("hidden", 0) else ["tool-model"])
+                ids = ["small"] + ([] if state.get("hidden", 0) else ["tool-model"])
                 return self.reply(200, {"data": [{"id": i} for i in ids]})
         self.reply(404, {"error": "unexpected GET"})
 
@@ -129,7 +129,7 @@ class ProxyTest(unittest.TestCase):
         self.write_settings()
 
     def write_settings(self, **changes):
-        values = {"ROUTER_URL": self.router_url, "HONCHO_MODEL": "fast",
+        values = {"ROUTER_URL": self.router_url, "HONCHO_MODEL": "small",
                   "HONCHO_CONTEXT_TOKENS": "32768", "HONCHO_SKIP_CHAT_PROBE": "false"}
         values.update(changes)
         (self.directory / "proxy.settings").write_text(
@@ -152,9 +152,9 @@ class ProxyTest(unittest.TestCase):
         self.addCleanup(local.shutdown)
         base = "http://127.0.0.1:%s/v1" % local.server_port
         with urlopen(base + "/models", timeout=10) as response:
-            self.assertEqual([item["id"] for item in json.load(response)["data"]], ["fast"],
+            self.assertEqual([item["id"] for item in json.load(response)["data"]], ["small"],
                              "Honcho's embeddings come from its own model, not through here")
-        result = post(base + "/chat/completions", {"model": "fast",
+        result = post(base + "/chat/completions", {"model": "small",
                       "messages": [{"role": "user", "content": "remember this"}]})
         self.assertEqual(result["choices"][0]["message"]["content"], '{"ready": true}')
         self.assertEqual(self.model_state["chat"][-1]["model"], "tool-model")
@@ -192,7 +192,7 @@ class ProxyTest(unittest.TestCase):
         self.write_settings(RESOLVED_MODEL="tool-model")
         dispatcher = proxy.HonchoDispatcher(proxy.settings(str(self.directory)), "router-key", {})
         self.router_state["served"] = 4096
-        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+        self.assertEqual([], list(dispatcher.candidates({"model": "small", "messages": []})))
 
     def test_auto_keeps_to_the_window_the_budgets_were_sized_for(self):
         entry = {"tools": True, "context_length": 262144}
@@ -275,7 +275,7 @@ class ProxyTest(unittest.TestCase):
         self.assertIn("waited 30 s", message)
         self.assertIn("Honcho can use: other-model, tool-model", message)
         self.assertNotIn("embed-model", message)
-        self.assertIn("HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure", message)
+        self.assertIn("HONCHO_MODEL=small bash targets/honcho/provision-lxc.sh --reconfigure", message)
         self.assertEqual(3, self.router_state["paths"].count("/routing/refresh?probe=false"))
 
     def test_settings_need_no_embedding_values(self):

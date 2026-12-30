@@ -179,7 +179,7 @@ has 'PITHAGORAS_API=true'; has 'PITHAGORAS_API_PORT=4101'; has 'PITHAGORAS_API_P
 has '/root/pithagoras-deploy/openai-proxy.py --perms 0644'; has '/root/pithagoras-deploy/pithagoras-api.service --perms 0644'
 has '+ pct pull 284 /etc/pithagoras-target/api-key'
 has 'integrate-webui.py --webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.84:4101/v1'
-has '--model-name pithagoras --task-model fast'
+has '--model-name pithagoras --task-model small'
 has '+ resolve model server host names inside CT 284 and admit their addresses'
 pass 'the default plan reads the router key, admits the CT network to the web UI, installs the pinned release and offers Pithagoras in Open WebUI'
 
@@ -459,7 +459,7 @@ grep -qx 'IN ACCEPT -source 192.0.2.80/32 -p tcp -dport 4101 -log nolog # open-s
 grep -qx 'IN ACCEPT -source 192.0.2.80/32 -p tcp -dport 4101 -log nolog # open-smart-router pithagoras-api' "$fake/fw-at-guest" ||
   fail 'the router was not admitted to the chat endpoint before the guest step'
 args=$(< "$fake/integrate-args")
-[[ $args == *'--webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.84:4101/v1 --model-name pithagoras --task-model fast'* &&
+[[ $args == *'--webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.84:4101/v1 --model-name pithagoras --task-model small'* &&
    $args == *'--admin-token-file /root/pithagoras-integration.Ab12Cd/admin-token --endpoint-key-file /root/pithagoras-integration.Ab12Cd/pithagoras-api-key'* ]] ||
   fail "integrate-webui arguments: $args"
 [[ $(< "$fake/integrate-admin-token") == "$admin_token" ]] || fail 'the admin token did not reach the router as a file'

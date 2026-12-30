@@ -73,12 +73,12 @@ GITEA_DEPLOY_TOKEN=
 GITEA_VERIFY_TLS=false
 MATTERMOST_CHANNEL=ollama-monitor
 LITELLM_BASE_URL=http://127.0.0.1:4000
-BACKEND_FAST=http://10.0.0.51:11434
+BACKEND_SMALL=http://10.0.0.51:11434
 BACKEND_MEDIUM=http://10.0.0.52:11434
 BACKEND_LARGE=http://10.0.0.52:11434,http://10.0.0.53:11434
 BACKEND_XLARGE=http://10.0.0.54:11434
 MODEL_SERVERS=http://10.0.0.51:11434,http://10.0.0.52:11434,http://10.0.0.53:11434,http://10.0.0.54:11434
-MODEL_FAST=qwen2.5-coder:7b
+MODEL_SMALL=qwen2.5-coder:7b
 MODEL_MEDIUM=qwen3:14b
 MODEL_LARGE=qwen3:32b
 MODEL_XLARGE=llama3.3:70b
@@ -87,7 +87,7 @@ TORCH_CPU_ONLY=true
 EOF
   cat > "${root}/services/litellm-proxy/litellm_config.yaml" <<'EOF'
 model_list:
-  - model_name: fast
+  - model_name: small
     litellm_params:
       model: ollama/qwen2.5-coder:7b
       api_base: http://10.0.0.51:11434
@@ -110,12 +110,12 @@ model_list:
 router_settings:
   routing_strategy: latency-based-routing
   fallbacks:
-    - xlarge: ["large", "medium", "fast"]
-    - large: ["medium", "fast"]
+    - xlarge: ["large", "medium", "small"]
+    - large: ["medium", "small"]
 EOF
   cat > "${root}/services/osr-router/router.ini" <<'EOF'
 [tiers]
-fast = fast
+small = small
 medium = medium
 large = large
 xlarge = xlarge

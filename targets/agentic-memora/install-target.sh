@@ -51,7 +51,7 @@ staged its files. Settings:
   ROUTER_URL                      the router's base URL, http://address:port
                                   (required)
   AGENTIC_MEMORA_MODEL            the chat model that compares new facts with known
-                                  ones: a tier (fast, the default) or a model
+                                  ones: a tier (small, the default) or a model
                                   name. Kept between runs when unset; set and
                                   empty returns to the default
   AGENTIC_MEMORA_SKIP_CHAT_PROBE  true: do not test the model's JSON output
@@ -65,7 +65,9 @@ fi
 if [[ -f $etc/settings && -z ${AGENTIC_MEMORA_MODEL+set} ]]; then
   AGENTIC_MEMORA_MODEL=$(sed -n 's/^AGENTIC_MEMORA_MODEL=//p' "$etc/settings" | head -n1)
 fi
-model=${AGENTIC_MEMORA_MODEL:-fast}
+# "fast" is what the small tier was called before.
+[[ ${AGENTIC_MEMORA_MODEL:-} != fast ]] || AGENTIC_MEMORA_MODEL=small
+model=${AGENTIC_MEMORA_MODEL:-small}
 router_url=${ROUTER_URL:-}
 skip_probe=${AGENTIC_MEMORA_SKIP_CHAT_PROBE:-false}
 rotate_keys=${AGENTIC_MEMORA_ROTATE_KEYS:-false}

@@ -79,7 +79,7 @@ that fails keeps its CT for `--reconfigure`.
 | `OPENWEBUI` | `true` (`--reconfigure`: the recorded choice) | Run the chat endpoint and register it in Open WebUI as `pithagoras` |
 | `PITHAGORAS_API_PORT` | `4101` | Chat endpoint port, admitted from the router's address only |
 | `PITHAGORAS_API_PERMISSIONS` | `reject` | The endpoint's answer when Pithagoras asks to confirm something: `reject` or `allow` |
-| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `fast` | Open WebUI's port; the router model for its titles and tags (blank leaves it alone) |
+| `OPENWEBUI_PORT`, `TASK_MODEL` | Read from the router; `small` | Open WebUI's port; the router model for its titles and tags (blank leaves it alone) |
 | `HONCHO_URL`, `HONCHO_CT_ID` | The CT tagged `honcho` in the cluster | Honcho memory |
 | `OPEN_TERMINAL_URL`, `OPEN_TERMINAL_CT_ID` | The CT tagged `open-terminal` in the cluster | Open Terminal workspace |
 | `RAG_CT_ID`, `MEMORA_CT_ID`, `MEM0_CT_ID`, `AGENTIC_MEMORA_CT_ID` | The CT with that target's tag in the cluster | [Memory and document targets](../../AGENT_MEMORY.md); `none` disconnects |

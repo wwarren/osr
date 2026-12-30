@@ -1459,7 +1459,7 @@ prompt_target_settings > "$_out" 2>&1 <<< $'\n\n\nlarge\n'
 assert_eq "Honcho asks for its router chat model or tier" large "$HONCHO_MODEL"
 assert_contains "and no embedding model: it runs its own" "Qwen3-Embedding-0.6B runs on llama.cpp in Honcho's CT" "$(cat "$_out")"
 assert_not_contains "(no embedding question)" "Embedding" "$(grep -v 'Qwen3-Embedding' "$_out")"
-HONCHO_MODEL=fast
+HONCHO_MODEL=small
 TARGETS=""
 
 describe valid_honcho_context_tokens
@@ -1482,10 +1482,10 @@ assert_fail "DeepSeek refuses a unit suffix" valid_dsh_context_tokens 32k
 assert_fail "DeepSeek refuses a leading zero" valid_dsh_context_tokens 032768
 
 describe valid_honcho_model
-assert_ok "a router tier" valid_honcho_model fast
+assert_ok "a router tier" valid_honcho_model small
 assert_ok "an Ollama tag with a namespace" valid_honcho_model "hf.co/nomic-ai/nomic-embed-text:v1.5"
 assert_fail "empty" valid_honcho_model ""
-assert_fail "a leading dash" valid_honcho_model -fast
+assert_fail "a leading dash" valid_honcho_model -small
 assert_fail "a space" valid_honcho_model "nomic embed"
 
 describe valid_freellmapi_email
@@ -2612,16 +2612,16 @@ FREELLMAPI_ACCESS_CIDR=198.51.100.0/24 API_ALLOW_CIDR=192.0.2.0/24 run_target_pr
 assert_contains "its own access range wins" "freellmapi-env admin@osr.local|198.51.100.0/24|" "$(mock_calls)"
 unset FREELLMAPI_ACCESS_CIDR
 mock_reset_log
-OPENCODE_MODEL=fast API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner opencode
-assert_contains "the chosen model, and the router's API range for the web UI" "opencode-env fast|192.0.2.0/24" "$(mock_calls)"
+OPENCODE_MODEL=small API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner opencode
+assert_contains "the chosen model, and the router's API range for the web UI" "opencode-env small|192.0.2.0/24" "$(mock_calls)"
 mock_reset_log
 run_target_provisioner pithagoras
 assert_eq "Pithagoras gets its own CT and router, its model and portal range, and the token (Open WebUI)" \
   "provision pithagoras|927|192.0.2.107/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|
 pithagoras-env auto|192.0.2.107/24" "$(mock_calls)"
 mock_reset_log
-PITHAGORAS_MODEL=fast API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner pithagoras
-assert_contains "the chosen model, and the router's API range for the portal" "pithagoras-env fast|192.0.2.0/24" "$(mock_calls)"
+PITHAGORAS_MODEL=small API_ALLOW_CIDR=192.0.2.0/24 run_target_provisioner pithagoras
+assert_contains "the chosen model, and the router's API range for the portal" "pithagoras-env small|192.0.2.0/24" "$(mock_calls)"
 mock_reset_log
 STRATA_CONTEXT=131072 run_target_provisioner strata
 assert_contains "a model target gets its chosen window" "context-env ||131072||unset|" "$(mock_calls)"
@@ -2689,7 +2689,7 @@ assert_contains "Honcho gets every selected agent address" \
   "honcho-env 192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107||" "$(mock_calls)"
 assert_not_contains "and no embedding settings: it embeds in its own CT" "embedding-env" "$(mock_calls)"
 assert_contains "Honcho gets the router IP entered earlier" "router-ip 192.0.2.80" "$(mock_calls)"
-assert_contains "Honcho gets the selected router chat model" "chat-model fast" "$(mock_calls)"
+assert_contains "Honcho gets the selected router chat model" "chat-model small" "$(mock_calls)"
 assert_not_contains "an unset Honcho window is not passed (a first install sizes for 65536)" "context-env" "$(mock_calls)"
 mock_reset_log
 RAG_MCP_CT_ID=923; RAG_MCP_IP_CIDR=192.0.2.103/24; RAG_MCP_STORAGE=t-store
@@ -2712,14 +2712,14 @@ MEMORA_MEMORY_MB=9216 run_target_provisioner memora
 assert_contains "Memora reuses the Debian 13 template and gets the admin key" \
   "provision memora|924|192.0.2.104/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent, its memory and a model tier" \
-  "memora-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|9216|fast" "$(mock_calls)"
+  "memora-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|9216|small" "$(mock_calls)"
 mock_reset_log
 MEM0_CT_ID=925; MEM0_IP_CIDR=192.0.2.105/24; MEM0_STORAGE=t-store
 MEM0_MEMORY_MB=12288 run_target_provisioner mem0
 assert_contains "Mem0 reuses the Debian 13 template and gets the admin key" \
   "provision mem0|925|192.0.2.105/24|192.0.2.1|t-store|vmbr2|local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst|||910|8080|match|" "$(mock_calls)"
 assert_contains "with the router, every selected agent's address, a model and its own memory" \
-  "mem0-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|fast|12288" "$(mock_calls)"
+  "mem0-env 192.0.2.80|192.0.2.94 192.0.2.98 192.0.2.101 192.0.2.102 192.0.2.107|small|12288" "$(mock_calls)"
 mock_reset_log
 AGENTIC_MEMORA_CT_ID=926; AGENTIC_MEMORA_IP_CIDR=192.0.2.106/24; AGENTIC_MEMORA_STORAGE=t-store
 AGENTIC_MEMORA_MEMORY_MB=10240 AGENTIC_MEMORA_MODEL=medium run_target_provisioner agentic-memora
@@ -3354,7 +3354,7 @@ describe default_tier_selection
 # of them, and every tier must still get *a* server when there are not.
 for n in 1 2 3 4 5 6 8 9 12 20; do
   MODEL_SERVER_COUNT=$n
-  f="$(default_tier_selection fast)";  m="$(default_tier_selection medium)"
+  f="$(default_tier_selection small)";  m="$(default_tier_selection medium)"
   l="$(default_tier_selection large)"; x="$(default_tier_selection xlarge)"
   if (( n >= 4 )); then
     all="$(printf '%s,%s,%s,%s' "$f" "$m" "$l" "$x" | tr ',' '\n' | grep -c .)"
@@ -3376,7 +3376,7 @@ done
 MODEL_SERVER_COUNT=8
 first() { printf '%s' "${1%%,*}"; }
 assert_ok "tiers are assigned in ascending server order" bash -c "
-  f=\$(printf '%s' '$(default_tier_selection fast)'   | cut -d, -f1)
+  f=\$(printf '%s' '$(default_tier_selection small)'   | cut -d, -f1)
   m=\$(printf '%s' '$(default_tier_selection medium)' | cut -d, -f1)
   l=\$(printf '%s' '$(default_tier_selection large)'  | cut -d, -f1)
   x=\$(printf '%s' '$(default_tier_selection xlarge)' | cut -d, -f1)
@@ -3848,9 +3848,9 @@ describe prompt_model_servers
 MODEL_SERVER_COUNT=3; MODEL_SERVER_MIN=1; MODEL_SERVER_MAX=20
 MODEL_SERVER_1=10.0.0.51; MODEL_SERVER_2=10.0.0.52; MODEL_SERVER_3=10.0.0.53
 MODEL_SERVER_4=""; MODEL_SERVER_5=""
-TIER_FAST_SERVERS=""; TIER_MEDIUM_SERVERS=""; TIER_LARGE_SERVERS=""; TIER_XLARGE_SERVERS=""
-MODEL_FAST=a; MODEL_MEDIUM=b; MODEL_LARGE=c; MODEL_XLARGE=d; OLLAMA_KEEP_ALIVE=""
-MODEL_SERVERS=(); TIER_FAST_IDX=""; TIER_MEDIUM_IDX=""; TIER_LARGE_IDX=""; TIER_XLARGE_IDX=""
+TIER_SMALL_SERVERS=""; TIER_MEDIUM_SERVERS=""; TIER_LARGE_SERVERS=""; TIER_XLARGE_SERVERS=""
+MODEL_SMALL=a; MODEL_MEDIUM=b; MODEL_LARGE=c; MODEL_XLARGE=d; OLLAMA_KEEP_ALIVE=""
+MODEL_SERVERS=(); TIER_SMALL_IDX=""; TIER_MEDIUM_IDX=""; TIER_LARGE_IDX=""; TIER_XLARGE_IDX=""
 # Redirect to a file rather than $(...): command substitution runs the function
 # in a subshell, where its assignments to MODEL_SERVERS et al. are discarded.
 _pms_out="$(mktemp)"
@@ -4339,23 +4339,23 @@ out="$(remove_marker_file https://g/api/v1 o r main p.md 'not json' 2>&1)"
 assert_contains "missing sha is reported" "could not read" "$out"
 
 describe litellm_router_settings
-out="$(printf 'fast q@a\nmedium m@b\nlarge m@b\n' | litellm_router_settings)"
+out="$(printf 'small q@a\nmedium m@b\nlarge m@b\n' | litellm_router_settings)"
 assert_contains "sets retries"   "  num_retries: 2" "$out"
 assert_not_contains "no Kindi, no retry policy" "model_group_retry_policy" "$out"
 assert_contains "sets a timeout" "  timeout: 600" "$out"
-assert_contains "falls back to the nearest tier" '- fast: ["medium", "large"]' "$out"
-assert_contains "skips identical deployments"   '- medium: ["fast"]' "$out"
+assert_contains "falls back to the nearest tier" '- small: ["medium", "large"]' "$out"
+assert_contains "skips identical deployments"   '- medium: ["small"]' "$out"
 assert_not_contains "never names a tier without deployments" "xlarge" "$out"
-assert_not_contains "a single tier has no fallbacks" "fallbacks" "$(printf 'fast q@a\n' | litellm_router_settings)"
-out="$(printf 'fast q@http://a:11434\nmedium b@http://a:11434,kindi+http://k:8093\nlarge b@kindi+http://k:8093\n' | litellm_router_settings)"
+assert_not_contains "a single tier has no fallbacks" "fallbacks" "$(printf 'small q@a\n' | litellm_router_settings)"
+out="$(printf 'small q@http://a:11434\nmedium b@http://a:11434,kindi+http://k:8093\nlarge b@kindi+http://k:8093\n' | litellm_router_settings)"
 assert_contains "Kindi keeps the router's retries for other errors" "  num_retries: 2" "$out"
 assert_contains "a tier with Kindi gets a retry policy" "    medium:" "$out"
 assert_contains "a tier of Kindi alone too"             "    large:" "$out"
-assert_not_contains "a tier without Kindi has none"     "    fast:" "$out"
+assert_not_contains "a tier without Kindi has none"     "    small:" "$out"
 assert_contains "no retry after a Kindi timeout"        "      TimeoutErrorRetries: 0" "$out"
 assert_contains "one retry after a Kindi 429"           "      RateLimitErrorRetries: 1" "$out"
 assert_not_contains "no field LiteLLM 1.75 ignored"      "InternalServerErrorRetries" "$out"
-assert_not_contains "a tier without Kindi never falls back into Kindi" '- fast: ["medium"' "$out"
+assert_not_contains "a tier without Kindi never falls back into Kindi" '- small: ["medium"' "$out"
 assert_not_contains "nor a Kindi tier into its own Kindi server" '- medium: ["large"' "$out"
 
 describe initial_litellm_deployments
@@ -4365,12 +4365,12 @@ source <(sed -n '/^  emit_tier_deployments() {/,/^  }/p' "$SCRIPT")
 _saved_servers=("${MODEL_SERVERS[@]}")
 MODEL_SERVERS=("kindi+http://h:8093" "http://h:11434")
 OLLAMA_KEEP_ALIVE=""
-out="$(emit_tier_deployments fast bonsai2-2b '0')"
+out="$(emit_tier_deployments small bonsai2-2b '0')"
 assert_contains "Kindi uses OpenAI on the first install" "model: openai/bonsai2-2b" "$out"
 assert_contains "Kindi's initial base has /v1" "api_base: http://h:8093/v1" "$out"
 assert_contains "Kindi's initial timeout" "timeout: 3600" "$out"
 assert_not_contains "Kindi deployment does not use ignored retry field" "num_retries:" "$out"
-out="$(emit_tier_deployments fast qwen:7b '1')"
+out="$(emit_tier_deployments small qwen:7b '1')"
 assert_not_contains "Ollama keeps LiteLLM's timeout" "timeout: 3600" "$out"
 MODEL_SERVERS=("${_saved_servers[@]}")
 

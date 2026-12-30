@@ -95,14 +95,14 @@ OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:-}"
 KEEP_ALIVE_REFRESH_SECONDS="${KEEP_ALIVE_REFRESH_SECONDS:-240}"
 # Model tag served by each tier: defaults only. The prompts take the tags the
 # servers really have (what you `ollama pull`ed, or a non-Ollama server's ID).
-MODEL_FAST="${MODEL_FAST:-qwen2.5-coder}"
+MODEL_SMALL="${MODEL_SMALL:-${MODEL_FAST:-qwen2.5-coder}}"   # MODEL_FAST: its name before
 MODEL_MEDIUM="${MODEL_MEDIUM:-qwen3:14b}"
 MODEL_LARGE="${MODEL_LARGE:-qwen3.8:27b}"
 MODEL_XLARGE="${MODEL_XLARGE:-llama3.3:70b}"
 # Tier -> server assignment, as 1-based server numbers. Empty means "derive a
 # sensible default from the server count". A tier may list several servers;
 # LiteLLM load-balances across them with the configured latency routing.
-TIER_FAST_SERVERS="${TIER_FAST_SERVERS:-}"
+TIER_SMALL_SERVERS="${TIER_SMALL_SERVERS:-${TIER_FAST_SERVERS:-}}"
 TIER_MEDIUM_SERVERS="${TIER_MEDIUM_SERVERS:-}"
 TIER_LARGE_SERVERS="${TIER_LARGE_SERVERS:-}"
 TIER_XLARGE_SERVERS="${TIER_XLARGE_SERVERS:-}"
@@ -143,7 +143,7 @@ TARGET_HF_TOKEN="${HF_TOKEN:-}"
 unset HF_TOKEN
 # Populated by the prompts: normalised base URLs, and 0-based index lists.
 MODEL_SERVERS=()
-TIER_FAST_IDX=""
+TIER_SMALL_IDX=""
 TIER_MEDIUM_IDX=""
 TIER_LARGE_IDX=""
 TIER_XLARGE_IDX=""
@@ -1994,26 +1994,26 @@ prompt_target_settings() {
     prompt_until_valid "    Storage" "$storage_var" "${!storage_var:-$STORAGE}" valid_nonempty || return 1
     if [[ $name == honcho ]]; then
       echo "    Honcho's chat model comes from OSR and must support tools and structured output."
-      echo "    A tier (fast, medium, large, xlarge) is recommended: a usable model is picked again at each"
+      echo "    A tier (small, medium, large, xlarge) is recommended: a usable model is picked again at each"
       echo "    upgrade or reconfigure. A model name pins that one model."
-      prompt_until_valid "    Chat model or tier" HONCHO_MODEL "${HONCHO_MODEL:-fast}" valid_honcho_model || return 1
+      prompt_until_valid "    Chat model or tier" HONCHO_MODEL "${HONCHO_MODEL:-small}" valid_honcho_model || return 1
       echo "    Its embedding model needs no answer: Qwen3-Embedding-0.6B runs on llama.cpp in Honcho's CT."
       echo "    Its context window is asked with the model targets' windows, below."
     fi
     if [[ $name == memora ]]; then
       echo "    Memora's chat model comes from OSR and must answer in JSON. A tier is recommended:"
       echo "    a usable model is picked again at each upgrade or reconfigure."
-      prompt_until_valid "    Chat model or tier" MEMORA_MODEL "${MEMORA_MODEL:-fast}" valid_honcho_model || return 1
+      prompt_until_valid "    Chat model or tier" MEMORA_MODEL "${MEMORA_MODEL:-small}" valid_honcho_model || return 1
     fi
     if [[ $name == mem0 ]]; then
       echo "    A chat model from OSR picks the facts out of what Mem0 is told; it needs a 32768-token window."
-      echo "    A tier (fast, medium, large, xlarge) follows the router; a model name pins that one model."
-      prompt_until_valid "    Chat model or tier" MEM0_MODEL "${MEM0_MODEL:-fast}" valid_honcho_model || return 1
+      echo "    A tier (small, medium, large, xlarge) follows the router; a model name pins that one model."
+      prompt_until_valid "    Chat model or tier" MEM0_MODEL "${MEM0_MODEL:-small}" valid_honcho_model || return 1
     fi
     if [[ $name == agentic-memora ]]; then
       echo "    A chat model from OSR compares new facts with the known ones; it needs a 16384-token window."
-      echo "    A tier (fast, medium, large, xlarge) follows the router; a model name pins that one model."
-      prompt_until_valid "    Chat model or tier" AGENTIC_MEMORA_MODEL "${AGENTIC_MEMORA_MODEL:-fast}" valid_honcho_model || return 1
+      echo "    A tier (small, medium, large, xlarge) follows the router; a model name pins that one model."
+      prompt_until_valid "    Chat model or tier" AGENTIC_MEMORA_MODEL "${AGENTIC_MEMORA_MODEL:-small}" valid_honcho_model || return 1
     fi
     if [[ $name == freellmapi ]]; then
       freellmapi_host_ready || return 1
@@ -2994,7 +2994,7 @@ run_target_provisioner() {
     if [[ "$phase" == companion ]]; then
       export ROUTER_CT_ID="$router_ct" OPENWEBUI_PORT="$webui_port"
       if [[ "$name" == honcho ]]; then
-        export ROUTER_IP="$router_ip" HONCHO_MODEL="${HONCHO_MODEL:-fast}"
+        export ROUTER_IP="$router_ip" HONCHO_MODEL="${HONCHO_MODEL:-small}"
         export HONCHO_CLIENT_IPS="${client_ips:-${HONCHO_CLIENT_IPS:-}}"
         # Set and empty: Honcho's own budgets (not the first install's auto).
         [[ -z ${HONCHO_CONTEXT_TOKENS+set} ]] || export HONCHO_CONTEXT_TOKENS
@@ -3011,18 +3011,18 @@ run_target_provisioner() {
         [[ -z ${RAG_MCP_ROOTFS_GB:-} ]] || export ROOTFS_GB="$RAG_MCP_ROOTFS_GB"
       fi
       if [[ "$name" == memora ]]; then
-        export ROUTER_IP="$router_ip" MEMORA_MODEL="${MEMORA_MODEL:-fast}"
+        export ROUTER_IP="$router_ip" MEMORA_MODEL="${MEMORA_MODEL:-small}"
         export MEMORA_CLIENT_IPS="${client_ips:-${MEMORA_CLIENT_IPS:-}}"
         [[ -z ${MEMORA_MEMORY_MB:-} ]] || export MEMORY_MB="$MEMORA_MEMORY_MB"
         [[ -z ${MEMORA_ROOTFS_GB:-} ]] || export ROOTFS_GB="$MEMORA_ROOTFS_GB"
       fi
       if [[ "$name" == mem0 ]]; then
-        export ROUTER_IP="$router_ip" MEM0_MODEL="${MEM0_MODEL:-fast}" MEM0_CLIENT_IPS="${client_ips:-${MEM0_CLIENT_IPS:-}}"
+        export ROUTER_IP="$router_ip" MEM0_MODEL="${MEM0_MODEL:-small}" MEM0_CLIENT_IPS="${client_ips:-${MEM0_CLIENT_IPS:-}}"
         [[ -z ${MEM0_MEMORY_MB:-} ]] || export MEMORY_MB="$MEM0_MEMORY_MB"
         [[ -z ${MEM0_ROOTFS_GB:-} ]] || export ROOTFS_GB="$MEM0_ROOTFS_GB"
       fi
       if [[ "$name" == agentic-memora ]]; then
-        export ROUTER_IP="$router_ip" AGENTIC_MEMORA_MODEL="${AGENTIC_MEMORA_MODEL:-fast}" AGENTIC_MEMORA_CLIENT_IPS="${client_ips:-${AGENTIC_MEMORA_CLIENT_IPS:-}}"
+        export ROUTER_IP="$router_ip" AGENTIC_MEMORA_MODEL="${AGENTIC_MEMORA_MODEL:-small}" AGENTIC_MEMORA_CLIENT_IPS="${client_ips:-${AGENTIC_MEMORA_CLIENT_IPS:-}}"
         [[ -z ${AGENTIC_MEMORA_MEMORY_MB:-} ]] || export MEMORY_MB="$AGENTIC_MEMORA_MEMORY_MB"
         [[ -z ${AGENTIC_MEMORA_ROOTFS_GB:-} ]] || export ROOTFS_GB="$AGENTIC_MEMORA_ROOTFS_GB"
       fi
@@ -3518,33 +3518,33 @@ prompt_mattermost_config() {
 # model is the least likely to fit on an early, smaller host.
 default_tier_selection() {
   local tier="$1" n="$MODEL_SERVER_COUNT" base
-  local fast_start fast_end medium_start medium_end
+  local small_start small_end medium_start medium_end
   local large_start large_end xlarge_start xlarge_end
   if (( n <= 1 )); then
     echo "1"; return 0
   fi
   if (( n == 2 )); then
     case "$tier" in
-      fast)   echo "1" ;;
+      small)  echo "1" ;;
       *)      echo "2" ;;      # medium, large and xlarge share the second host
     esac
     return 0
   fi
   if (( n == 3 )); then
     case "$tier" in
-      fast)   echo "1" ;;
+      small)  echo "1" ;;
       medium) echo "2" ;;
       *)      echo "3" ;;      # large and xlarge share the third host
     esac
     return 0
   fi
   base=$(( n / 4 ))
-  fast_start=1;                    fast_end=$(( base ))
+  small_start=1;                    small_end=$(( base ))
   medium_start=$(( base + 1 ));    medium_end=$(( base * 2 ))
   large_start=$(( base * 2 + 1 )); large_end=$(( base * 3 ))
   xlarge_start=$(( base * 3 + 1 )); xlarge_end=$n         # absorbs the remainder
   case "$tier" in
-    fast)   seq_csv "$fast_start" "$fast_end" ;;
+    small)  seq_csv "$small_start" "$small_end" ;;
     medium) seq_csv "$medium_start" "$medium_end" ;;
     large)  seq_csv "$large_start" "$large_end" ;;
     xlarge) seq_csv "$xlarge_start" "$xlarge_end" ;;
@@ -3643,9 +3643,9 @@ prompt_model_servers() {
   echo "  Assign servers to tiers (comma-separated numbers; a tier may use"
   echo "  several servers, and LiteLLM will load-balance across them)."
 
-  prompt_until_valid "    fast tier   (short prompts / code)" tier_sel \
-    "${TIER_FAST_SERVERS:-$(default_tier_selection fast)}" valid_tier_selection
-  TIER_FAST_IDX="$(tier_selection_to_indices "$tier_sel")"
+  prompt_until_valid "    small tier  (short prompts / code)" tier_sel \
+    "${TIER_SMALL_SERVERS:-$(default_tier_selection small)}" valid_tier_selection
+  TIER_SMALL_IDX="$(tier_selection_to_indices "$tier_sel")"
 
   prompt_until_valid "    medium tier (mid-length prompts)" tier_sel \
     "${TIER_MEDIUM_SERVERS:-$(default_tier_selection medium)}" valid_tier_selection
@@ -3661,7 +3661,7 @@ prompt_model_servers() {
 
   echo
   echo "  Model tag served by each tier (must already be pulled on those hosts)."
-  prompt_until_valid "    fast   model" MODEL_FAST   "$MODEL_FAST"   valid_nonempty
+  prompt_until_valid "    small  model" MODEL_SMALL  "$MODEL_SMALL"  valid_nonempty
   prompt_until_valid "    medium model" MODEL_MEDIUM "$MODEL_MEDIUM" valid_nonempty
   prompt_until_valid "    large  model" MODEL_LARGE  "$MODEL_LARGE"  valid_nonempty
   prompt_until_valid "    xlarge model" MODEL_XLARGE "$MODEL_XLARGE" valid_nonempty
@@ -3674,7 +3674,7 @@ prompt_model_servers() {
 
   echo
   echo "  Routing plan:"
-  printf '    fast   -> %s (%s)\n' "$(indices_to_urls "$TIER_FAST_IDX")"   "$MODEL_FAST"
+  printf '    small  -> %s (%s)\n' "$(indices_to_urls "$TIER_SMALL_IDX")"  "$MODEL_SMALL"
   printf '    medium -> %s (%s)\n' "$(indices_to_urls "$TIER_MEDIUM_IDX")" "$MODEL_MEDIUM"
   printf '    large  -> %s (%s)\n' "$(indices_to_urls "$TIER_LARGE_IDX")"  "$MODEL_LARGE"
   printf '    xlarge -> %s (%s)\n' "$(indices_to_urls "$TIER_XLARGE_IDX")" "$MODEL_XLARGE"
@@ -3682,7 +3682,7 @@ prompt_model_servers() {
   # Servers that ended up in no tier would sit idle — worth saying out loud.
   local unused="" idx
   for (( idx = 0; idx < MODEL_SERVER_COUNT; idx++ )); do
-    case " ${TIER_FAST_IDX} ${TIER_MEDIUM_IDX} ${TIER_LARGE_IDX} ${TIER_XLARGE_IDX} " in
+    case " ${TIER_SMALL_IDX} ${TIER_MEDIUM_IDX} ${TIER_LARGE_IDX} ${TIER_XLARGE_IDX} " in
       *" $idx "*) ;;
       *) unused="${unused}${unused:+, }$(( idx + 1 ))" ;;
     esac
@@ -4618,12 +4618,12 @@ FREELLMAPI_MODELS=available
 SUBSCRIPTION_GATEWAY_BASE_URL=
 # Model servers, and which of them serves each tier (manage-model-servers
 # add, remove, set-tier, set-model).
-BACKEND_FAST=$(indices_to_urls "$TIER_FAST_IDX")
+BACKEND_SMALL=$(indices_to_urls "$TIER_SMALL_IDX")
 BACKEND_MEDIUM=$(indices_to_urls "$TIER_MEDIUM_IDX")
 BACKEND_LARGE=$(indices_to_urls "$TIER_LARGE_IDX")
 BACKEND_XLARGE=$(indices_to_urls "$TIER_XLARGE_IDX")
 MODEL_SERVERS=$(IFS=,; printf '%s' "${MODEL_SERVERS[*]}")
-MODEL_FAST=${MODEL_FAST}
+MODEL_SMALL=${MODEL_SMALL}
 MODEL_MEDIUM=${MODEL_MEDIUM}
 MODEL_LARGE=${MODEL_LARGE}
 MODEL_XLARGE=${MODEL_XLARGE}
@@ -4848,7 +4848,7 @@ _DEFAULTS = {
                               "entire codebase", "whole repository",
                               "research report", "literature review"]),
     },
-    "tiers": {"fast": "fast", "medium": "medium", "large": "large",
+    "tiers": {"small": "small", "medium": "medium", "large": "large",
               "xlarge": "xlarge"},
     "classification": {
         # What the keyword and length heuristics look at:
@@ -4925,7 +4925,7 @@ _DEFAULTS = {
         # request may use the whole context_length.
         "lmstudio_unified_kv": "false",
         # Parameter-count bands (in billions) each request class prefers.
-        "fast_params": "0:9",
+        "small_params": "0:9",
         "medium_params": "9:20",
         "large_params": "20:70",
         "xlarge_params": "70:999",
@@ -4973,7 +4973,7 @@ _DEFAULTS = {
         # another model (a bigger class first, then a smaller) before queueing.
         "spill": "true",
         # The smallest class a request with tools may spill down to.
-        "tools_spill_min_class": "fast",
+        "tools_spill_min_class": "small",
         # How long a conversation prefers the server and model that answered
         # it last, among equally good candidates. 0 turns it off.
         "sticky_seconds": "1800",
@@ -5082,12 +5082,32 @@ ROUTER_INI = os.getenv(
 )
 
 
+# The small tier's name before it was renamed. Clients, dispatchers and config
+# files may still use it: it is accepted everywhere, but never listed.
+LEGACY_SMALL = "fast"
+
+
 def _load_config(path: str) -> configparser.ConfigParser:
     cp = configparser.ConfigParser()
     cp.read_dict(_DEFAULTS)
     if os.path.exists(path):
         cp.read(path)
+        _read_fast_tier(cp, path)
     return cp
+
+
+def _read_fast_tier(cp: configparser.ConfigParser, path: str) -> None:
+    """Take the small tier's settings from a router.ini that still calls it
+    "fast", its name before. manage-model-servers renames them on its next
+    apply; until then they keep working."""
+    own = configparser.ConfigParser()
+    own.read(path)
+    for section, old, new in (("tiers", "fast", "small"), ("discovery", "fast_params", "small_params")):
+        if own.has_option(section, old) and not own.has_option(section, new):
+            cp.set(section, new, own.get(section, old))
+    for section, option in (("classification", "tools_min_class"), ("balancing", "tools_spill_min_class")):
+        if cp.get(section, option).strip().lower() == LEGACY_SMALL:
+            cp.set(section, option, "small")
 
 
 def _json_list(cp: configparser.ConfigParser, section: str, option: str) -> list:
@@ -5165,12 +5185,15 @@ XLARGE_KEYWORDS = _json_list(_cfg, "keywords", "xlarge")
 CODE_RE = keyword_pattern(CODE_KEYWORDS)
 LARGE_RE = keyword_pattern(LARGE_KEYWORDS)
 XLARGE_RE = keyword_pattern(XLARGE_KEYWORDS)
-TIER_FAST = _cfg.get("tiers", "fast")
+TIER_SMALL = _cfg.get("tiers", "small")
 TIER_MEDIUM = _cfg.get("tiers", "medium")
 TIER_LARGE = _cfg.get("tiers", "large")
 TIER_XLARGE = _cfg.get("tiers", "xlarge")
-TIER_NAMES = {TIER_FAST: "fast", TIER_MEDIUM: "medium", TIER_LARGE: "large",
+TIER_NAMES = {TIER_SMALL: "small", TIER_MEDIUM: "medium", TIER_LARGE: "large",
               TIER_XLARGE: "xlarge"}
+TIER_NAMES.setdefault(LEGACY_SMALL, "small")
+if TIER_SMALL == LEGACY_SMALL:      # router.ini and litellm_config.yaml not renamed yet
+    TIER_NAMES.setdefault("small", "small")
 
 # Cloud models are explicit choices. They are never mixed into local discovery
 # or automatic routing, which could otherwise incur API charges unexpectedly.
@@ -5371,7 +5394,7 @@ def _model_sizes(cp: configparser.ConfigParser) -> dict:
 
 MODEL_SIZES = _model_sizes(_cfg)
 BANDS = {
-    "fast": _band(_cfg, "fast_params"),
+    "small": _band(_cfg, "small_params"),
     "medium": _band(_cfg, "medium_params"),
     "large": _band(_cfg, "large_params"),
     "xlarge": _band(_cfg, "xlarge_params"),
@@ -5485,17 +5508,17 @@ def backend_headers(server: str) -> dict:
 
 CLASSIFY_SCOPE = _cfg.get("classification", "scope").strip().lower()
 VISION_STRICT = _cfg.getboolean("classification", "vision_strict")
-CLASS_ORDER = ("fast", "medium", "large", "xlarge")
+CLASS_ORDER = ("small", "medium", "large", "xlarge")
 TOOLS_MIN_CLASS = _cfg.get("classification", "tools_min_class").strip().lower()
 if TOOLS_MIN_CLASS and TOOLS_MIN_CLASS not in CLASS_ORDER:
     log.warning("ignoring [classification] tools_min_class = %r (use one of %s, "
                 "or blank)", TOOLS_MIN_CLASS, ", ".join(CLASS_ORDER))
     TOOLS_MIN_CLASS = ""
-TOOLS_SPILL_MIN_CLASS = _cfg.get("balancing", "tools_spill_min_class").strip().lower() or "fast"
+TOOLS_SPILL_MIN_CLASS = _cfg.get("balancing", "tools_spill_min_class").strip().lower() or "small"
 if TOOLS_SPILL_MIN_CLASS not in CLASS_ORDER:
     log.warning("ignoring [balancing] tools_spill_min_class = %r (use one of %s)",
                 TOOLS_SPILL_MIN_CLASS, ", ".join(CLASS_ORDER))
-    TOOLS_SPILL_MIN_CLASS = "fast"
+    TOOLS_SPILL_MIN_CLASS = "small"
 TOOLS_STRICT = _cfg.getboolean("classification", "tools_strict")
 TOOL_KINDS = frozenset(k for k in _json_list(_cfg, "classification", "tool_kinds")
                        if k in OPENAI_KINDS)
@@ -5530,12 +5553,13 @@ ROUTER_PORT = int(os.getenv("ROUTER_PORT", "8000"))
 
 # Historical names for each tier's backend env key, newest first. The keys
 # dropped their QWEN_ infix when the router stopped being Qwen-specific, and
-# "heavy" was then renamed "large" when the xlarge tier was added. A service
+# "heavy" was then renamed "large" when the xlarge tier was added, and "fast"
+# later became "small". A service
 # can start against a router.env that manage-model-servers.sh has not migrated
 # yet -- without these fallbacks such a start looks healthy while resolving no
 # backends at all.
 _TIER_ENV_ALIASES = {
-    "fast": ("BACKEND_FAST", "BACKEND_QWEN_FAST"),
+    "small": ("BACKEND_SMALL", "BACKEND_FAST", "BACKEND_QWEN_FAST"),
     "medium": ("BACKEND_MEDIUM", "BACKEND_QWEN_MEDIUM"),
     "large": ("BACKEND_LARGE", "BACKEND_HEAVY", "BACKEND_QWEN_HEAVY"),
     "xlarge": ("BACKEND_XLARGE",),
@@ -5573,7 +5597,7 @@ def _discovery_servers() -> list:
     if every_host:
         return every_host
     return _split(",".join(
-        _tier_env(t) for t in ("fast", "medium", "large", "xlarge")))
+        _tier_env(t) for t in ("small", "medium", "large", "xlarge")))
 
 
 SERVERS = _discovery_servers()
@@ -6667,7 +6691,7 @@ app.add_middleware(RequestMiddleware)
 
 
 # --- request analysis ---------------------------------------------------------
-_CLASS_TO_TIER = {"fast": "TIER_FAST", "medium": "TIER_MEDIUM",
+_CLASS_TO_TIER = {"small": "TIER_SMALL", "medium": "TIER_MEDIUM",
                   "large": "TIER_LARGE", "xlarge": "TIER_XLARGE"}
 
 
@@ -6677,7 +6701,7 @@ def classify_text(text: str) -> dict:
     approx_tokens = len(text.split()) * 1.3
     is_code = matches_keywords(CODE_RE, text)
     if CODE_FIRST and is_code:
-        request_class = "fast"
+        request_class = "small"
     elif approx_tokens > TOKEN_THRESHOLD_XLARGE or matches_keywords(XLARGE_RE, text):
         request_class = "xlarge"
     elif approx_tokens > TOKEN_THRESHOLD_LARGE or matches_keywords(LARGE_RE, text):
@@ -6685,7 +6709,7 @@ def classify_text(text: str) -> dict:
     elif approx_tokens > TOKEN_THRESHOLD_MEDIUM:
         request_class = "medium"
     else:
-        request_class = "fast"
+        request_class = "small"
     return {"class": request_class, "code": is_code,
             "approx_tokens": round(approx_tokens)}
 
@@ -6867,7 +6891,7 @@ def score_entry(entry: dict, need: dict) -> float:
         position = max(0.0, min(position, 1.0))
         if need["class"] in ("large", "xlarge"):
             score += W_LARGER * position
-        elif need["class"] == "fast":
+        elif need["class"] == "small":
             score += W_SMALLER * (1.0 - position)
     if member:
         # Ahead of any model that is only the right size: the tier's own
@@ -8058,7 +8082,8 @@ async def list_models(request: Request):
     if request.headers.get("x-router-subscription") == "1":
         return await _proxy_subscription(request)
     seen, data = set(), []
-    for alias in ("auto", TIER_FAST, TIER_MEDIUM, TIER_LARGE, TIER_XLARGE):
+    small = "small" if TIER_SMALL == LEGACY_SMALL else TIER_SMALL
+    for alias in ("auto", small, TIER_MEDIUM, TIER_LARGE, TIER_XLARGE):
         if alias and alias not in seen:
             seen.add(alias)
             data.append({"id": alias, "object": "model", "owned_by": "router"})
@@ -8580,7 +8605,7 @@ LITELLM_CONFIG = (os.getenv("MONITOR_LITELLM_CONFIG") or "").strip() or os.path.
 # rather than everything a host happens to have pulled (which would thrash VRAM).
 # Only used when litellm_config.yaml cannot be read (a comma list is allowed).
 TIER_MODELS = {
-    "fast": (os.getenv("MODEL_FAST", "") or "").strip(),
+    "small": (os.getenv("MODEL_SMALL") or os.getenv("MODEL_FAST", "") or "").strip(),
     "medium": (os.getenv("MODEL_MEDIUM", "") or "").strip(),
     "large": (os.getenv("MODEL_LARGE") or os.getenv("MODEL_HEAVY", "") or "").strip(),
     "xlarge": (os.getenv("MODEL_XLARGE", "") or "").strip(),
@@ -8601,12 +8626,13 @@ def _url_list(value: str) -> list:
 
 # Historical names for each tier's backend env key, newest first. The keys
 # dropped their QWEN_ infix when the router stopped being Qwen-specific, and
-# "heavy" was then renamed "large" when the xlarge tier was added.
+# "heavy" was then renamed "large" when the xlarge tier was added, and "fast"
+# later became "small".
 # manage-model-servers.sh rewrites router.env on its next write, but a service
 # can start against a file that has not been migrated yet -- without these
 # fallbacks such a start looks healthy while routing to nothing at all.
 _TIER_ENV_ALIASES = {
-    "fast": ("BACKEND_FAST", "BACKEND_QWEN_FAST"),
+    "small": ("BACKEND_SMALL", "BACKEND_FAST", "BACKEND_QWEN_FAST"),
     "medium": ("BACKEND_MEDIUM", "BACKEND_QWEN_MEDIUM"),
     "large": ("BACKEND_LARGE", "BACKEND_HEAVY", "BACKEND_QWEN_HEAVY"),
     "xlarge": ("BACKEND_XLARGE",),
@@ -8621,7 +8647,7 @@ def _tier_env(tier: str) -> str:
     return ""
 
 
-BACKENDS = {tier: _url_list(_tier_env(tier)) for tier in ("fast", "medium", "large", "xlarge")}
+BACKENDS = {tier: _url_list(_tier_env(tier)) for tier in ("small", "medium", "large", "xlarge")}
 BACKENDS = {tier: urls for tier, urls in BACKENDS.items() if urls}
 
 
@@ -9193,13 +9219,13 @@ PYEOF
       fi
     done
   }
-  emit_tier_deployments fast   "$MODEL_FAST"   "$TIER_FAST_IDX"
+  emit_tier_deployments small  "$MODEL_SMALL"  "$TIER_SMALL_IDX"
   emit_tier_deployments medium "$MODEL_MEDIUM" "$TIER_MEDIUM_IDX"
   emit_tier_deployments large  "$MODEL_LARGE"  "$TIER_LARGE_IDX"
   emit_tier_deployments xlarge "$MODEL_XLARGE" "$TIER_XLARGE_IDX"
   # Fallbacks only between tiers that actually have deployments (a fallback
   # to an empty tier fails LiteLLM's config and `manage apply` validation).
-  for _t in fast:"$MODEL_FAST":"$TIER_FAST_IDX" medium:"$MODEL_MEDIUM":"$TIER_MEDIUM_IDX" \
+  for _t in small:"$MODEL_SMALL":"$TIER_SMALL_IDX" medium:"$MODEL_MEDIUM":"$TIER_MEDIUM_IDX" \
             large:"$MODEL_LARGE":"$TIER_LARGE_IDX" xlarge:"$MODEL_XLARGE":"$TIER_XLARGE_IDX"; do
     IFS=: read -r _name _tag _idx <<< "$_t"
     [[ -n "${_idx// /}" ]] || continue
@@ -9311,7 +9337,7 @@ large = ["analyze", "evaluate", "optimise", "optimize", "architecture", "mathema
 xlarge = ["prove", "derive", "rigorous", "comprehensive", "exhaustive", "step by step proof", "entire codebase", "whole repository", "research report", "literature review"]
 
 [tiers]
-fast = fast
+small = small
 medium = medium
 large = large
 xlarge = xlarge
@@ -9404,7 +9430,7 @@ lmstudio_loaded_only = false
 # Cache on, so one request may use the whole context_length.
 lmstudio_unified_kv = false
 # Parameter-count bands (billions) each request class prefers: low:high
-fast_params = 0:9
+small_params = 0:9
 medium_params = 9:20
 large_params = 20:70
 xlarge_params = 70:999
@@ -9469,9 +9495,9 @@ busy_penalty = 0.03
 # never to a smaller one. Slots per server: manage-model-servers set-slots
 # (1 when unknown). false: the best fit takes every request, however long its queue.
 spill = true
-# The smallest class a request with tools (agents) may be sent down to: fast,
+# The smallest class a request with tools (agents) may be sent down to: small,
 # medium or large. Raise it if the small models handle tools badly.
-tools_spill_min_class = fast
+tools_spill_min_class = small
 # A conversation prefers the server and model that answered it last, among
 # equally good candidates, for this many seconds after its last answer: the
 # server still holds the conversation's prompt cache, and the model stays the
@@ -9851,7 +9877,7 @@ Commands:
                              needs polystrata://host.
                              Detection sends no API key.
   remove <addr> [addr...]    Remove server(s) by address (or by list number)
-  set-tier <tier> <addr...>  Replace a tier's servers (tier: fast|medium|large|xlarge)
+  set-tier <tier> <addr...>  Replace a tier's servers (tier: small|medium|large|xlarge)
   set-model <tier> <model[,model...]>
                              Set the model(s) for EVERY server in a tier
   set-server-model <tier> <server> <model[,model...]>
@@ -9978,13 +10004,13 @@ Examples (one or more for every command and option):
 
   Adding and removing servers
     manage-model-servers.sh add 10.0.0.55 --tier large --apply
-    manage-model-servers.sh add ollama7.lan:11434 --tier fast,medium --apply --commit
+    manage-model-servers.sh add ollama7.lan:11434 --tier small,medium --apply --commit
     manage-model-servers.sh add http://10.0.0.56:11434 10.0.0.57 --tier medium
-    manage-model-servers.sh add lmstudio://10.0.0.9 --tier fast --apply
+    manage-model-servers.sh add lmstudio://10.0.0.9 --tier small --apply
     manage-model-servers.sh add 10.0.0.14:8093 --type kindi --tier xlarge --apply
     manage-model-servers.sh add colibri://10.0.0.15 --tier large --apply
     manage-model-servers.sh add polystrata://10.0.0.16 --tier medium --apply
-    manage-model-servers.sh add 10.0.0.60 --no-probe --type ollama --tier fast
+    manage-model-servers.sh add 10.0.0.60 --no-probe --type ollama --tier small
     manage-model-servers.sh add 10.0.0.61 --tier large --dry-run
     manage-model-servers.sh remove 10.0.0.52 --apply
     manage-model-servers.sh remove 3 --yes --apply
@@ -9992,9 +10018,9 @@ Examples (one or more for every command and option):
 
   Tiers and models
     manage-model-servers.sh set-tier large 10.0.0.54 10.0.0.55 --apply
-    manage-model-servers.sh set-tier fast strata://10.0.0.8 --type strata --apply
+    manage-model-servers.sh set-tier small strata://10.0.0.8 --type strata --apply
     manage-model-servers.sh set-model large qwen3:32b --apply --commit
-    manage-model-servers.sh set-model fast llama3.2:3b --no-probe
+    manage-model-servers.sh set-model small llama3.2:3b --no-probe
     manage-model-servers.sh set-server-model large 10.0.0.54 llama3.3:70b --apply
     manage-model-servers.sh set-server-model medium 192.0.2.14 smtek/Qwen3.8-27B:Q3_K_XL-16gb --apply
     manage-model-servers.sh set-model xlarge llama3.3:70b,qwen3:235b --apply
@@ -10497,6 +10523,85 @@ ini_get() {
     }' "$1"
 }
 
+# Rename the "fast" tier to "small" in a config repo written before the rename:
+# router.env's keys, router.ini's options and the tier's model_name and
+# fallbacks in litellm_config.yaml. An alias chosen in router.ini is kept. Runs
+# before every commit, apply and change of servers or models; a renamed repo
+# is left alone.
+migrate_small_tier() {
+  local changed
+  $DRY_RUN && return 0
+  changed="$(python3 - "$ENV_FILE" "$ROUTER_INI" "$LITELLM_YAML" <<'PY'
+import os, re, sys
+
+env, ini, yaml = sys.argv[1:4]
+
+
+def read(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", newline="") as source:
+        return source.read()
+
+
+def save(path, old, new):
+    if new == old:
+        return
+    # In place, so the file keeps its owner and mode.
+    with open(path, "w", encoding="utf-8", newline="") as target:
+        target.write(new)
+    print(os.path.basename(path))
+
+
+text = read(env)
+if text is not None:
+    new = text
+    for old_key, key in (("BACKEND_FAST", "BACKEND_SMALL"), ("MODEL_FAST", "MODEL_SMALL")):
+        if re.search(r"(?m)^%s=" % key, new):
+            new = re.sub(r"(?m)^%s=.*\n?" % old_key, "", new)
+        else:
+            new = re.sub(r"(?m)^%s=" % old_key, key + "=", new)
+    save(env, text, new)
+
+alias = "small"
+text = read(ini)
+if text is not None:
+    out, section = [], ""
+    for line in text.splitlines(keepends=True):
+        header = re.match(r"\s*\[([^]]+)\]", line)
+        if header:
+            section = header.group(1).strip()
+        elif section == "tiers":
+            line = re.sub(r"^fast(\s*[=:])", r"small\1", line)
+            line = re.sub(r"^(small\s*[=:]\s*)fast(\s*)$", r"\1small\2", line)
+            chosen = re.match(r"small\s*[=:]\s*(\S+)", line)
+            alias = chosen.group(1) if chosen else alias
+        elif section == "discovery":
+            line = re.sub(r"^fast_params(\s*[=:])", r"small_params\1", line)
+        elif section in ("classification", "balancing"):
+            line = re.sub(r"(?i)^(tools_(?:spill_)?min_class\s*[=:]\s*)fast(\s*)$", r"\1small\2", line)
+        out.append(line)
+    save(ini, text, "".join(out))
+
+text = read(yaml)
+if text is not None and alias == "small":
+    new = re.sub(r"(?m)^(\s*-\s*model_name:\s*)fast(\s*)$", r"\1small\2", text)
+    out, block = [], ""
+    for line in new.splitlines(keepends=True):
+        key = re.match(r"  (\w+):", line)
+        if key or re.match(r"\S", line):
+            block = key.group(1) if key else ""
+        elif block == "fallbacks":
+            line = re.sub(r"^(\s*-\s*)fast:", r"\1small:", line).replace('"fast"', '"small"')
+        elif block == "model_group_retry_policy":
+            line = re.sub(r"^    fast:", "    small:", line)
+        out.append(line)
+    save(yaml, text, "".join(out))
+PY
+)" || die "Could not rename the fast tier to small in ${REPO_DIR}."
+  [[ -z "$changed" ]] || note "The fast tier is now called small: renamed it in $(paste -sd, - <<< "$changed" | sed 's/,/, /g')."
+}
+
 # Take out of the version-controlled env file the settings older installers
 # wrote there that do nothing, or only repeat another setting:
 #   * LITELLM_HEALTH_URL and MODEL_SERVER_COUNT are read by nothing;
@@ -10546,19 +10651,21 @@ SETTINGS
 # or an invalid tier silently yields an empty key and corrupts router.env.
 tier_env_key() {
   case "$1" in
-    fast)   echo "BACKEND_FAST" ;;
+    small)  echo "BACKEND_SMALL" ;;
     medium) echo "BACKEND_MEDIUM" ;;
     large)  echo "BACKEND_LARGE" ;;
     xlarge) echo "BACKEND_XLARGE" ;;
-    *) die "unknown tier '$1' (expected fast, medium, large or xlarge)" ;;
+    *) die "unknown tier '$1' (expected small, medium, large or xlarge)" ;;
   esac
 }
 
-# Tier model_name comes from router.ini so custom names are honoured.
+# Tier model_name comes from router.ini so custom names are honoured. The small
+# tier was called "fast" before; migrate_small_tier renames it in the files.
 tier_model_name() {
   local key="$1" val=""
   if [[ -f "$ROUTER_INI" ]]; then
     val="$(awk -v k="$key" '/^\[tiers\]/{f=1;next} /^\[/{f=0} f && $1==k {print $3; exit}' "$ROUTER_INI")"
+    if [[ "$key" == small && -z "$val" ]]; then val="$(ini_get "$ROUTER_INI" tiers fast)"; fi
   fi
   printf '%s' "${val:-${key}}"
 }
@@ -10596,6 +10703,8 @@ get_servers()  { csv_to_lines "$(env_get MODEL_SERVERS)"; }
 get_tier() {
   local __k
   __k="$(tier_env_key "$1")" || return 1
+  # Not migrated yet (list and --dry-run write nothing): the old key.
+  if [[ "$__k" == BACKEND_SMALL ]] && ! kv_has "$ENV_FILE" "$__k"; then __k=BACKEND_FAST; fi
   csv_to_lines "$(env_get "$__k")"
 }
 
@@ -10760,7 +10869,7 @@ tags_contain() { [[ ",$1," == *",$2,"* ]]; }
 # --- rendering ----------------------------------------------------------------
 tiers_of() {  # which tiers reference this URL
   local url="$1" tier out=""
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     if get_tier "$tier" | contains_line "$url"; then
       out="${out}${out:+,}${tier}"
     fi
@@ -10804,7 +10913,7 @@ cmd_list() {
   echo "Tier assignments (one row per server):"
   printf '  %-7s %-14s %-34s %s\n' "TIER" "ALIAS" "SERVER" "MODEL"
   local tier alias tag url any
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     alias="$(tier_model_name "$tier")"
     any=false
     while IFS= read -r url || [[ -n "$url" ]]; do
@@ -11064,7 +11173,7 @@ regenerate_litellm() {
   tmp="$(mktemp)"
   {
     echo "model_list:"
-    for tier in fast medium large xlarge; do
+    for tier in small medium large xlarge; do
       name="$(tier_model_name "$tier")"
       tier_tag="${TIER_MODEL_OVERRIDE[$tier]:-}"
       [[ -n "$tier_tag" ]] || tier_tag="$(current_tier_tag "$name")"
@@ -11288,7 +11397,7 @@ cmd_remove() {
     env_set MODEL_SERVER_SLOTS "$(slots_without "${to_remove[@]}" | lines_to_csv)"
   fi
 
-  for tier in fast medium large xlarge; do
+  for tier in small medium large xlarge; do
     key="$(tier_env_key "$tier")" || exit 1
     kept="$(get_tier "$tier" | grep -vxF -f <(printf '%s\n' "${to_remove[@]}") | lines_to_csv || true)"
     if [[ "$kept" != "$(get_tier "$tier" | lines_to_csv)" ]]; then
@@ -11572,8 +11681,8 @@ cmd_models() {
     END { if (prev != "") printf "  %-30s %s\n", prev, hosts }'
   rm -f "$tmp"
   echo
-  echo "Set one for a tier with:  $0 set-model <fast|medium|large|xlarge> <model>"
-  echo "Add one more to a tier:   $0 add-model <fast|medium|large|xlarge> <model> [server...]"
+  echo "Set one for a tier with:  $0 set-model <small|medium|large|xlarge> <model>"
+  echo "Add one more to a tier:   $0 add-model <small|medium|large|xlarge> <model> [server...]"
 }
 
 cmd_set_model() {
@@ -12054,7 +12163,7 @@ try:
     for option in ("xlarge", "large", "medium"):
         if cp.has_option("thresholds", option):
             int(cp.get("thresholds", option))
-    for option in ("fast_params", "medium_params", "large_params", "xlarge_params"):
+    for option in ("small_params", "medium_params", "large_params", "xlarge_params"):
         if cp.has_option("discovery", option):
             low, high = cp.get("discovery", option).split(":", 1)
             if float(low) > float(high):
@@ -12066,9 +12175,9 @@ try:
             err(rel, "[%s] %s must not be negative" % (section, option))
     if cp.has_option("balancing", "spill"):
         cp.getboolean("balancing", "spill")
-    if cp.get("balancing", "tools_spill_min_class", fallback="fast").strip().lower() \
-            not in ("", "fast", "medium", "large", "xlarge"):
-        err(rel, "[balancing] tools_spill_min_class must be fast, medium, large or xlarge")
+    if cp.get("balancing", "tools_spill_min_class", fallback="small").strip().lower() \
+            not in ("", "small", "medium", "large", "xlarge"):
+        err(rel, "[balancing] tools_spill_min_class must be small, medium, large or xlarge")
 except (configparser.Error, ValueError) as exc:
     err(rel, str(exc))
 
@@ -12442,6 +12551,7 @@ cmd_apply() {
   # preserve the executable bit, and we invoke it via `bash` anyway.
   [[ -f "$APPLY_SCRIPT" ]] || die "apply script not found: ${APPLY_SCRIPT}"
   migrate_secrets
+  migrate_small_tier
   tidy_env
   sync_kindi_timeouts
 
@@ -13126,6 +13236,7 @@ cmd_commit() {
     return 0
   }
   migrate_secrets
+  migrate_small_tier
   tidy_env
   git -C "$REPO_DIR" add -A
   if git -C "$REPO_DIR" diff --cached --quiet; then
@@ -13409,6 +13520,10 @@ ensure_config_or_forward
 if command_writes "$COMMAND" && ! $DRY_RUN && ! lock_inherited; then
   acquire_config_lock
 fi
+case "$COMMAND" in
+  add|remove|set-tier|set-model|set-server-model|add-model|remove-model|set-keepalive|set-cloud-models)
+    migrate_small_tier ;;
+esac
 $DRY_RUN && note "(dry run — no files will be written)"
 
 case "$COMMAND" in
@@ -14857,7 +14972,7 @@ cat > "$motd_tmp" <<EOF
 
   MODEL TIERS  ->  MODEL SERVER(S)
   ---------------------------------------------------------------------------
-   fast     ->  $(indices_to_urls "$TIER_FAST_IDX")   (${MODEL_FAST})
+   small    ->  $(indices_to_urls "$TIER_SMALL_IDX")   (${MODEL_SMALL})
    medium   ->  $(indices_to_urls "$TIER_MEDIUM_IDX")   (${MODEL_MEDIUM})
    large    ->  $(indices_to_urls "$TIER_LARGE_IDX")   (${MODEL_LARGE})
    xlarge   ->  $(indices_to_urls "$TIER_XLARGE_IDX")   (${MODEL_XLARGE})

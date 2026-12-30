@@ -120,7 +120,7 @@ the same agent).
 | `NVM_VERSION` / `NVM_INSTALLER_SHA256` | `v0.42.0` / its known hash | Another `NVM_VERSION` has no default hash: set one or it is reported unchecked |
 | `OPENWEBUI` | `true` | `false`: no chat endpoint, registration or token; the Gateway still runs for CLI, Control UI and channels |
 | `OPENCLAW_DASHBOARD` | `true` | Control UI on every CT IPv4 address; with neither this nor Open WebUI the Gateway binds loopback only |
-| `TASK_MODEL` | `fast` | As for Hermes (set only when unset or pointing at an OpenClaw agent) |
+| `TASK_MODEL` | `small` | As for Hermes (set only when unset or pointing at an OpenClaw agent) |
 | `OPENCLAW_PORT` | `18789` | Gateway port (WebSocket, Control UI, HTTP API) |
 | `OPEN_TERMINAL_URL` | — | Open Terminal gateway (`http://IP:port`); offered when a CT tagged `open-terminal` is on this host. Kept by `--reconfigure`; `OPEN_TERMINAL_URL=` disconnects and revokes. `OPEN_TERMINAL_CT_ID` (detected from the address) or `OPEN_TERMINAL_KEY_FILE` |
 | `EGRESS` | `restricted` | See [Network](#network) |

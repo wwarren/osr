@@ -47,7 +47,7 @@ class Fixture(BaseHTTPRequestHandler):
                       {"name": "embed-model", "server": here, "is_embedding": True, "context_length": 65536, "loaded": True}]
             return self.reply(200, {"enabled": True, "servers": [here], "server_status": {here: {"up": True}}, "models": models})
         if self.path == "/v1/models":
-            return self.reply(200, {"data": [{"id": name} for name in ("fast", *([] if state["hidden"] else ["chat-model"]))]})
+            return self.reply(200, {"data": [{"id": name} for name in ("small", *([] if state["hidden"] else ["chat-model"]))]})
         self.reply(404, {})
 
     def do_POST(self):
@@ -85,7 +85,7 @@ class ProxyTest(unittest.TestCase):
         pathlib.Path(self.directory, name).write_text(text)
 
     def settings(self, **changes):
-        values = {"ROUTER_URL": "http://127.0.0.1:%s" % self.server.server_port, "AGENTIC_MEMORA_MODEL": "fast",
+        values = {"ROUTER_URL": "http://127.0.0.1:%s" % self.server.server_port, "AGENTIC_MEMORA_MODEL": "small",
                   "AGENTIC_MEMORA_SKIP_CHAT_PROBE": "false", **changes}
         self.write("proxy.settings", "".join("%s=%s\n" % pair for pair in values.items()))
 
@@ -137,13 +137,13 @@ class ProxyTest(unittest.TestCase):
         self.settings(RESOLVED_MODEL="chat-model")
         dispatcher = proxy.dispatcher_for(self.directory)[1]
         self.state["served"] = 4096
-        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+        self.assertEqual([], list(dispatcher.candidates({"model": "small", "messages": []})))
         proxy.direct.Handler.dispatcher = dispatcher
         local = proxy.direct.DispatchServer(("127.0.0.1", 0), proxy.direct.Handler)
         threading.Thread(target=local.serve_forever, daemon=True).start()
         self.addCleanup(local.server_close)
         self.addCleanup(local.shutdown)
-        body = json.dumps({"model": "fast", "messages": [{"role": "user", "content": "x"}]}).encode()
+        body = json.dumps({"model": "small", "messages": [{"role": "user", "content": "x"}]}).encode()
         with self.assertRaises(HTTPError) as refused:
             urlopen(Request(f"http://127.0.0.1:{local.server_port}/v1/chat/completions", body,
                             {"Content-Type": "application/json"}), timeout=10)
@@ -165,19 +165,19 @@ class ProxyTest(unittest.TestCase):
         with urlopen(base + "/healthz", timeout=10) as response:
             self.assertEqual(200, response.status)
         with urlopen(base + "/v1/models", timeout=10) as response:
-            self.assertEqual(["fast"], [item["id"] for item in json.load(response)["data"]])
+            self.assertEqual(["small"], [item["id"] for item in json.load(response)["data"]])
 
         def chat(model):
             body = json.dumps({"model": model, "messages": [{"role": "user", "content": "x"}]}).encode()
             with urlopen(Request(base + "/v1/chat/completions", body, {"Content-Type": "application/json"}), timeout=10) as response:
                 return json.load(response)
-        self.assertEqual(ANSWER, chat("fast")["choices"][0]["message"]["content"])
+        self.assertEqual(ANSWER, chat("small")["choices"][0]["message"]["content"])
         self.assertEqual("chat-model", self.state["chat"][-1]["model"])
         with self.assertRaises(HTTPError) as caught:
             chat("another")
         caught.exception.close()
         self.settings(RESOLVED_MODEL="gone-model")
-        self.assertEqual([], list(proxy.dispatcher_for(self.directory)[1].candidates({"model": "fast", "messages": []})))
+        self.assertEqual([], list(proxy.dispatcher_for(self.directory)[1].candidates({"model": "small", "messages": []})))
 
     def test_a_model_the_router_lists_late_is_waited_for(self):
         self.settings(AGENTIC_MEMORA_MODEL="Chat-Model")

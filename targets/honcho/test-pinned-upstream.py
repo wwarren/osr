@@ -78,7 +78,7 @@ def honcho_env():
         Path(tmp, "budgets.settings").write_text("")
         script = text[start:end] + "}\n"
         env = {"PATH": os.environ["PATH"], "KINDI_READ_TIMEOUT_SECONDS": str(BUDGET), "etc": tmp,
-               "deploy": tmp, "db_password": "pw", "model": "fast", "proxy_url": "http://127.0.0.1:9",
+               "deploy": tmp, "db_password": "pw", "model": "small", "proxy_url": "http://127.0.0.1:9",
                "structured_output_mode": "",
                **{name: installer_value(name) for name in
                   ("embedding_model", "embedding_dimensions", "embedding_url")}}
@@ -223,7 +223,7 @@ def main(checkout):
                                 api_key="x", max_retries=0)
     started = time.monotonic()
     try:
-        asyncio.run(client.chat.completions.create(model="fast", messages=[{"role": "user", "content": "hi"}],
+        asyncio.run(client.chat.completions.create(model="small", messages=[{"role": "user", "content": "hi"}],
                                                    timeout=want))
         error = None
     except openai.APITimeoutError as exc:

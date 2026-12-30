@@ -134,7 +134,7 @@ if manifest_field "$tmp_root/bad.json" tarball >/dev/null || manifest_field "$tm
 fi
 pass 'releases: exact versions, the platform build (baseline without AVX2) matching the release, registry-only tarballs, sha512 integrity'
 
-printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"fast"}]}' > "$tmp_root/osr.json"
+printf '{"object":"list","data":[{"id":"qwen3:32b"},{"id":"auto"},{"id":"small"}]}' > "$tmp_root/osr.json"
 printf '{"data":[{"id":"tool-model","owned_by":"strata-a"}]}' > "$tmp_root/strata.json"
 printf '{"strata-down":{"settings":{"baseURL":"x"},"models":{"kept":{}}},"gone":{"settings":{"baseURL":"y"}}}' > "$tmp_root/prev.json"
 providers=$(providers_json 65536 8192 http://127.0.0.1:8765 "$tmp_root/prev.json" \
@@ -147,7 +147,7 @@ osr = p["osr"]
 assert osr["package"] == "@opencode/ai/providers/openai-compatible"
 assert osr["settings"] == {"baseURL": "http://127.0.0.1:8765/v1", "apiKey": "no-key"}
 assert osr["compatibility"] == {"maxTokensField": "max_tokens"}
-assert list(osr["models"]) == ["auto", "fast", "qwen3:32b"]
+assert list(osr["models"]) == ["auto", "qwen3:32b", "small"]
 m = osr["models"]["auto"]
 assert m["limit"] == {"context": 65536, "output": 8192}
 assert m["capabilities"] == {"tools": True, "freeform": [], "input": ["text"], "output": ["text"]}
@@ -192,11 +192,11 @@ JSON
 printf '{"osr":{"settings":{"baseURL":"b"}},"t1":{}}' > "$tmp_root/new.json"
 printf '{"osr":{},"gone-target":{}}' > "$tmp_root/old.json"
 OC_OT_URL=http://192.0.2.70:8000 OC_HONCHO_SPEC=@honcho-ai/opencode-honcho@0.3.1 \
-  opencode_config "$cfg" "$tmp_root/new.json" "$tmp_root/old.json" fast || fail 'opencode_config'
+  opencode_config "$cfg" "$tmp_root/new.json" "$tmp_root/old.json" small || fail 'opencode_config'
 python3 - "$cfg" <<'PY' || fail "merged config: $(cat "$cfg")"
 import json, sys
 c = json.load(open(sys.argv[1]))
-assert c["theme"] == "mine" and c["model"] == "osr/fast" and c["update"] == "disable"
+assert c["theme"] == "mine" and c["model"] == "osr/small" and c["update"] == "disable"
 assert c["$schema"] == "https://opencode.ai/config.json"
 assert sorted(c["providers"]) == ["mine", "osr", "t1"], c["providers"]
 assert c["plugins"] == ["opencode-acme", "@honcho-ai/opencode-honcho@0.3.1"], c["plugins"]
@@ -452,14 +452,14 @@ if url.startswith(router):
     if bearer != os.environ.get("FAKE_ROUTER_KEY", ""):
         reply(401, {"error": {"message": "Invalid or missing API key", "code": "invalid_api_key"}})
     if url.endswith("/v1/models"):
-        ids = os.environ.get("FAKE_MODELS", "auto,fast,large,qwen3:32b").split(",")
+        ids = os.environ.get("FAKE_MODELS", "auto,small,large,qwen3:32b").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
 if url.startswith("http://127.0.0.1:8765"):
     if not os.path.exists(os.path.join(state, "direct-active")): refused()
     path = url[len("http://127.0.0.1:8765"):]
     if path == "/healthz": reply(200, {"status": "ok"})
     if path == "/v1/models":
-        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,fast,qwen3:32b,subagent").split(",")
+        ids = os.environ.get("FAKE_DIRECT_MODELS", "auto,small,qwen3:32b,subagent").split(",")
         reply(200, {"object": "list", "data": [{"id": m} for m in ids]})
     if path.startswith("/t/") and path.endswith("/v1/models"):
         name = path.split("/")[2]
@@ -575,7 +575,7 @@ c = json.load(open(sys.argv[1]))
 assert c["model"] == "osr/auto" and c["update"] == "disable" and "plugins" not in c and "mcp" not in c
 osr = c["providers"]["osr"]
 assert osr["settings"] == {"baseURL": "http://127.0.0.1:8765/v1", "apiKey": "no-key"}
-assert list(osr["models"]) == ["auto", "fast", "qwen3:32b", "subagent"]
+assert list(osr["models"]) == ["auto", "qwen3:32b", "small", "subagent"]
 assert all(m["limit"] == {"context": 65536, "output": 8192} for m in osr["models"].values())
 PY
 [[ $(kv OPENCODE_PASSWORD "$env_file") == "$(< "$etc/password")" && $(wc -c < "$etc/password") -ge 64 ]] || fail 'server password'
@@ -610,12 +610,12 @@ pass 'an unchanged, healthy installation is left alone, without asking the npm r
 
 # 4. A new pool model, then a rotated router key: applied without a download.
 : > "$log"
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "new model: $out"
 [[ $(jq_ "$config" providers.osr.models) == *'"gemma4:27b"'* ]] || fail 'the new model is not in provider osr'
 old_password=$(< "$etc/password")
 router_key=sk-router-rotated-999999
 push_key
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b,gemma4:27b,subagent) || fail "rotation: $out"
 [[ $(kv ROUTER_API_KEY "$etc/router.env") == "$router_key" && $(< "$etc/password") == "$old_password" ]] ||
   fail 'the rotated key was not applied, or the password changed'
 grep -q '\.tgz ' "$log" && fail 'a model change or key rotation downloaded OpenCode again'
@@ -892,7 +892,7 @@ out=$(guest OPENCODE_SUBAGENT_MODEL=no-such-model) && fail 'an unknown sub-task 
 [[ $(jq_ "$config" agents.general.model) == osr/qwen3:32b ]] || fail 'a refused sub-task model was not rolled back'
 out=$(guest OPENCODE_SUBAGENT_MODEL=inherit) || fail "inherit: $out"
 [[ $(jq_ "$config" agents) == null ]] || fail 'inherit left a sub-task setting'
-out=$(guest FAKE_DIRECT_MODELS=auto,fast,qwen3:32b) || fail "a router without the alias: $out"
+out=$(guest FAKE_DIRECT_MODELS=auto,small,qwen3:32b) || fail "a router without the alias: $out"
 [[ $out == *"does not offer 'subagent' yet"* && $(jq_ "$config" agents) == null ]] || fail "a missing alias: $out"
 out=$(guest) || fail "after the router update: $out"
 [[ $(jq_ "$config" agents.explore.model) == osr/subagent ]] || fail 'the alias was not picked up once offered'

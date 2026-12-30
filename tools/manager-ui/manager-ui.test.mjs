@@ -19,8 +19,8 @@ test('read-only commands get no --yes', () => {
 
 test('add splits addresses and maps options', () => {
   const { argv, stdin } = buildArgv({ command: 'add', args: [' 10.0.0.55  lmstudio://10.0.0.9:1234 '],
-    options: { tier: 'large,fast', type: 'lmstudio', apply: true, noProbe: true } });
-  assert.deepEqual(argv, ['add', '10.0.0.55', 'lmstudio://10.0.0.9:1234', '--tier', 'large,fast',
+    options: { tier: 'large,small', type: 'lmstudio', apply: true, noProbe: true } });
+  assert.deepEqual(argv, ['add', '10.0.0.55', 'lmstudio://10.0.0.9:1234', '--tier', 'large,small',
     '--type', 'lmstudio', '--no-probe', '--apply', '--yes']);
   assert.equal(stdin, null);
 });

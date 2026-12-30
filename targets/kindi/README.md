@@ -7,7 +7,7 @@ ML's ternary [Ternary-Bonsai-2](https://huggingface.co/prism-ml) models (2B,
 output matches llama.cpp's token for token for the same file, several times
 faster on small cards (upstream: 20.8 vs 1.65 tok/s for the 2B on a K420; 63
 tok/s for the 27B on an RTX 3080, up to 1.8× with the 2B as draft). It speaks
-the OpenAI API with tool calls, so a spare card can be a fast-tier host.
+the OpenAI API with tool calls, so a spare card can be a small-tier host.
 Register it as `kindi://<CT address>` (port 8093); ids (`bonsai2-2b` ...
 `bonsai2-27b`, `nanbeige-33b-iq3`) are sized from the id, and the fitted
 context is listed as `context_length` (read by Hermes and OpenClaw).
@@ -125,7 +125,7 @@ Host-side settings (`CORES=4`, `MEMORY_MB=16384`, `ROOTFS_GB=64`,
 ```bash
 pct exec 255 -- cat /etc/kindi-target/api-key
 manage-model-servers set-kindi-token --apply
-manage-model-servers add kindi://192.0.2.55 --tier fast --apply
+manage-model-servers add kindi://192.0.2.55 --tier small --apply
 ```
 
 Kindi's public `/health` names it (`"kindi": "<version>"`), so a bare

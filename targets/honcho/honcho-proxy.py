@@ -83,9 +83,9 @@ def missing_model_error(dispatcher, model, waited):
                + (" and %d more" % (len(usable) - 8) if len(usable) > 8 else "")) if usable else ""
     return (f"router does not advertise Honcho model {model!r} at /v1/models (waited {waited} s for it){choices}. "
             "The model is gone from the router's inventory or its host is down. Start that host, or choose "
-            "another: a tier such as fast is recommended (it picks a usable model again at each upgrade or "
+            "another: a tier such as small is recommended (it picks a usable model again at each upgrade or "
             "reconfigure), or a model listed above, e.g. "
-            "CT_ID=<Honcho CT> HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure "
+            "CT_ID=<Honcho CT> HONCHO_MODEL=small bash targets/honcho/provision-lxc.sh --reconfigure "
             "(an interactive --reconfigure lists the tiers and usable models)")
 
 

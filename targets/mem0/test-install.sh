@@ -130,7 +130,7 @@ assert_contains "the proxy's keys are its group's" 'chown root:mem0-proxy' "$(ca
 assert_fail "the pushed keys are removed" test -e "$deploy/router-api-key"
 assert_ok "Open WebUI's client is per-user" grep -q '"per_user": true' "$ROOT/etc/clients.json"
 assert_file_contains "usage reports are off" 'MEM0_TELEMETRY=false' "$ROOT/etc/mem0.env"
-assert_file_contains "Mem0 asks for the tier" 'MEM0_DEFAULT_LLM_MODEL=fast' "$ROOT/etc/mem0.env"
+assert_file_contains "Mem0 asks for the tier" 'MEM0_DEFAULT_LLM_MODEL=small' "$ROOT/etc/mem0.env"
 assert_file_contains "which the proxy resolves" 'RESOLVED_MODEL=chat-model' "$ROOT/etc/proxy.settings"
 assert_file_contains "the chat client outlasts the proxy" 'MEM0_CHAT_TIMEOUT=7200' "$ROOT/etc/mem0.env"
 assert_file_contains "and the gateway outlasts both" 'MEM0_GATEWAY_UPSTREAM_TIMEOUT=7320' "$ROOT/etc/gateway.env"
@@ -154,7 +154,7 @@ run MEM0_MODEL=qwen3:8b
 assert_file_contains "a model can be named" 'MEM0_DEFAULT_LLM_MODEL=qwen3:8b' "$ROOT/etc/mem0.env"
 run; assert_contains "and is kept" 'nothing to do' "$out"
 run MEM0_MODEL=
-assert_file_contains "until it is set empty" 'MEM0_DEFAULT_LLM_MODEL=fast' "$ROOT/etc/mem0.env"
+assert_file_contains "until it is set empty" 'MEM0_DEFAULT_LLM_MODEL=small' "$ROOT/etc/mem0.env"
 
 describe refused_before_any_change
 before=$(state)

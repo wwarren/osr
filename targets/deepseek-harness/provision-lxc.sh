@@ -50,7 +50,7 @@ Open WebUI: OPENWEBUI=true runs an OpenAI-compatible chat endpoint in the CT
   unless OPENWEBUI_ADMIN_TOKEN is set. OPENWEBUI=false: no endpoint, no
   registration; a --reconfigure keeps the recorded choice (off for a CT made
   before the endpoint existed). OPENWEBUI_PORT (read from the router),
-  TASK_MODEL=fast (router model for Open WebUI titles and tags; blank leaves
+  TASK_MODEL=small (router model for Open WebUI titles and tags; blank leaves
   the setting alone), DSH_API_PORT=3081, DSH_API_PERMISSIONS=allow (what the
   endpoint answers DeepSeek's permission requests with, since nobody is there
   to ask; or reject).
@@ -237,7 +237,7 @@ OPEN_TERMINAL_KEY_FILE=${OPEN_TERMINAL_KEY_FILE:-}
 # Open WebUI: the chat endpoint in the CT and its connection in Open WebUI.
 OPENWEBUI=${OPENWEBUI:-}
 OPENWEBUI_PORT=${OPENWEBUI_PORT:-}
-TASK_MODEL=${TASK_MODEL-fast}
+TASK_MODEL=${TASK_MODEL-small}
 DSH_API_PORT=${DSH_API_PORT:-${DEEPSEEK_HARNESS_API_PORT:-}}
 DSH_API_PERMISSIONS=${DSH_API_PERMISSIONS:-${DEEPSEEK_HARNESS_API_PERMISSIONS:-}}
 # The admin token never reaches a child process's environment.

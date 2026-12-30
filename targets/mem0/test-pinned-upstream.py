@@ -106,7 +106,7 @@ def installed_environment():
     for name in ("db-password", "jwt-secret", "admin-api-key"):
         (TMP / name).write_text(hashlib.sha256(name.encode()).hexdigest() + "\n", encoding="utf-8", newline="\n")
     lines = subprocess.run([shutil.which("bash"), "-c", block], cwd=TMP, check=True, capture_output=True, text=True,
-                           env={**os.environ, "etc": ".", "home": ".", "model": "fast", "kindi_timeout": "20"}).stdout
+                           env={**os.environ, "etc": ".", "home": ".", "model": "small", "kindi_timeout": "20"}).stdout
     values = dict(line.split("=", 1) for line in lines.splitlines())
     values["POSTGRES_PORT"] = str(PORTS["postgres"])
     for name in ("HOME", "MEM0_DIR"):
@@ -230,7 +230,7 @@ class Pinned(unittest.TestCase):
         status, body = call("POST", "/memories", {"messages": [{"role": "user", "content": "I grow tomatoes, in raised beds"}],
                                                   "metadata": {"project": "garden"}}, "webui-key", ALICE)
         self.assertEqual((status, [item["memory"] for item in body["results"]]), (200, Models.facts))
-        self.assertEqual((len(Models.chats), Models.chats[0]["model"]), (1, "fast"))
+        self.assertEqual((len(Models.chats), Models.chats[0]["model"]), (1, "small"))
         self.assertEqual(Models.chats[0]["response_format"], {"type": "json_object"})
         found = call("POST", "/search", {"query": "tomatoes in beds", "filters": {"project": "garden"}}, "webui-key", ALICE)
         self.assertEqual(texts(found), Models.facts)

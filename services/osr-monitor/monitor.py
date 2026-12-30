@@ -131,7 +131,7 @@ LITELLM_CONFIG = (os.getenv("MONITOR_LITELLM_CONFIG") or "").strip() or os.path.
 # rather than everything a host happens to have pulled (which would thrash VRAM).
 # Only used when litellm_config.yaml cannot be read (a comma list is allowed).
 TIER_MODELS = {
-    "fast": (os.getenv("MODEL_FAST", "") or "").strip(),
+    "small": (os.getenv("MODEL_SMALL") or os.getenv("MODEL_FAST", "") or "").strip(),
     "medium": (os.getenv("MODEL_MEDIUM", "") or "").strip(),
     "large": (os.getenv("MODEL_LARGE") or os.getenv("MODEL_HEAVY", "") or "").strip(),
     "xlarge": (os.getenv("MODEL_XLARGE", "") or "").strip(),
@@ -152,12 +152,13 @@ def _url_list(value: str) -> list:
 
 # Historical names for each tier's backend env key, newest first. The keys
 # dropped their QWEN_ infix when the router stopped being Qwen-specific, and
-# "heavy" was then renamed "large" when the xlarge tier was added.
+# "heavy" was then renamed "large" when the xlarge tier was added, and "fast"
+# later became "small".
 # manage-model-servers.sh rewrites router.env on its next write, but a service
 # can start against a file that has not been migrated yet -- without these
 # fallbacks such a start looks healthy while routing to nothing at all.
 _TIER_ENV_ALIASES = {
-    "fast": ("BACKEND_FAST", "BACKEND_QWEN_FAST"),
+    "small": ("BACKEND_SMALL", "BACKEND_FAST", "BACKEND_QWEN_FAST"),
     "medium": ("BACKEND_MEDIUM", "BACKEND_QWEN_MEDIUM"),
     "large": ("BACKEND_LARGE", "BACKEND_HEAVY", "BACKEND_QWEN_HEAVY"),
     "xlarge": ("BACKEND_XLARGE",),
@@ -172,7 +173,7 @@ def _tier_env(tier: str) -> str:
     return ""
 
 
-BACKENDS = {tier: _url_list(_tier_env(tier)) for tier in ("fast", "medium", "large", "xlarge")}
+BACKENDS = {tier: _url_list(_tier_env(tier)) for tier in ("small", "medium", "large", "xlarge")}
 BACKENDS = {tier: urls for tier, urls in BACKENDS.items() if urls}
 
 

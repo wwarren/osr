@@ -146,7 +146,9 @@ def set_task_model(webui, admin, task_model):
     try:
         url, field, config = task_settings(webui, admin)
         current = config.get(field) or ""
-        if current and not is_opencode(current):
+        # "fast", the small tier's name before, is no longer in the model list.
+        renamed = current == "fast" and task_model == "small"
+        if current and not is_opencode(current) and not renamed:
             return f"Task model (external) is already {current!r}; left unchanged."
         available = model_ids(request(f"{webui}/api/models", admin))
         if task_model not in available:

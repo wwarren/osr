@@ -284,8 +284,8 @@ curl --fail "$TARGET/api/chat" -H 'Content-Type: application/json' \
 In the router CT:
 
 ```bash
-manage-model-servers add <target-ip> --tier fast
-manage-model-servers set-server-model fast <target-ip> model:tag --apply
+manage-model-servers add <target-ip> --tier small
+manage-model-servers set-server-model small <target-ip> model:tag --apply
 manage-model-servers discover
 ```
 

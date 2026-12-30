@@ -37,7 +37,7 @@ class Settings:
 
     # Both on this CT's loopback: osr-memora-proxy and osr-memora-embedding.
     chat_url: str = field(default_factory=lambda: _str("MEMORA_CHAT_URL", "http://127.0.0.1:8765/v1").rstrip("/"))
-    chat_model: str = field(default_factory=lambda: _str("MEMORA_MODEL", "fast"))
+    chat_model: str = field(default_factory=lambda: _str("MEMORA_MODEL", "small"))
     chat_timeout: int = field(default_factory=lambda: _number("MEMORA_CHAT_TIMEOUT", 3900, 1, 86400))
     structured_output: str = field(default_factory=lambda: _str("MEMORA_STRUCTURED_OUTPUT_MODE", "json_schema"))
     max_output_tokens: int = field(default_factory=lambda: _number("MEMORA_MAX_OUTPUT_TOKENS", 8192, 256, 131072))

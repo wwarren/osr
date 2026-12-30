@@ -48,7 +48,7 @@ and empty returns to the default.
 
 | Variable | Default | |
 |---|---|---|
-| `MEM0_MODEL` | `fast` | The chat model that picks out facts: a router tier or a model name. It must produce JSON (tested during install) and needs a context window of 32768 tokens; tool support is not needed |
+| `MEM0_MODEL` | `small` | The chat model that picks out facts: a router tier or a model name. It must produce JSON (tested during install) and needs a context window of 32768 tokens; tool support is not needed |
 | `MEM0_CLIENT_IPS` | none | Agent CT addresses admitted to the gateway; `auto` adds every agent CT in the cluster. An address alone gives no access: each agent also needs a key |
 | `MEM0_WEBUI_ACCESS` | `all` | `keep`: a new Open WebUI connection is admin-only until you grant it there, and an existing one is left as it is |
 | `MEM0_SKIP_CHAT_PROBE` | `false` | `true`: do not test the model |

@@ -79,9 +79,9 @@ status=0; fw_swap "$target" "$seen" "$new" || status=$?
 assert_eq "fw_swap leaves a file edited meanwhile" 1 "$status"
 assert_eq "untouched" edited "$(cat "$target")"
 rm -f "$seen" "$new" "$target"
-before=$'DSH_MODEL=fast\nDSH_PORT=3080'
+before=$'DSH_MODEL=small\nDSH_PORT=3080'
 assert_eq "an unchanged record: the previous service" previous "$(guest_state "$before" "$before" 3081)"
-assert_eq "a new record with the new port: switched" switched "$(guest_state "$before" $'DSH_MODEL=fast\nDSH_PORT=3081' 3081)"
+assert_eq "a new record with the new port: switched" switched "$(guest_state "$before" $'DSH_MODEL=small\nDSH_PORT=3081' 3081)"
 assert_eq "a new record with another port: unknown" unknown "$(guest_state "$before" $'DSH_MODEL=code\nDSH_PORT=3080' 3081)"
 assert_eq "a new record without a port: unknown" unknown "$(guest_state "$before" 'DSH_MODEL=code' 3081)"
 assert_eq "no record before or after: the previous state" previous "$(guest_state '' '' 3081)"
@@ -90,11 +90,11 @@ describe dsh_provision_dry_run
 common=(ROUTER_CT_ID=250 CT_ID=281
   TEMPLATE=local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
   STORAGE=local-lvm IP_CIDR=192.0.2.81/24 GATEWAY=192.0.2.1)
-plan=$(env "${common[@]}" DSH_MODEL=fast DSH_ACCESS_CIDR=192.0.2.0/24 bash "$provision" --dry-run 2>&1)
+plan=$(env "${common[@]}" DSH_MODEL=small DSH_ACCESS_CIDR=192.0.2.0/24 bash "$provision" --dry-run 2>&1)
 assert_contains "a dedicated unprivileged CT" '--unprivileged 1' "$plan"
 assert_contains "tagged as an OSR target" '--tags ai\;ai-tools\;osr-target\;deepseek-harness' "$plan"
 assert_contains "the Web UI firewall source" 'IN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3080' "$plan"
-assert_contains "the model reaches the guest" 'DSH_MODEL=fast' "$plan"
+assert_contains "the model reaches the guest" 'DSH_MODEL=small' "$plan"
 assert_contains "and the router address" 'DSH_ROUTER_URL=http://\<router-ct-ip\>:8000' "$plan"
 assert_contains "the pinned release by default" 'DSH_VERSION=0.3.0-rc.4' "$plan"
 assert_contains "the router key goes to the deploy directory as a private file" 'router-api-key /root/deepseek-harness-deploy/router-api-key --perms 0600' "$plan"
@@ -115,7 +115,7 @@ for file in openai-proxy.py deepseek-harness-api.service deepseek-harness-acp.so
 done
 assert_contains "the key the guest made is read back" 'pct pull 281 /etc/deepseek-harness/api-key' "$plan"
 assert_contains "and registered from the router" \
-  'integrate-webui.py --webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.81:3081/v1 --model-name deepseek-harness --task-model fast' "$plan"
+  'integrate-webui.py --webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.81:3081/v1 --model-name deepseek-harness --task-model small' "$plan"
 assert_contains "with the key and token as files" '--admin-token-file \<router-stage\>/admin-token --endpoint-key-file \<router-stage\>/dsh-api-key' "$plan"
 assert_contains "the summary says so" 'offered as deepseek-harness (chat endpoint port 3081, from <router-ct-ip>; permissions: allow)' "$plan"
 plan=$(env "${common[@]}" OPENWEBUI=false DSH_API_PERMISSIONS=reject bash "$provision" --dry-run 2>&1)
@@ -282,7 +282,7 @@ reset_fake() {
   rm -f -- "$fake"/{integrate-calls,integrate-fail,router-cleanup,guest-args,pushed-admin-token,pushed-dsh-api-key}
   printf '[OPTIONS]\nenable: 1\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 3080 -log nolog # osr-deepseek-harness\nIN ACCEPT -source 192.0.2.9/32 -p tcp -dport 22\n' > "$fake/pve/firewall/281.fw"
   printf '[OPTIONS]\nenable: 1\n\n[RULES]\nIN ACCEPT -source 192.0.2.0/24 -p tcp -dport 8000\n' > "$fake/pve/firewall/250.fw"
-  printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\n' > "$fake/settings"
+  printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=small\nDSH_PORT=3080\n' > "$fake/settings"
   cp "$fake/pve/firewall/281.fw" "$fake/ct.orig"; cp "$fake/pve/firewall/250.fw" "$fake/router.orig"
 }
 reconf=(env -i "PATH=$fake/bin:$PATH" "FAKE=$fake" "PVE_ETC=$fake/pve" "TMPDIR=$fake/tmp"
@@ -414,7 +414,7 @@ assert_eq "which is pushed as a file" ot-client-key-0123456789 "$(cat "$fake/pus
 assert_file_contains "the terminal firewall admits this CT" 'IN ACCEPT -source 192.0.2.81/32 -p tcp -dport 8000 -log nolog # osr-open-terminal-client deepseek-harness-281' "$fake/pve/firewall/270.fw"
 assert_file_contains "and keeps the router" '-source 192.0.2.50/32' "$fake/pve/firewall/270.fw"
 reset_fake
-printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_OPEN_TERMINAL_URL=http://192.0.2.70:8000\n' > "$fake/settings"
+printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=small\nDSH_PORT=3080\nDSH_OPEN_TERMINAL_URL=http://192.0.2.70:8000\n' > "$fake/settings"
 status=0; out=$(ot_reconf OPEN_TERMINAL_URL= 2>&1) || status=$?
 assert_eq "disconnecting succeeds" 0 "$status"
 assert_file_contains "the key is revoked" 'revoke deepseek-harness-281 --missing-ok' "$fake/terminal-calls"
@@ -444,7 +444,7 @@ assert_eq "and stays" 3082 "$(api_ports)"
 assert_eq "beside the new Web UI port" 3081 "$(deepseek_ports)"
 assert_contains "the guest runs the endpoint" 'DSH_API=true DSH_API_PORT=3082 DSH_API_PERMISSIONS=allow' "$(cat "$fake/guest-args")"
 assert_contains "it is registered with Open WebUI" \
-  '--webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.81:3082/v1 --model-name deepseek-harness --task-model fast' "$(cat "$fake/integrate-calls")"
+  '--webui-url http://127.0.0.1:8080 --endpoint-url http://192.0.2.81:3082/v1 --model-name deepseek-harness --task-model small' "$(cat "$fake/integrate-calls")"
 assert_eq "the admin token goes to the router as a file" admin-secret "$(cat "$fake/pushed-admin-token")"
 assert_eq "and so does the endpoint key" dsh-api-key-0123 "$(cat "$fake/pushed-dsh-api-key")"
 assert_not_contains "never in a command line" admin-secret "$(cat "$fake/guest-args" "$fake/integrate-calls")"
@@ -474,7 +474,7 @@ assert_eq "the guest's endpoint rule stays (it runs)" 3082 "$(api_ports)"
 assert_file_contains "the router's staging directory is still removed" 'rm -rf -- /root/deepseek-harness-integration.Ab12Cd' "$fake/router-cleanup"
 assert_eq "and the local one" 0 "$(stages)"
 reset_fake
-printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=fast\nDSH_PORT=3080\nDSH_API=true\nDSH_API_PORT=3082\nDSH_API_PERMISSIONS=reject\n' > "$fake/settings"
+printf 'DSH_VERSION=0.3.0-rc.4\nDSH_MODEL=small\nDSH_PORT=3080\nDSH_API=true\nDSH_API_PORT=3082\nDSH_API_PERMISSIONS=reject\n' > "$fake/settings"
 printf 'IN ACCEPT -source 192.0.2.50/32 -p tcp -dport 3082 -log nolog # osr-deepseek-harness-api\n' >> "$fake/pve/firewall/281.fw"
 cp "$fake/pve/firewall/281.fw" "$fake/ct.orig"
 status=0; out=$("${reconf[@]}" 2>&1) || status=$?

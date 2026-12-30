@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.send(401, {"error": {"message": "bad key"}})
         if self.path == "/v1/models":
-            return self.send(200, {"data": [{"id": m} for m in get("models", "auto,fast").split(",")]})
+            return self.send(200, {"data": [{"id": m} for m in get("models", "auto,small").split(",")]})
         if self.path == "/routing/inventory":
             server = "http://127.0.0.1:%s/direct" % self.server.server_port
             return self.send(200, {"enabled": True, "servers": [server],
@@ -561,7 +561,7 @@ assert_contains "and says what it kept" "Kept from the last run: HONCHO_REF=v3.1
 out=$(guest HONCHO_STRUCTURED_OUTPUT_MODE= HONCHO_MODEL=) && rc=0 || rc=$?
 assert_eq "empty values succeed" 0 "$rc"
 assert_not_contains "and return the output mode to the default" "STRUCTURED_OUTPUT_MODE" "$(<"$etc/honcho.env")"
-assert_contains "and the model" "DERIVER_MODEL_CONFIG__MODEL=fast" "$(<"$etc/honcho.env")"
+assert_contains "and the model" "DERIVER_MODEL_CONFIG__MODEL=small" "$(<"$etc/honcho.env")"
 assert_eq "only the release stays recorded" "HONCHO_REF=v3.10.0" "$(<"$etc/settings.env")"
 before=$(<"$etc/settings.env")
 out=$(guest HONCHO_REF=v3.11.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
@@ -631,7 +631,7 @@ rm -f "$fake/embed-dims"
 out=$(guest HONCHO_MODEL=large) && rc=0 || rc=$?
 assert_ne "a model the router does not list is refused" 0 "$rc"
 assert_contains "naming the models Honcho could use instead" "Honcho can use: fast-model" "$out"
-assert_contains "and how to choose one" "HONCHO_MODEL=fast bash targets/honcho/provision-lxc.sh --reconfigure" "$out"
+assert_contains "and how to choose one" "HONCHO_MODEL=small bash targets/honcho/provision-lxc.sh --reconfigure" "$out"
 
 describe honcho_local_embedding
 fresh

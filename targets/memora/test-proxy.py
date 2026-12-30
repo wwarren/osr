@@ -47,7 +47,7 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/routing/explain":
             return self.reply(200, {"candidates": [{"model": name, "server": server} for name in state["models"]]})
         if self.path == "/routing/refresh?probe=false":
-            state["listed"] = state["models"] + ["fast"]
+            state["listed"] = state["models"] + ["small"]
             return self.reply(200, {"models": []})
         self.reply(500, {"error": "inference reached the router"})
 
@@ -82,14 +82,14 @@ class ProxyTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = pathlib.Path(temp.name)
         self.model = {"chat": [], "answer": '{"ready": true}'}
-        self.router = {"model_host": self.fake(self.model), "models": ["plain-model"], "listed": ["fast", "plain-model"], "context": 32768}
+        self.router = {"model_host": self.fake(self.model), "models": ["plain-model"], "listed": ["small", "plain-model"], "context": 32768}
         self.router_url = self.fake(self.router)
         (self.directory / "router-api-key").write_text("router-key\n")
         (self.directory / "backend-keys").write_text("STRATA_API_KEY=backend-key\n")
         self.settings()
 
     def settings(self, **changes):
-        values = {"ROUTER_URL": self.router_url, "MEMORA_MODEL": "fast", "MEMORA_STRUCTURED_OUTPUT_MODE": "json_schema", **changes}
+        values = {"ROUTER_URL": self.router_url, "MEMORA_MODEL": "small", "MEMORA_STRUCTURED_OUTPUT_MODE": "json_schema", **changes}
         (self.directory / "proxy.settings").write_text("".join("%s=%s\n" % pair for pair in values.items()))
 
     def probe(self):
@@ -141,11 +141,11 @@ class ProxyTest(unittest.TestCase):
         self.settings(RESOLVED_MODEL="plain-model")
         dispatcher = proxy.MemoraDispatcher(proxy.settings(str(self.directory)), "router-key", {})
         self.router["served"] = 4096
-        self.assertEqual([], list(dispatcher.candidates({"model": "fast", "messages": []})))
+        self.assertEqual([], list(dispatcher.candidates({"model": "small", "messages": []})))
         proxy.direct.Handler.dispatcher = dispatcher
         local = proxy.direct.DispatchServer(("127.0.0.1", 0), proxy.direct.Handler)
         base = self.serve(local)
-        body = json.dumps({"model": "fast", "messages": [{"role": "user", "content": "x"}]}).encode()
+        body = json.dumps({"model": "small", "messages": [{"role": "user", "content": "x"}]}).encode()
         with self.assertRaises(HTTPError) as refused:
             urlopen(Request(base + "/v1/chat/completions", body, {"Content-Type": "application/json"}), timeout=10)
         message = json.load(refused.exception)["error"]["message"]
@@ -171,9 +171,9 @@ class ProxyTest(unittest.TestCase):
         with urlopen(base + "/healthz", timeout=10) as response:
             self.assertEqual(200, response.status)
         with urlopen(base + "/v1/models", timeout=10) as response:
-            self.assertEqual(["fast"], [item["id"] for item in json.load(response)["data"]])
+            self.assertEqual(["small"], [item["id"] for item in json.load(response)["data"]])
         request = Request(base + "/v1/chat/completions", json.dumps(
-            {"model": "fast", "messages": [{"role": "user", "content": "x"}]}).encode(), {"Content-Type": "application/json"})
+            {"model": "small", "messages": [{"role": "user", "content": "x"}]}).encode(), {"Content-Type": "application/json"})
         with urlopen(request, timeout=10) as response:
             self.assertEqual('{"ready": true}', json.load(response)["choices"][0]["message"]["content"])
         self.assertEqual("plain-model", self.model["chat"][-1][1]["model"])

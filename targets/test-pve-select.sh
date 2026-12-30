@@ -198,13 +198,13 @@ out=$( { pve_offer OPT 'Honcho API URL' http://h:8000 pve_valid_optional_url; pr
 # (PVE_ACCEPT_DEFAULTS=true) defaults are taken and only missing required
 # values are asked.
 SETTING=preset
-out=$( { pve_section Quiet; pve_note 'never shown'; pve_ask SETTING 'Chat model' fast; } 2>&1 < /dev/null)
+out=$( { pve_section Quiet; pve_note 'never shown'; pve_ask SETTING 'Chat model' small; } 2>&1 < /dev/null)
 [[ -z $out ]] || die "an empty section printed: $out"
 SETTING='' CT_ID='' OPT=''
-out=$( { export PVE_ACCEPT_DEFAULTS=true; pve_section Installer; pve_ask SETTING 'Chat model' fast
+out=$( { export PVE_ACCEPT_DEFAULTS=true; pve_section Installer; pve_ask SETTING 'Chat model' small
          pve_offer OPT 'Honcho URL' http://h:8000 pve_valid_optional_url; pve_ask_new_ct X
          printf 'SETTING=%s OPT=%s. CT_ID=%s\n' "$SETTING" "$OPT" "$CT_ID"; } 2>&1 <<< $'333\n' )
-[[ $out != *'Chat model'* && $out != *'Honcho URL'* && $out == *'SETTING=fast OPT=. CT_ID=333'* ]] ||
+[[ $out != *'Chat model'* && $out != *'Honcho URL'* && $out == *'SETTING=small OPT=. CT_ID=333'* ]] ||
     die "the installer mode asked a default or skipped a required value: $out"
 [[ $out == *'== X container =='* && $out != *'== Installer =='* ]] || die "installer mode headings: $out"
 # pve_existing_ct offers the tagged CT.
@@ -217,8 +217,8 @@ out=$( { pve_ask_existing_ct honcho Honcho; printf 'CT_ID=%s\n' "$CT_ID"; } 2>&1
 # gateway is never taken from a suggestion.
 export PVE_INTERACTIVE=false
 SETTING=''
-pve_ask SETTING 'Chat model' fast 2>/dev/null
-[[ $SETTING == fast ]] || die 'an unattended run did not take the default'
+pve_ask SETTING 'Chat model' small 2>/dev/null
+[[ $SETTING == small ]] || die 'an unattended run did not take the default'
 OPT=''
 pve_offer OPT 'Honcho API URL' http://h:8000 pve_valid_optional_url
 [[ -z $OPT ]] || die 'an unattended run took an offer'
@@ -231,7 +231,7 @@ if message=$( (pve_ask_router) 2>&1 ); then die 'an unattended run took the tagg
 GATEWAY='' IP_CIDR=192.0.2.86/24
 if ( pve_ask_network X ) 2>/dev/null; then die 'an unattended run took the suggested gateway'; fi
 ( pve_confirm 'Create it?' < /dev/null ) || die 'an unattended run asked to confirm'
-[[ $(pve_row Model fast 2>&1) == '  Model                      fast' ]] || die 'summary row format'
+[[ $(pve_row Model small 2>&1) == '  Model                      small' ]] || die 'summary row format'
 
 # CT descriptions as Proxmox keeps them: URL-encoded on one line, with the
 # trailing newline the GUI's Notes field adds, or notes below the first line.
@@ -257,7 +257,7 @@ model_case() {  # model_case RECORDED ANSWER [DEFAULT]: the resulting value
 [[ $(PVE_INTERACTIVE=true model_case qwen3:14b '') == auto ]] || die 'Enter kept a recorded single model'
 [[ $(PVE_INTERACTIVE=true model_case qwen3:14b qwen3:14b) == qwen3:14b ]] || die 'a typed model was not kept'
 [[ $(PVE_INTERACTIVE=true model_case large '') == large ]] || die 'a recorded tier was not kept'
-[[ $(PVE_INTERACTIVE=true model_case '' '' fast) == fast ]] || die "the caller's default was not offered"
+[[ $(PVE_INTERACTIVE=true model_case '' '' small) == small ]] || die "the caller's default was not offered"
 [[ $(PVE_INTERACTIVE=true PVE_ACCEPT_DEFAULTS=true model_case qwen3:14b '') == qwen3:14b ]] || die 'an upgrade switched the model'
 [[ $(PVE_INTERACTIVE=false model_case qwen3:14b '') == qwen3:14b ]] || die 'an unattended run switched the model'
 out=$(MODEL=''; PVE_INTERACTIVE=false pve_ask_model MODEL M qwen3:14b valid_any 2>&1)

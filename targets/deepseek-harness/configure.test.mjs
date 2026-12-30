@@ -95,7 +95,7 @@ const { subagentPool, overlay, parseArgs, withBlock, instructionsBlock, servedCo
 
 test('the Web UI lists every tool-capable OSR model after the default', () => {
   const models = { data: [
-    { id: 'auto', owned_by: 'router' }, { id: 'fast', owned_by: 'router' },
+    { id: 'auto', owned_by: 'router' }, { id: 'small', owned_by: 'router' },
     { id: 'claude-x', owned_by: 'anthropic' }, { id: 'big' }, { id: 'unknown-tools' },
     { id: 'no-tools' }, { id: 'mid' }, { id: 'big' }, { id: ' spaced' },
   ] };
@@ -111,7 +111,7 @@ test('the Web UI lists every tool-capable OSR model after the default', () => {
   assert.deepEqual(list, [
     { id: 'big', contextWindow: 131072, maxTokens: 8192 },          // the default, as given
     { id: 'auto', contextWindow: 20480, maxTokens: 8192 },          // an alias: the smallest usable window
-    { id: 'fast', contextWindow: 20480, maxTokens: 8192 },
+    { id: 'small', contextWindow: 20480, maxTokens: 8192 },
     { id: 'claude-x', contextWindow: 65536, maxTokens: 8192 },      // not discovered: assumed
     { id: 'unknown-tools', contextWindow: 65536, maxTokens: 8192 }, // a limit only
     { id: 'mid', contextWindow: 20480, maxTokens: 8192 },
@@ -120,14 +120,14 @@ test('the Web UI lists every tool-capable OSR model after the default', () => {
   // Honcho needs 32768: smaller models, and aliases that may route to them, drop out.
   ({ list, skipped } = modelList(models, inventory, { ...options, honchoMcpUrl: 'http://h:3000/mcp' }));
   assert.deepEqual(list.map(model => model.id), ['big', 'claude-x', 'unknown-tools']);
-  assert.deepEqual(skipped, ['auto', 'fast', 'mid']);
+  assert.deepEqual(skipped, ['auto', 'small', 'mid']);
   // A model too small for DeepSeek at all is named, not listed, and so are the
   // aliases, as DSH_MODEL=auto would be refused there.
   models.data.push({ id: 'tiny' });
   inventory.models.push({ name: 'tiny', tools: true, served_context_length: 8192 });
   ({ list, skipped } = modelList(models, inventory, options));
   assert.deepEqual(list.map(model => model.id), ['big', 'claude-x', 'unknown-tools', 'mid']);
-  assert.deepEqual(skipped, ['auto', 'fast', 'tiny']);
+  assert.deepEqual(skipped, ['auto', 'small', 'tiny']);
   // Replies are capped at half a listed model's window.
   ({ list } = modelList(models, inventory, { ...options, maxTokens: 16384 }));
   assert.equal(list.find(model => model.id === 'mid').maxTokens, 10240);
