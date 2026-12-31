@@ -951,6 +951,11 @@
    "title": "Hosts",
    "type": "link",
    "url": "/d/osr-hosts"
+  },
+  {
+   "title": "TrashCanAI",
+   "type": "link",
+   "url": "/d/osr-trashcanai"
   }
  ]
 }
