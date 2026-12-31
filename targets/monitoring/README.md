@@ -35,8 +35,11 @@ A dry run downloads nothing: it names the template it would download.
 stops. `FIND_TEMPLATE=false` turns the finder off.
 
 On a terminal it then asks for anything missing: the CT ID, storage and
-address, the range allowed to open Grafana and ntfy, and the router CT. It
-then confirms a summary. At the end it prints the logins. To see them again:
+address, the range allowed to open Grafana and ntfy, the router CT, the
+Proxmox API, the firewall rules in other CTs, and ntfy's port and topic. Each
+question says what it affects. On `--reconfigure`, the values in brackets are
+the CT's current ones and Enter keeps them. It then confirms a summary. At the
+end it prints the logins. To see them again:
 
 ```bash
 pct exec <CT> -- osr-monitoring-login

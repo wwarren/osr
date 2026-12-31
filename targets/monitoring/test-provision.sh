@@ -112,7 +112,7 @@ refuse() {
 plan
 has '+ create monitoring CT 290 at 192.0.2.90/24'; has 'tags ai;ai-tools;osr-target;monitoring'
 has 'Grafana and ntfy from      192.0.2.0/24'; has 'drop inbound except TCP 3000 and 80 from 192.0.2.0/24'
-has 'Router metrics             CT 280'; has 'read the router API key from CT 280'
+has 'Router metrics             CT 280 (ct280) on node pve1'; has 'read the router API key from CT 280'
 has 'osr-monitoring@pve!prometheus with role PVEAuditor'
 has 'Found 7 CTs to watch:'; has 'CT 310 ct310 (ollama, 192.0.2.110): ollama'; has 'skipped CT 275'
 has 'CT 310 firewall needs probe rules for TCP (none: remove ours)'
@@ -154,9 +154,32 @@ pass 'a datacenter firewall that is off is a warning, or a refusal with MONITORI
 out=$(printf '\n\n' | env -i "PATH=$PATH" "${common[@]}" PVE_INTERACTIVE=true PVE_CONFIRM=false ROUTER_CT_ID=280 \
   PVE_EXPORTER=true MONITORING_PROBE_FIREWALL=true NTFY_PORT=80 NTFY_TOPIC=osr-alerts "$bash_bin" "$tool" --dry-run 2>&1) ||
   fail 'interactive plan failed'
-has '== Access =='; has 'Allowed range for Grafana and ntfy (a.b.c.d/nn) [192.0.2.0/24]'
-has 'Grafana and ntfy from      192.0.2.0/24'
+has '== Who can open Grafana and ntfy =='; has 'Range allowed to open Grafana and ntfy on 192.0.2.90 (a.b.c.d/nn) [192.0.2.0/24]'
+has 'Grafana and ntfy from      192.0.2.0/24'; lacks 'NOT ENFORCED'
 pass "Enter takes the CT's own subnet as the access range"
+
+# Every question names the CT, node or address it is about.
+ask_all() {
+  out=$(printf '\n\n\n\n\n\n\n\n' | env -i "PATH=$PATH" "${common[@]}" PVE_API_HOST= BRIDGE=lo PVE_INTERACTIVE=true \
+    PVE_CONFIRM=false "$bash_bin" "$tool" --dry-run "$@" 2>&1) || fail "asking everything failed: $*"
+}
+sed -i 's/"ip": "192.0.2.2"/"ip": "127.0.0.1"/' "$pve/.members"  # what BRIDGE=lo suggests
+printf '[OPTIONS]\nenable: 0\n' > "$pve/firewall/cluster.fw"
+ask_all
+has 'NOT ENFORCED NOW'; has '192.0.2.0/24 (not enforced: the datacenter firewall is off)'
+has 'Suggested router: CT 280 (ct280) on node pve1.'; has 'CT ID of the router to collect metrics from, or none [280]'
+has 'osr-monitoring@pve!prometheus (role PVEAuditor'; has '127.0.0.1 is node pve2.'
+has 'IPv4 address of that Proxmox node [127.0.0.1]'; has 'cluster data from 127.0.0.1 (node pve2)'
+has 'Add rules for 192.0.2.90 to the monitored CTs whose firewall would block it? [Y/n]'
+has 'TCP port of the ntfy server on 192.0.2.90'; has 'ntfy at http://192.0.2.90, topic osr-alerts'
+lacks 'Values in [brackets]'
+ask_all --reconfigure
+has 'what CT 290 uses now'; has 'every phone has to subscribe again'; has 'alert thresholds edited in Grafana are reset'
+ask_all --refresh-targets
+has 'Add rules for 192.0.2.90'; has 'Nothing else changes in CT 290.'; lacks 'topic the alerts'; lacks 'Who can open'
+printf '[OPTIONS]\nenable: 1\n' > "$pve/firewall/cluster.fw"
+sed -i 's/"ip": "127.0.0.1"/"ip": "192.0.2.2"/' "$pve/.members"
+pass 'the questions name the CTs, nodes and addresses they are about, and say what an answer does'
 
 # --- 1c. tools/install-monitoring.sh: the LXC template finder ------------------------
 wrapper=$here/../../tools/install-monitoring.sh

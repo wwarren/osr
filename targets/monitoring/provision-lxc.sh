@@ -113,6 +113,35 @@ valid_extra_probes() {
 }
 host_ip_on() { { ip -4 -o addr show dev "$1" 2>/dev/null || true; } | awk 'NR == 1 { split($4, a, "/"); print a[1] }'; }
 
+# CT firewall rules apply only while the datacenter firewall is on: without it
+# Grafana and ntfy would answer everyone, whatever MONITORING_ACCESS_CIDR says.
+datacenter_firewall_on() {
+  [[ -r $PVE_FW_DIR/cluster.fw ]] &&
+    awk '/^\[/ { s = toupper($0) } s == "[OPTIONS]" && /^enable:[[:space:]]*1[[:space:]]*$/ { on = 1 } END { exit !on }' \
+      "$PVE_FW_DIR/cluster.fw"
+}
+# ct_place ID: "CT 150 (router) on node pve1", as far as the cluster's CT
+# configurations tell; just "CT 150" otherwise.
+ct_place() {
+  local conf name=''
+  for conf in "$PVE_NODES_DIR"/*/lxc/"$1".conf; do
+    [[ -f $conf ]] || continue
+    name=$(awk '/^\[/ { exit } $1 == "hostname:" { print $2; exit }' "$conf")
+    conf=${conf%/lxc/*}
+    printf 'CT %s%s on node %s\n' "$1" "${name:+ ($name)}" "${conf##*/}"
+    return 0
+  done
+  printf 'CT %s\n' "$1"
+}
+# node_at IP: the name of the cluster node with that address, or nothing.
+node_at() {
+  python3 - "$PVE_ETC/.members" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+for name, info in json.load(open(sys.argv[1])).get("nodelist", {}).items():
+    if info.get("ip") == sys.argv[2]: print(name)
+PY
+}
+
 # recorded KEY: a value the existing CT recorded (installer settings, then
 # this provisioner's own choices), or nothing.
 declare -A RECORDED=()
@@ -178,36 +207,59 @@ done
 # --- Settings ---------------------------------------------------------------------------
 subnet=$(python3 -c 'import ipaddress, sys; print(ipaddress.IPv4Interface(sys.argv[1]).network)' "$IP_CIDR")
 if [[ $mode != refresh ]]; then
-  pve_section 'Access'
-  pve_note 'Grafana (3000) and ntfy are reachable only from this IPv4 range (the CT firewall drops the rest).'
-  pve_note 'Phones on the LAN or a VPN need to be inside it to receive alerts.'
-  pve_ask MONITORING_ACCESS_CIDR 'Allowed range for Grafana and ntfy (a.b.c.d/nn)' "${RECORDED[MONITORING_ACCESS_CIDR]:-$subnet}" pve_valid_cidr \
+  firewall_on=true; datacenter_firewall_on || firewall_on=false
+  pve_section 'Who can open Grafana and ntfy'
+  [[ $mode != reconfigure ]] || pve_note "Values in [brackets] here and below are what CT $CT_ID uses now, or the default. Enter keeps them."
+  pve_note "One IPv4 range may open Grafana (http://$MONITORING_IP:3000) and ntfy, which sends alerts to phones."
+  pve_note 'It must cover your computers, and your phones on Wi-Fi or a VPN. Others are blocked by the CT firewall.'
+  if ! $firewall_on; then
+    pve_note 'NOT ENFORCED NOW: the Proxmox datacenter firewall is off, so any address that reaches the CT can'
+    pve_note 'open both. The range is saved and applies once that firewall is on.'
+  fi
+  pve_ask MONITORING_ACCESS_CIDR "Range allowed to open Grafana and ntfy on $MONITORING_IP (a.b.c.d/nn)" "${RECORDED[MONITORING_ACCESS_CIDR]:-$subnet}" pve_valid_cidr \
     'Use a.b.c.d/nn, e.g. 192.168.1.0/24.'
 fi
 
 # A refresh only rediscovers: the scrape sources stay as installed.
 if [[ $mode != refresh ]]; then
-  pve_section 'Router'
+  pve_section 'Router metrics'
   router_suggestion=$(pve_tagged_ct osr-router)
   # A recorded empty router means none was chosen.
   if [[ -n ${RECORDED[ROUTER_CT_ID]+x} ]]; then router_suggestion=${RECORDED[ROUTER_CT_ID]:-none}; fi
-  pve_ask ROUTER_CT_ID 'Router CT ID (none: no router metrics)' "${router_suggestion:-none}" \
+  pve_note "Fills the Open Smart Router dashboard and its alerts from the router's /metrics page."
+  pve_note "The router's API key is read from its CT."
+  [[ ${router_suggestion:-none} == none ]] || pve_note "Suggested router: $(ct_place "$router_suggestion")."
+  pve_note 'none: that dashboard stays empty; the router is still checked for being up.'
+  pve_ask ROUTER_CT_ID 'CT ID of the router to collect metrics from, or none' "${router_suggestion:-none}" \
     valid_router_choice 'Use the router CT ID, or none.'
   [[ $ROUTER_CT_ID == none ]] && ROUTER_CT_ID=''
   valid_optional_ct "$ROUTER_CT_ID" || die "Invalid ROUTER_CT_ID: $ROUTER_CT_ID"
 
-  pve_section 'Proxmox VE and host sensors'
-  pve_ask_yes_no PVE_EXPORTER 'Collect node, CT and storage metrics through the Proxmox VE API (read-only token)?' "${RECORDED[PVE_EXPORTER]:-true}"
+  pve_section 'Proxmox VE metrics'
+  pve_note 'Fills the OSR Proxmox dashboard: CPU, memory, disk and network of every node, CT and VM, and storage.'
+  pve_note "Uses the API token $PVE_TOKEN_USER!$PVE_TOKEN_NAME (role PVEAuditor: it can read, not change anything)."
+  pve_note 'The token this CT already has is kept; without one, it is created.'
+  pve_ask_yes_no PVE_EXPORTER 'Collect metrics from every Proxmox node through the Proxmox VE API?' "${RECORDED[PVE_EXPORTER]:-true}"
   valid_bool "$PVE_EXPORTER" || die 'PVE_EXPORTER must be true or false.'
   if [[ $PVE_EXPORTER == true ]]; then
     default_api=${RECORDED[PVE_API_HOST]:-$(host_ip_on "$BRIDGE")}
-    pve_ask PVE_API_HOST 'Proxmox VE API address (a node, port 8006)' "$default_api" pve_valid_ipv4 'Use an IPv4 address.'
+    default_node=$(node_at "$default_api")
+    pve_section 'Proxmox node that answers for the cluster'
+    pve_note "Cluster-wide metrics are read from this one node (port 8006), so pick one that is always on."
+    pve_note "Each node's own metrics are read from that node, whichever you pick."
+    [[ -z $default_node ]] || pve_note "$default_api is node $default_node."
+    pve_ask PVE_API_HOST 'IPv4 address of that Proxmox node' "$default_api" pve_valid_ipv4 'Use an IPv4 address.'
   fi
 fi
 PVE_EXPORTER=${PVE_EXPORTER:-${RECORDED[PVE_EXPORTER]:-false}}
 TEMPERATURE=${TEMPERATURE:-auto}
 [[ $TEMPERATURE == auto || $TEMPERATURE == false ]] || die 'TEMPERATURE must be auto or false.'
-pve_ask_yes_no MONITORING_PROBE_FIREWALL 'Add probe rules (from this CT only) to target CTs whose firewall drops inbound traffic?' \
+pve_section 'Firewalls of the monitored CTs'
+pve_note "CT $CT_ID checks that each service is up by connecting to it from $MONITORING_IP."
+pve_note 'A CT whose own firewall drops inbound traffic needs a rule for that, or its services show as down.'
+pve_note "Yes: in those CTs only, add one rule per checked port that lets in $MONITORING_IP and nobody else."
+pve_note 'No: leave the firewalls of all monitored CTs as they are.'
+pve_ask_yes_no MONITORING_PROBE_FIREWALL "Add rules for $MONITORING_IP to the monitored CTs whose firewall would block it?" \
   "${RECORDED[MONITORING_PROBE_FIREWALL]:-true}"
 valid_bool "$MONITORING_PROBE_FIREWALL" || die 'MONITORING_PROBE_FIREWALL must be true or false.'
 valid_bool "$PVE_ROTATE_TOKEN" || die 'PVE_ROTATE_TOKEN must be true or false.'
@@ -216,9 +268,11 @@ valid_extra_probes "$MONITORING_EXTRA_PROBES" ||
   die 'MONITORING_EXTRA_PROBES takes space-separated name=http://host:port/path or name=tcp://host:port entries.'
 
 if [[ $mode != refresh ]]; then
-  pve_section 'Alerts and retention'
-  pve_ask NTFY_PORT 'ntfy port' "${RECORDED[NTFY_PORT]:-80}" valid_port 'Use a TCP port.'
-  pve_ask NTFY_TOPIC 'ntfy topic for alerts' "${RECORDED[NTFY_TOPIC]:-osr-alerts}" valid_topic 'Letters, digits, - and _.'
+  pve_section 'Alerts on phones (ntfy)'
+  pve_note "The ntfy server in CT $CT_ID sends the alerts to the ntfy app, which subscribes to its address and a topic."
+  [[ $mode != reconfigure ]] || pve_note 'After changing the port or the topic, every phone has to subscribe again.'
+  pve_ask NTFY_PORT "TCP port of the ntfy server on $MONITORING_IP (80: no port needed in the address)" "${RECORDED[NTFY_PORT]:-80}" valid_port 'Use a TCP port.'
+  pve_ask NTFY_TOPIC 'ntfy topic the alerts are sent to (the name phones subscribe to)' "${RECORDED[NTFY_TOPIC]:-osr-alerts}" valid_topic 'Letters, digits, - and _.'
   PROMETHEUS_RETENTION=${PROMETHEUS_RETENTION:-30d}
   PROMETHEUS_RETENTION_SIZE=${PROMETHEUS_RETENTION_SIZE:-8GB}
   SCRAPE_INTERVAL=${SCRAPE_INTERVAL:-30s}
@@ -232,30 +286,43 @@ guest_env=("MONITORING_IP=$MONITORING_IP" "NTFY_PORT=$NTFY_PORT" "NTFY_TOPIC=$NT
            "GRAFANA_VERSION=$GRAFANA_VERSION" "GRAFANA_KEY_FINGERPRINT=$GRAFANA_KEY_FINGERPRINT")
 [[ $mode == refresh ]] || env "${guest_env[@]}" bash "$here/install-target.sh" --dry-run >/dev/null
 
-# CT firewall rules apply only while the datacenter firewall is on: without it
-# Grafana and ntfy would answer everyone, whatever MONITORING_ACCESS_CIDR says.
-datacenter_firewall_on() {
-  [[ -r $PVE_FW_DIR/cluster.fw ]] &&
-    awk '/^\[/ { s = toupper($0) } s == "[OPTIONS]" && /^enable:[[:space:]]*1[[:space:]]*$/ { on = 1 } END { exit !on }' \
-      "$PVE_FW_DIR/cluster.fw"
-}
-if [[ $mode != refresh ]] && ! datacenter_firewall_on; then
+if [[ $mode != refresh ]] && ! $firewall_on; then
   if [[ $MONITORING_ALLOW_UNFIREWALLED == true ]]; then
-    warn "The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only $MONITORING_ACCESS_CIDR. MONITORING_ALLOW_UNFIREWALLED=false refuses this."
+    warn "The Proxmox datacenter firewall is off: Grafana and ntfy will be reachable from everywhere, not only $MONITORING_ACCESS_CIDR. To stop here instead of continuing, run with MONITORING_ALLOW_UNFIREWALLED=false."
   else
     die "The Proxmox datacenter firewall is off ($PVE_FW_DIR/cluster.fw has no 'enable: 1'), so the CT's rules would not apply and Grafana and ntfy would answer everyone. Turn it on (first put your computer's address in an IPSet named management, or you may lose the web UI and SSH; then Datacenter > Firewall > Options), or leave out MONITORING_ALLOW_UNFIREWALLED=false to accept that."
   fi
 fi
 
 pve_summary "Monitoring: $mode"
-pve_row 'Monitoring CT' "$CT_ID ($CT_HOSTNAME) at $IP_CIDR"
-[[ $mode != create ]] || pve_row 'Size' "$CORES cores, $MEMORY_MB MB, $ROOTFS_GB GB on $STORAGE"
-[[ $mode == refresh ]] || pve_row 'Grafana and ntfy from' "$MONITORING_ACCESS_CIDR"
-[[ $mode == refresh ]] || pve_row 'Router metrics' "${ROUTER_CT_ID:+CT $ROUTER_CT_ID}"
-[[ $mode == refresh ]] || pve_row 'Proxmox VE API' "$([[ $PVE_EXPORTER == true ]] && echo "$PVE_API_HOST, token $PVE_TOKEN_USER!$PVE_TOKEN_NAME (PVEAuditor)")"
-pve_row 'Probe firewall rules' "$MONITORING_PROBE_FIREWALL"
-[[ $mode == refresh ]] || pve_row 'Alerts' "ntfy topic $NTFY_TOPIC on port $NTFY_PORT"
-pve_confirm "$( case $mode in create) echo "Create monitoring CT $CT_ID?" ;; reconfigure) echo "Reconfigure monitoring CT $CT_ID?" ;; refresh) echo "Refresh the probe list of CT $CT_ID?" ;; esac )"
+if [[ $mode == create ]]; then
+  pve_row 'Monitoring CT' "new CT $CT_ID ($CT_HOSTNAME) at $IP_CIDR"
+  pve_row 'Size' "$CORES cores, $MEMORY_MB MB, $ROOTFS_GB GB on $STORAGE"
+else
+  pve_row 'Monitoring CT' "$(ct_place "$CT_ID") at $IP_CIDR"
+fi
+if [[ $mode != refresh ]]; then
+  ntfy_url=http://$MONITORING_IP; [[ $NTFY_PORT == 80 ]] || ntfy_url+=:$NTFY_PORT
+  api_node=$(node_at "$PVE_API_HOST")
+  pve_row 'Grafana' "http://$MONITORING_IP:3000"
+  pve_row 'Alerts' "ntfy at $ntfy_url, topic $NTFY_TOPIC"
+  pve_row 'Grafana and ntfy from' "$MONITORING_ACCESS_CIDR$($firewall_on || echo ' (not enforced: the datacenter firewall is off)')"
+  pve_row 'Router metrics' "$([[ -z $ROUTER_CT_ID ]] || ct_place "$ROUTER_CT_ID")"
+  pve_row 'Proxmox VE metrics' "$([[ $PVE_EXPORTER != true ]] || echo "every node; cluster data from $PVE_API_HOST${api_node:+ (node $api_node)}")"
+  pve_row 'Metrics kept' "$PROMETHEUS_RETENTION or $PROMETHEUS_RETENTION_SIZE, whichever is reached first"
+fi
+pve_row 'Monitored CT firewalls' "$([[ $MONITORING_PROBE_FIREWALL == true ]] && echo "let in $MONITORING_IP where they would block it" || echo 'left as they are')"
+case $mode in
+  create) question="Create monitoring CT $CT_ID with these settings?" ;;
+  reconfigure)
+    printf '\n  Installs this checkout'"'"'s dashboards, alert rules and settings in CT %s and restarts its services if\n' "$CT_ID" >&2
+    printf '  anything changed. Collected metrics and logins are kept; alert thresholds edited in Grafana are reset.\n' >&2
+    question="Apply these settings to monitoring CT $CT_ID now?" ;;
+  refresh)
+    printf '\n  Looks up the CTs to monitor again and replaces the list of checked services. Nothing else changes in CT %s.\n' "$CT_ID" >&2
+    question="Refresh the list of services that CT $CT_ID checks?" ;;
+esac
+pve_confirm "$question"
 
 # run_discovery: $stage/probes.json and $stage/summary.json from the cluster's
 # CT configurations, and a list of what was found. Local CTs that run are asked
