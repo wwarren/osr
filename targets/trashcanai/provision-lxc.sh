@@ -49,12 +49,18 @@ Optional: CT_HOSTNAME=trashcanai-target, BRIDGE=vmbr0, CORES=12,
           TRASHCANAI_MODELS=auto or a comma-separated list of presets (the first
           is loaded at start; one is in memory at a time), TRASHCANAI_PORT=8080,
           TRASHCANAI_CONTEXT=auto, TRASHCANAI_THREADS=auto, TRASHCANAI_VERIFY=true,
-          TRASHCANAI_BUILD_JOBS=auto, TRASHCANAI_READY_TIMEOUT=1800.
+          TRASHCANAI_BUILD_JOBS=auto, TRASHCANAI_READY_TIMEOUT=1800,
+          ROUTER_CT_ID=<CT> (default: the CT tagged osr-router on any node; none
+          leaves the router alone).
+
+At the end set-router-timeout.sh measures how fast the CT reads a prompt and
+raises the router's read_timeout_seconds, when it is lower than a prompt filling
+the context needs. That restarts the router.
 
 The new CT is retained if a later step fails so the install can be inspected
 and resumed (rerunning install-target.sh in the CT resumes the download). No
-existing CT, router or host network setting is changed, and of the host only the
-kernel options above.
+other CT or host network setting is changed, and of the host only the kernel
+options above.
 USAGE
 }
 
@@ -327,6 +333,9 @@ GPU_DEVICES=${GPU_DEVICES:-}
 # nodes must not be root's group inside the CT.
 GPU_GID=${GPU_GID:-44}
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ROUTER_CT_ID=${ROUTER_CT_ID:-}
+[[ -z $ROUTER_CT_ID || $ROUTER_CT_ID == none || $ROUTER_CT_ID =~ ^[1-9][0-9]{2,8}$ ]] ||
+    die 'ROUTER_CT_ID must be the router CT ID, or none.'
 deploy_files=(install-target.sh trashcanai.service trashcanai-weights.txt upstream-commit.txt llama-commit.txt)
 for file in "${deploy_files[@]}"; do
     [[ -r $source_dir/$file ]] || die "Missing deployment file: $source_dir/$file"
@@ -559,6 +568,8 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Engine' "llama.cpp, $TRASHCANAI_BACKEND${GPU_DEVICES:+ ($GPU_DEVICES${gpu_note:+; $gpu_note})}"
 pve_row 'Presets' "$TRASHCANAI_MODELS (context $TRASHCANAI_CONTEXT, port $TRASHCANAI_PORT)"
+pve_row 'Router read timeout' "$([[ $ROUTER_CT_ID == none ]] && echo 'left as it is' ||
+    echo "raised to fit the measured speed, if too short (restarts the router${ROUTER_CT_ID:+ in CT $ROUTER_CT_ID})")"
 pve_confirm "Create TrashCanAI CT $CT_ID?"
 (umask 022; run "${create[@]}")
 run pct start "$CT_ID"
@@ -589,6 +600,18 @@ run pct exec "$CT_ID" -- env "TRASHCANAI_REF=$TRASHCANAI_REF" "TRASHCANAI_COMMIT
     "TRASHCANAI_THREADS=$TRASHCANAI_THREADS" "TRASHCANAI_VERIFY=$TRASHCANAI_VERIFY" \
     "TRASHCANAI_BUILD_JOBS=$TRASHCANAI_BUILD_JOBS" "TRASHCANAI_READY_TIMEOUT=$TRASHCANAI_READY_TIMEOUT" \
     bash /root/trashcanai-target-deploy/install-target.sh
+
+# The CT works by now: a router that is missing or cannot be changed is no failure.
+timeout_tool=$source_dir/set-router-timeout.sh
+if [[ $ROUTER_CT_ID == none ]]; then
+    :
+elif (( dry_run )); then
+    printf "+ measure CT %s's prompt speed and raise the router's read_timeout_seconds to fit (%s)\n" "$CT_ID" "$timeout_tool"
+else
+    printf "\nFitting the router's read timeout to this CT.\n"
+    CT_ID=$CT_ID ROUTER_CT_ID=$ROUTER_CT_ID bash "$timeout_tool" ||
+        printf 'Warning: the read timeout of the router was not changed (see above). Later: CT_ID=%s bash %s\n' "$CT_ID" "$timeout_tool" >&2
+fi
 
 printf '\nTrashCanAI target CT %s: API port %s (%s). Read its generated key with:\n' "$CT_ID" "$TRASHCANAI_PORT" "$TRASHCANAI_BACKEND"
 printf '  pct exec %s -- cat /etc/trashcanai-target/api-key\n' "$CT_ID"

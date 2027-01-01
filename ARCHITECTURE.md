@@ -377,7 +377,9 @@ forwarded. Retries happen only **before** the first byte reaches the client. A
 | 3. LiteLLM | Discovery off or inventory empty | Static tiers with LiteLLM's fallbacks |
 
 `[http] connect_timeout_seconds` (3) bounds how long a dead host delays
-failover; `read_timeout_seconds` (300) bounds the gap between bytes.
+failover; `read_timeout_seconds` (300) bounds the gap between bytes
+(`manage-model-servers set-read-timeout`; deploying TrashCanAI raises it to fit
+that server's prompt speed and context).
 
 **Kindi.** Kindi serves one request at a time and can read a long prompt for
 minutes, so `kindi_read_timeout_seconds` (3600, never below the general read

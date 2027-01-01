@@ -82,6 +82,15 @@ has 'TRASHCANAI_MODELS=auto'
 has "TRASHCANAI_COMMIT=$(< "$here/upstream-commit.txt")"
 has "TRASHCANAI_LLAMA_COMMIT=$(< "$here/llama-commit.txt")"
 has 'add trashcanai://<CT address>:8080'
+has "+ measure CT 284's prompt speed and raise the router's read_timeout_seconds"
+has 'Router read timeout        raised to fit'
+plan ROUTER_CT_ID=none
+lacks 'read_timeout_seconds'
+has 'Router read timeout        left as it is'
+plan ROUTER_CT_ID=280
+has 'the router in CT 280'
+reject 'ROUTER_CT_ID must be' ROUTER_CT_ID=router
+plan
 for file in install-target.sh trashcanai.service trashcanai-weights.txt upstream-commit.txt llama-commit.txt; do
     has "/root/trashcanai-target-deploy/$file"
 done

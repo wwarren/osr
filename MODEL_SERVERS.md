@@ -104,6 +104,14 @@ manage-model-servers set-slots 192.0.2.59 2 --apply     # --off forgets it (1)
 
 It only tells the router; it does not change the server.
 
+A server sends nothing while it reads a prompt, and the router gives up after
+300 s without a byte. For a slow server with long prompts, raise that (for every
+server; deploying [TrashCanAI](targets/trashcanai/README.md) does it by itself):
+
+```bash
+manage-model-servers set-read-timeout 840 --apply
+```
+
 ## Server kinds
 
 Non-Ollama servers are stored with a kind prefix (`maya+http://host:8080`);

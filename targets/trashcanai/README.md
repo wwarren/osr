@@ -192,11 +192,31 @@ manage-model-servers add trashcanai://192.0.2.56 --tier small --apply
 
 With an API key the server does not name itself, so give the kind
 (`trashcanai://`). It answers one request at a time, and OSR counts it so.
-Long prompts are slow on the CPU presets (about 60 tok/s): a prompt whose
-reading takes longer than `read_timeout_seconds` (`router.ini`, 300) is cut
-off, so raise that for them. Restrict the port to the router (the CT's
+Restrict the port to the router (the CT's
 firewall flag is on, without rules). Logs:
 `pct exec 256 -- journalctl -u trashcanai -f`.
+
+**The router's read timeout.** The server sends nothing while it reads a
+prompt, and the CPU presets read slowly (about 60 tok/s): with
+`read_timeout_seconds = 300` (`router.ini`) a prompt over about 18,000 tokens
+would be cut off. So `provision-lxc.sh` ends with `set-router-timeout.sh`. It
+has each preset read about 1000 tokens, works out how long a full context takes
+at that speed plus half as much again, and raises the router's
+`read_timeout_seconds` to the slowest one's (32768 tokens at 60 tok/s: 840 s).
+It never lowers it, and restarts the router only when the value changes.
+`ROUTER_CT_ID=none` leaves the router alone. Run it again on a Proxmox node
+after changing `TRASHCANAI_CONTEXT` or `TRASHCANAI_MODELS`:
+
+```bash
+bash targets/trashcanai/set-router-timeout.sh            # --dry-run only measures
+```
+
+- The timeout applies to every model server: one that hangs without closing the
+  connection is also given up on later.
+- An answer that is not streamed arrives in one piece, so writing it counts too.
+- LiteLLM, which the router uses only when it knows no live server, still gives
+  up after 600 s. Agents that call model servers directly (the dispatcher of
+  Hermes, OpenClaw and others) keep their own 300 s.
 
 ## Where things are
 
@@ -245,5 +265,6 @@ looked and deleted the marker.
 ```bash
 bash targets/trashcanai/test-install.sh      # stubbed end-to-end runs need root
 bash targets/trashcanai/test-provision.sh    # dry-run plans, validation
+bash targets/trashcanai/test-router-timeout.sh
 python targets/trashcanai/test-pinned-upstream.py <TrashCanAI checkout> <llama.cpp checkout>
 ```

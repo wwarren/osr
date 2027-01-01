@@ -197,6 +197,12 @@ Commands:
                              The router spreads agents' sub-tasks by it. LM
                              Studio and the llama.cpp bridge report it
                              themselves; any other server counts as 1 until set
+  set-read-timeout <seconds> [--raise-only]
+                             How long the router waits between bytes of an
+                             answer (router.ini [http] read_timeout_seconds,
+                             30 to 86400). A server sends nothing while it reads
+                             a prompt, so slow ones with long contexts need
+                             more. --raise-only never lowers it
   set-comfyui <url[,url...]|--off>
                              The ComfyUI CTs the router draws pictures with
                              (POST /v1/images/generations, the FLUX.2 Klein
@@ -3384,6 +3390,47 @@ cmd_set_slots() {
   CHANGED=true
 }
 
+# cmd_set_read_timeout SECONDS [--raise-only]: [http] read_timeout_seconds in
+# router.ini; the file's comments and other settings stay as they are.
+cmd_set_read_timeout() {
+  local seconds="${1:-}" only="${2:-}" current
+  [[ "$seconds" =~ ^[1-9][0-9]{1,4}$ ]] && (( seconds >= 30 && seconds <= 86400 )) ||
+    die "set-read-timeout: give a number of seconds from 30 to 86400"
+  [[ -z "$only" || "$only" == --raise-only ]] || die "set-read-timeout: unknown argument '${only}'"
+  [[ -f "$ROUTER_INI" ]] || die "set-read-timeout: ${ROUTER_INI} is missing"
+  current="$(python3 -c 'import configparser, math, sys; c=configparser.ConfigParser(); c.read(sys.argv[1], encoding="utf-8"); print(math.floor(c.getfloat("http", "read_timeout_seconds", fallback=300)))' "$ROUTER_INI" 2>/dev/null)" ||
+    die "set-read-timeout: cannot read [http] read_timeout_seconds in ${ROUTER_INI}"
+  if (( current == seconds )) || { [[ "$only" == --raise-only ]] && (( current > seconds )); }; then
+    echo "The router already waits ${current}s for a server (read_timeout_seconds); ${seconds}s is enough."
+    return 0
+  fi
+  if $DRY_RUN; then
+    echo "  [dry-run] would change the router's read_timeout_seconds from ${current} to ${seconds}"
+    return 0
+  fi
+  python3 - "$ROUTER_INI" "$seconds" <<'PY' || die "set-read-timeout: could not write ${ROUTER_INI}"
+import re, sys
+path, seconds = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    lines = source.read().splitlines()
+new = "read_timeout_seconds = " + seconds
+start = next((i for i, line in enumerate(lines) if line.strip() == "[http]"), None)
+if start is None:
+    lines += ["", "[http]", new]
+else:
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+    at = next((i for i in range(start + 1, end) if re.match(r"read_timeout_seconds\s*[=:]", lines[i], re.I)), None)
+    if at is None:
+        lines.insert(start + 1, new)
+    else:
+        lines[at] = new
+with open(path, "w", encoding="utf-8") as target:
+    target.write("\n".join(lines) + "\n")
+PY
+  echo "The router now waits ${seconds}s for a server (read_timeout_seconds, was ${current}s)."
+  CHANGED=true
+}
+
 cmd_set_comfyui() {
   local value="${1:-}" url
   local -a urls=()
@@ -3501,7 +3548,7 @@ cmd_commit() {
 command_writes() {
   case "$1" in
     add|remove|set-tier|set-model|set-server-model|add-model|remove-model|set-keepalive|apply|commit|\
-    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|set-slots|\
+    set-token|set-api-key|set-cloud-key|set-cloud-models|set-freellmapi|set-comfyui|add-comfyui|set-slots|set-read-timeout|\
     set-webhook|set-webui-version) return 0 ;;
     *) [[ -n "$(token_command_kind "$1")" ]] ;;
   esac
@@ -3740,6 +3787,9 @@ while (( $# > 0 )); do
          "$COMMAND" == "set-cloud-models" || "$COMMAND" == "set-freellmapi" || "$COMMAND" == "set-comfyui" || "$COMMAND" == "set-slots" ||
          -n "$(token_command_kind "$COMMAND")" ]] || die "unknown option: $1"
       ARGS+=("$1"); shift ;;
+    --raise-only)
+      [[ "$COMMAND" == "set-read-timeout" ]] || die "unknown option: $1"
+      ARGS+=("$1"); shift ;;
     --all)       APPLY_ALL=true; shift ;;
     --type)      SERVER_TYPE="${2:-}"; shift 2 ;;
     --type=*)    SERVER_TYPE="${1#*=}"; shift ;;
@@ -3786,6 +3836,7 @@ case "$COMMAND" in
   set-cloud-models) cmd_set_cloud_models "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-freellmapi) cmd_set_freellmapi "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-slots) cmd_set_slots "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
+  set-read-timeout) cmd_set_read_timeout "${ARGS[0]:-}" "${ARGS[1]:-}" ;;
   set-comfyui) cmd_set_comfyui "${ARGS[0]:-}" ;;
   add-comfyui) cmd_add_comfyui "${ARGS[0]:-}" ;;
   key-status) cmd_key_status ;;
@@ -3814,7 +3865,7 @@ case "$COMMAND" in
       note "Config changed but NOT applied. Run: $0 apply"
     fi
     ;;
-  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-slots|set-*-token)
+  set-api-key|set-cloud-key|set-freellmapi|set-comfyui|add-comfyui|set-slots|set-read-timeout|set-*-token)
     if $CHANGED && $AUTO_APPLY && ! $DRY_RUN; then cmd_apply; fi
     ;;
 esac

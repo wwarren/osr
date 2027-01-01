@@ -2514,6 +2514,33 @@ kv_set "$ENV_FILE" MODEL_SERVER_SLOTS 'http://10.0.0.1:11434=lots'
 assert_contains "validate_config refuses a bad number" 'MODEL_SERVER_SLOTS' "$(validate_config)"
 reset_repo
 
+describe cmd_set_read_timeout
+reset_repo
+printf '[discovery]\nenabled = true\n\n[http]\n# Seconds between bytes.\nread_timeout_seconds = 300\nkindi_read_timeout_seconds = 3600\n\n[images]\nread_timeout_seconds = 900\n' > "$ROUTER_INI"
+CHANGED=false
+cmd_set_read_timeout 840 --raise-only >/dev/null 2>&1
+assert_eq "a short timeout is raised" 840 "$(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+assert_eq "and can be applied" true "$CHANGED"
+assert_eq "the pictures' own stays" 900 "$(ini_get "$ROUTER_INI" images read_timeout_seconds)"
+assert_eq "and Kindi's" 3600 "$(ini_get "$ROUTER_INI" http kindi_read_timeout_seconds)"
+assert_file_contains "and the comments" '# Seconds between bytes.' "$ROUTER_INI"
+CHANGED=false
+assert_contains "--raise-only never lowers it" 'already waits 840s' "$(cmd_set_read_timeout 600 --raise-only)"
+cmd_set_read_timeout 600 --raise-only >/dev/null 2>&1
+assert_eq "nothing is left to apply then" "false 840" "$CHANGED $(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+assert_contains "a dry run says what it would do" 'from 840 to 900' "$(DRY_RUN=true; cmd_set_read_timeout 900)"
+assert_eq "and does nothing" 840 "$(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+cmd_set_read_timeout 600 >/dev/null 2>&1
+assert_eq "without it the number is taken" 600 "$(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+printf '[http]\nconnect_timeout_seconds = 3\n' > "$ROUTER_INI"
+cmd_set_read_timeout 700 >/dev/null 2>&1
+assert_eq "a missing setting is added" 700 "$(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+printf '[tiers]\nsmall = s\n' > "$ROUTER_INI"
+cmd_set_read_timeout 700 >/dev/null 2>&1
+assert_eq "and a missing section" 700 "$(ini_get "$ROUTER_INI" http read_timeout_seconds)"
+for bad in "" 5 86401 soon; do assert_fail "'${bad}' is refused" cmd_set_read_timeout "$bad"; done
+reset_repo
+
 describe cmd_set_comfyui
 reset_repo
 yaml_before="$(cat "$LITELLM_YAML")"
@@ -2694,7 +2721,7 @@ assert_ok "returns immediately when the config is local" ensure_config_or_forwar
 
 describe command_writes
 for c in add remove set-tier set-model set-server-model add-model remove-model set-keepalive apply commit \
-         set-token set-api-key set-cloud-key set-cloud-models set-freellmapi set-comfyui add-comfyui set-slots \
+         set-token set-api-key set-cloud-key set-cloud-models set-freellmapi set-comfyui add-comfyui set-slots set-read-timeout \
          set-lmstudio-token set-strata-token set-webhook set-webui-version; do
   assert_ok "${c} takes the lock" command_writes "$c"
 done

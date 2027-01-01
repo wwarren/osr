@@ -165,6 +165,7 @@ printf 'provision %s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$(basename "$(dirna
   printf 'service-env %s|%s|%s\n' "${COMMUNITY_SCRIPT_URL:-}" "${COMMUNITY_SCRIPT_SHA256:-}" "${MATTERMOST_CHANNEL:-}" >> "$MOCK_LOG"
 [[ -z ${COMFYUI_IMAGE_VARIANT:-} ]] || printf 'image-variant %s\n' "$COMFYUI_IMAGE_VARIANT" >> "$MOCK_LOG"
 [[ -z ${TRASHCANAI_HOST_FIX:-} ]] || printf 'host-fix %s\n' "$TRASHCANAI_HOST_FIX" >> "$MOCK_LOG"
+[[ -z ${TRASHCANAI_HOST_FIX:-} || -z ${ROUTER_CT_ID:-} ]] || printf 'router-ct %s\n' "$ROUTER_CT_ID" >> "$MOCK_LOG"
 printf 'prompt-env %s|%s|%s\n' "${PVE_ACCEPT_DEFAULTS:-}" "${PVE_CONFIRM:-}" "${PVE_INTERACTIVE:-}" > "$MOCK_LOG.prompt"
 [[ -z ${HONCHO_CLIENT_IPS:-}${HONCHO_URL:-}${HONCHO_CT_ID:-} ]] ||
   printf 'honcho-env %s|%s|%s\n' "${HONCHO_CLIENT_IPS:-}" "${HONCHO_URL:-}" "${HONCHO_CT_ID:-}" >> "$MOCK_LOG"
@@ -2516,6 +2517,7 @@ assert_contains "TrashCanAI gets its CT settings" "provision trashcanai|926|192.
 assert_contains "and its RAM" "memory-env 49152" "$(mock_calls)"
 assert_contains "and its disk" "|90|" "$(mock_calls)"
 assert_contains "and may ask about the host's kernel options" "host-fix ask" "$(mock_calls)"
+assert_contains "and the router whose read timeout it fits" "router-ct ${CT_ID}" "$(mock_calls)"
 mock_reset_log
 NONINTERACTIVE=true run_target_provisioner trashcanai
 assert_contains "but not in an unattended run" "host-fix no" "$(mock_calls)"
