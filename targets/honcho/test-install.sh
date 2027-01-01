@@ -246,6 +246,7 @@ make_bun() {
   mkdir -p "$tmp/bun"
   printf '#!/usr/bin/env bash\n[[ $1 == --version ]] && { echo %s; exit; }\n[[ $1 == install && $2 == --frozen-lockfile && $PWD == "$FAKE_OPT/mcp" ]] || { echo "unexpected Bun command: $* in $PWD" >&2; exit 3; }\necho "bun $* cwd=$PWD" >> "$FAKE_LOG"\n' "${1:-1.4.4}" > "$tmp/bun/bun"
   chmod +x "$tmp/bun/bun"
+  printf 'bun-linux-x64-baseline %s\n' "$(sha256sum < "$tmp/bun/bun" | cut -d' ' -f1)" > "$tmp/bun/build-info"
 }
 
 # fresh: an empty CT. guest VAR=...: one run of the script; its output is $out.
@@ -337,7 +338,7 @@ assert_contains "and so does MCP" "Environment=HOST=127.0.0.1" "$(<"$tmp/ct/unit
 file_mode "the router key is limited to the proxy group" 640 "$etc/router-api-key"
 file_mode "the backend keys are limited to the proxy group" 640 "$etc/backend-keys"
 assert_contains "llama.cpp is fetched by its release tag" "fetch -q --depth 1 origin refs/tags/v1.2.0" "$(calls)"
-assert_contains "and built for the CPU's instruction sets, not natively" "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_F16C=OFF -DGGML_FMA=OFF -DGGML_AVX2=ON -DGGML_BMI2=OFF" "$(calls)"
+assert_contains "and built for the CPU's instruction sets, not natively" "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_F16C=OFF -DGGML_FMA=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF" "$(calls)"
 assert_contains "without the web UI download" "-DLLAMA_USE_PREBUILT_UI=OFF" "$(calls)"
 assert_ok "llama-server is installed" test -x "$tmp/ct/llama/bin/llama-server"
 assert_contains "the pinned model file is downloaded" "download https://models.test/model.gguf" "$(calls)"
@@ -655,7 +656,7 @@ assert_ok "intact" cmp -s "$fake/model.gguf" "$tmp/ct/embedding/Qwen3-Embedding-
 printf 'flags : fpu sse2 avx f16c fma avx2 bmi2\n' > "$tmp/ct/cpuinfo"
 out=$(guest) && rc=0 || rc=$?
 assert_eq "another CPU (a migrated CT) gets llama.cpp built for it" 0 "$rc"
-assert_contains "with its instruction sets" "-DGGML_FMA=ON -DGGML_AVX2=ON -DGGML_BMI2=ON" "$(calls)"
+assert_contains "with F16C, but nothing an older node lacks" "-DGGML_F16C=ON -DGGML_FMA=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF" "$(calls)"
 before=$(<"$tmp/ct/llama/build-info")
 out=$(guest HONCHO_REF=v3.11.0 FAKE_MIGRATE_FAIL_COMMIT="$(printf 'd%.0s' {1..40})") && rc=0 || rc=$?
 assert_ne "a failed run after the embedding step" 0 "$rc"
@@ -680,6 +681,9 @@ out=$(guest HONCHO_BUN_VERSION=9.9.9 HONCHO_BUN_SHA256="$zip_sha") && rc=0 || rc
 assert_eq "a matching zip is installed" 0 "$rc"
 assert_contains "from the release URL of that version" "bun-v9.9.9/bun-linux-x64.zip" "$(calls)"
 assert_eq "as the Bun the MCP unit runs" 9.9.9 "$("$tmp/bun/bun" --version)"
+make_bun 1.4.4; rm -f -- "$tmp/bun/build-info"
+out=$(guest HONCHO_BUN_VERSION= HONCHO_BUN_SHA256=) && rc=0 || rc=$?
+assert_contains "a Bun of unknown build gives way to the baseline one, on an AVX2 CPU too" "bun-v1.4.4/bun-linux-x64-baseline.zip" "$(calls)"
 printf 'flags : fpu sse2\n' > "$tmp/ct/cpuinfo"
 out=$(guest HONCHO_BUN_VERSION=9.9.8 HONCHO_BUN_SHA256="$zip_sha") && rc=0 || rc=$?
 assert_ne "a CPU without AVX2 needs the baseline checksum" 0 "$rc"

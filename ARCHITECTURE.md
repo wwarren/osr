@@ -1128,7 +1128,7 @@ checksum-pinned Bun. Its chat model is a router tier or model
 (`honcho-proxy`, 127.0.0.1:8765) that picks a model reporting tools and enough
 context and probes tool calls and JSON-schema output before anything changes.
 Embeddings stay in the CT: `honcho-embedding.service` runs the llama.cpp
-target's pinned v1.2.0 `llama-server`, built for the CPU's instruction sets,
+target's pinned v1.2.0 `llama-server`, built without AVX2, FMA and BMI2,
 with Qwen3-Embedding-0.6B Q8_0 (pinned revision and SHA-256; 1024 dimensions)
 on 127.0.0.1:8766. Because llama.cpp scores the whole vocabulary per embedded
 token (~1.2 GB per 1000 tokens), the batch is 2048 tokens and Honcho's chunks

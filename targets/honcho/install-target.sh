@@ -73,7 +73,8 @@ skip_probe=${HONCHO_SKIP_CHAT_PROBE:-false}
 KINDI_READ_TIMEOUT_SECONDS=${KINDI_READ_TIMEOUT_SECONDS:-3600}
 rotate_keys=${HONCHO_ROTATE_KEYS:-false}
 # Bun runs the MCP server, from its release zip checked against a pinned
-# SHA-256: bun-linux-x64 needs AVX2, bun-linux-x64-baseline does not.
+# SHA-256. The baseline build runs on every node; bun-linux-x64 needs AVX2 and
+# is used only for another version pinned with that zip's checksum alone.
 default_bun_version=1.4.4
 bun_version=${HONCHO_BUN_VERSION:-$default_bun_version}
 bun_sha256_x64=${HONCHO_BUN_SHA256:-}
@@ -335,19 +336,22 @@ trap 'exec >>"${OSR_INTERRUPT_LOG:-/var/log/osr-install-interrupted.log}" 2>&1 |
 
 # --- the local embedding model: llama.cpp on the CPU ----------------------------
 # Set up and checked before Honcho is stopped or its data touched.
-# cpu_flags: the CMake switches for the x86 instruction sets this CPU has. A
-# fixed list instead of a native build, which can use instructions an older
-# CPU lacks (llama.cpp's native build died with SIGILL on an AVX-only Xeon).
+# cpu_flags: the CMake switches for the x86 instruction sets. A fixed list
+# instead of a native build, which can use instructions an older CPU lacks
+# (llama.cpp's native build died with SIGILL on an AVX-only Xeon). FMA, AVX2
+# and BMI2 are never used, so the CT also runs after a move to an older node;
+# AVX and F16C are used where this CPU has them.
 cpu_flags() {
   local line flag
   # sed stops at the first core itself: piped into head, it would report a
   # broken pipe on a CPU with many cores.
   line=$(sed -n '/^flags[[:space:]]*:/{s/^flags[[:space:]]*:[[:space:]]*//p;q;}' "$cpuinfo")
   printf '%s\n' -DGGML_NATIVE=OFF
-  for flag in avx f16c fma avx2 bmi2; do
+  for flag in avx f16c; do
     if [[ " $line " == *" $flag "* ]]; then printf -- '-DGGML_%s=ON\n' "${flag^^}"
     else printf -- '-DGGML_%s=OFF\n' "${flag^^}"; fi
   done
+  printf '%s\n' -DGGML_FMA=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF
 }
 mapfile -t llama_cpu_flags < <(cpu_flags)
 llama_build="$llama_commit ${llama_cpu_flags[*]}"
@@ -560,13 +564,16 @@ HONCHO_ETC=$etc python3 "$sbin_dir/honcho-clients" import-key openwebui "$etc/op
 # Bun runs the upstream HTTP MCP package on loopback. It forwards the bearer
 # key of each request (the gateway's key for the caller's workspace) to the
 # API; the key is never stored in this unit.
-if [[ ! -x $bun || $("$bun" --version 2>/dev/null) != "$bun_version" ]]; then
-  if grep -qw avx2 "$cpuinfo"; then
-    bun_asset=bun-linux-x64 bun_sha256=$bun_sha256_x64 sha_var=HONCHO_BUN_SHA256
-  else
-    bun_asset=bun-linux-x64-baseline bun_sha256=$bun_sha256_baseline sha_var=HONCHO_BUN_BASELINE_SHA256
-  fi
-  [[ -n $bun_sha256 ]] || die "Set $sha_var to the SHA-256 of ${bun_asset}.zip for Bun $bun_version (this CPU needs that build)."
+bun_asset=bun-linux-x64-baseline bun_sha256=$bun_sha256_baseline sha_var=HONCHO_BUN_BASELINE_SHA256
+if [[ -z $bun_sha256_baseline && -n $bun_sha256_x64 ]] && grep -qw avx2 "$cpuinfo"; then
+  bun_asset=bun-linux-x64 bun_sha256=$bun_sha256_x64 sha_var=HONCHO_BUN_SHA256
+fi
+# build-info names the zip and the binary it gave, so a Bun put back by a
+# rollback, or installed before this record existed, is not taken for it.
+bun_build() { printf '%s %s\n' "$bun_asset" "$(sha256sum < "$bun" | cut -d' ' -f1)"; }
+if [[ ! -x $bun || $(cat "$bun_dir/build-info" 2>/dev/null) != "$(bun_build)" ||
+      $("$bun" --version 2>/dev/null) != "$bun_version" ]]; then
+  [[ -n $bun_sha256 ]] || die "Set $sha_var to the SHA-256 of ${bun_asset}.zip for Bun $bun_version (it runs on CPUs without AVX2)."
   bun_tmp=$(mktemp -d)
   curl -fsSL -o "$bun_tmp/bun.zip" \
     "https://github.com/oven-sh/bun/releases/download/bun-v${bun_version}/${bun_asset}.zip"
@@ -575,6 +582,7 @@ if [[ ! -x $bun || $("$bun" --version 2>/dev/null) != "$bun_version" ]]; then
   python3 -m zipfile -e "$bun_tmp/bun.zip" "$bun_tmp"
   install -d -m 0755 "$bun_dir"
   install -m 0755 "$bun_tmp/$bun_asset/bun" "$bun"
+  bun_build > "$bun_dir/build-info"
   rm -rf -- "$bun_tmp"
 fi
 (cd "$opt/mcp" && as_honcho "$bun" install --frozen-lockfile)

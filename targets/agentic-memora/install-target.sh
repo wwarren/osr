@@ -169,18 +169,20 @@ if [[ ! -f $release/.complete ]]; then
 fi
 
 # --- the local embedding model: llama.cpp on the CPU -------------------------
-# A fixed list of this CPU's instruction sets instead of a native build, which
-# can use ones an older CPU lacks.
+# A fixed list of instruction sets instead of a native build. FMA, AVX2 and BMI2
+# are never used, so the CT also runs after a move to an older node; AVX and
+# F16C are used where this CPU has them.
 cpu_flags() {
   local line flag
   # sed stops at the first core itself: piped into head, it would report a
   # broken pipe on a CPU with many cores.
   line=$(sed -n '/^flags[[:space:]]*:/{s/^flags[[:space:]]*:[[:space:]]*//p;q;}' "$cpuinfo")
   printf '%s\n' -DGGML_NATIVE=OFF
-  for flag in avx f16c fma avx2 bmi2; do
+  for flag in avx f16c; do
     if [[ " $line " == *" $flag "* ]]; then printf -- '-DGGML_%s=ON\n' "${flag^^}"
     else printf -- '-DGGML_%s=OFF\n' "${flag^^}"; fi
   done
+  printf '%s\n' -DGGML_FMA=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF
 }
 mapfile -t llama_cpu_flags < <(cpu_flags)
 llama_build="$llama_commit ${llama_cpu_flags[*]}"

@@ -207,8 +207,9 @@ pins are kept the same way: a reconfigure only changes the ones it sets.
 HONCHO_STRUCTURED_OUTPUT_MODE=json_object is for a selected model whose backend
 lacks JSON-schema output; the install probes the model with tools and
 structured output first (HONCHO_SKIP_CHAT_PROBE=true skips that). Another Bun
-than 1.4.4 needs HONCHO_BUN_VERSION with HONCHO_BUN_SHA256 (bun-linux-x64.zip)
-or HONCHO_BUN_BASELINE_SHA256 (CPUs without AVX2). If the router CT has a
+than 1.4.4 needs HONCHO_BUN_VERSION with HONCHO_BUN_BASELINE_SHA256
+(bun-linux-x64-baseline.zip, for any node) or HONCHO_BUN_SHA256
+(bun-linux-x64.zip, only for CPUs with AVX2). If the router CT has a
 Proxmox firewall file, a rule admitting this CT to the router API is kept in
 it (HONCHO_ROUTER_FIREWALL=false leaves that file alone).
 
@@ -470,7 +471,7 @@ for sha in "$HONCHO_BUN_SHA256" "$HONCHO_BUN_BASELINE_SHA256"; do
   [[ -z $sha || $sha =~ ^[0-9a-f]{64}$ ]] || die 'HONCHO_BUN_SHA256 and HONCHO_BUN_BASELINE_SHA256 are SHA-256 hex digests.'
 done
 if [[ -n $HONCHO_BUN_VERSION && $HONCHO_BUN_VERSION != 1.4.4 && -z $HONCHO_BUN_SHA256$HONCHO_BUN_BASELINE_SHA256 ]]; then
-  die 'HONCHO_BUN_VERSION needs HONCHO_BUN_SHA256 (bun-linux-x64.zip) or HONCHO_BUN_BASELINE_SHA256 (no AVX2).'
+  die 'HONCHO_BUN_VERSION needs HONCHO_BUN_BASELINE_SHA256 (bun-linux-x64-baseline.zip, any node) or HONCHO_BUN_SHA256 (bun-linux-x64.zip, AVX2 only).'
 fi
 [[ $rotate_keys == false || $mode == reconfigure ]] || die '--rotate-keys needs --reconfigure: a new CT gets new keys anyway.'
 # Token budgets for small context windows; budgets.py in the CT checks ranges.
