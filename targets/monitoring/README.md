@@ -75,7 +75,12 @@ IPv4 address (DHCP) are skipped and listed. Add anything else with
 
 ## Dashboards
 
-Five dashboards are provisioned in the Grafana folder *Open Smart Router*.
+Five dashboards are provisioned in the Grafana folder *Open Smart Router* of
+**this CT's** Grafana: `http://<monitoring CT>:3000`.
+
+The router CT runs its own Grafana, also on port 3000 and with its own login.
+It has only the *Open Smart Router* dashboard, because its Prometheus sees
+only the router. Opening one of the others there says *Dashboard not found*.
 
 - **OSR Overview:** services down and answering, model servers, running CTs,
   firing alerts, router traffic, a table and timeline of every probe, CT

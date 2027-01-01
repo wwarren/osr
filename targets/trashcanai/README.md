@@ -149,6 +149,10 @@ preset, tokens per second, requests, CT memory and, with the Proxmox host added,
 the GPUs. Run `bash tools/install-monitoring.sh --reconfigure` when you add this
 CT after the monitoring one.
 
+Open it on the monitoring CT:
+`http://<monitoring CT>:3000/d/osr-trashcanai`. The router CT's own Grafana,
+also on port 3000, does not have this dashboard and says *Dashboard not found*.
+
 ## Create and launch
 
 ```bash
