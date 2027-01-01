@@ -211,7 +211,9 @@ auto_threads() {
 # part of the engine's identity (a CT moved to another host is rebuilt).
 cpu_cmake_args() {
     local line pair
-    line=$(sed -n 's/^flags[[:space:]]*:[[:space:]]*//p' "$CPUINFO" | head -n1)
+    # The first core's line. sed stops there itself: piped into head, it would
+    # report a broken pipe on a CPU with many cores.
+    line=$(sed -n '/^flags[[:space:]]*:/{s/^flags[[:space:]]*:[[:space:]]*//p;q;}' "$CPUINFO")
     [[ -n $line ]] || { note "Cannot read the CPU's instruction sets from $CPUINFO."; return 1; }
     printf '%s\n' -DGGML_NATIVE=OFF
     for pair in sse4_2:SSE42 avx:AVX f16c:F16C avx2:AVX2 bmi2:BMI2 fma:FMA; do

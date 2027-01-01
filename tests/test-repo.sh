@@ -796,4 +796,19 @@ stray=$(cd "$ROOT" && git grep -n -E 'ollama-(router|monitor)|OllamaMonitor' -- 
         grep -viE 'osr-(router|monitor)|before (the|it was) renam|pre-rename|legacy|recorded|default_team=ollama')
 assert_eq "no old name outside migration code" "" "$stray"
 
+describe llama_cpu_flags
+# The targets that build llama.cpp for a local embedding model name the CPU's
+# instruction sets. With "sed | head" a CPU with many cores broke the pipe, the
+# list came back empty, and llama.cpp was silently built for the native CPU.
+cores=$(mktemp)
+awk 'BEGIN { print "flags\t\t: fpu avx f16c"; for (i = 0; i < 20000; i++) print "flags\t\t: fpu avx2 fma bmi2" }' > "$cores"
+for t in agentic-memora honcho mem0 memora rag-mcp; do
+  fn=$(awk '/^cpu_flags\(\)/ { c = 1 } c { print } c && /^}/ { exit }' "$ROOT/targets/$t/install-target.sh")
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  got=$(bash -c 'set -Eeuo pipefail; cpuinfo=$1; eval "$2"; mapfile -t f < <(cpu_flags); echo "${f[*]-}"' _ "$cores" "$fn" 2>&1)
+  assert_eq "$t reads a CPU with many cores" \
+    '-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_F16C=ON -DGGML_FMA=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF' "$got"
+done
+rm -f -- "$cores"
+
 summary

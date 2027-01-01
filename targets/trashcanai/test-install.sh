@@ -152,6 +152,13 @@ printf 'flags\t\t: fpu sse4_2 avx f16c avx2 bmi2 fma\n' > "$tmp_root/haswell"
 (CPUINFO=$tmp_root/noflags; cpu_cmake_args >/dev/null 2>&1) && fail 'a CPU without flags was built for'
 pass 'the engine is built for exactly what the CPU lists: AVX and F16C, no AVX2 or FMA on Ivy Bridge'
 
+# Many cores: nothing may complain of a broken pipe when SIGPIPE is ignored, as
+# it is under pct exec, and the first core's flags count.
+awk 'BEGIN { print "flags\t\t: fpu sse4_2 avx f16c"; for (i = 0; i < 20000; i++) print "flags\t\t: fpu avx2 fma bmi2" }' > "$tmp_root/manycores"
+out=$(trap '' PIPE; CPUINFO=$tmp_root/manycores; cpu_cmake_args 2>&1) || fail 'a CPU with many cores was refused'
+[[ $out == "$(cpu_cmake_args)" ]] || fail "many cores: $out"
+pass 'a CPU with many cores is read without a broken pipe'
+
 TRASHCANAI_MODELS=trash-qwen35-9b,trash-moe-qwen,trash-vision
 out=$(served_presets)
 expected='; Written by install-target.sh from scripts/trashcan-models.ini; do not edit.

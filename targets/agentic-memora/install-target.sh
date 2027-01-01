@@ -173,7 +173,9 @@ fi
 # can use ones an older CPU lacks.
 cpu_flags() {
   local line flag
-  line=$(sed -n 's/^flags[[:space:]]*:[[:space:]]*//p' "$cpuinfo" | head -n1)
+  # sed stops at the first core itself: piped into head, it would report a
+  # broken pipe on a CPU with many cores.
+  line=$(sed -n '/^flags[[:space:]]*:/{s/^flags[[:space:]]*:[[:space:]]*//p;q;}' "$cpuinfo")
   printf '%s\n' -DGGML_NATIVE=OFF
   for flag in avx f16c fma avx2 bmi2; do
     if [[ " $line " == *" $flag "* ]]; then printf -- '-DGGML_%s=ON\n' "${flag^^}"
