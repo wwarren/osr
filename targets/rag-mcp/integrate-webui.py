@@ -33,6 +33,8 @@ def request(url, token, payload=None, method=None):
 # Open WebUI's grant for every signed-in user (what "Public" saves in its
 # access dialog). Without any grant a connection is admin-only.
 ALL_USERS = {"principal_type": "user", "principal_id": "*", "permission": "read"}
+NAME = "RAG Memory"
+OLD_NAME = "OSR Knowledge"     # an earlier default: renamed, unlike a name an administrator chose
 USER_HEADER = "X-User-Id"
 USER_TEMPLATE = "{{USER_ID}}"
 MANAGED_HEADERS = ("x-user-id", "x-osr-rag-principal", "x-osr-rag-tenant", "x-osr-rag-per-user")
@@ -107,7 +109,7 @@ def register_action(base, admin):
     one = f"{functions}/id/{ACTION_ID}"
 
     def form(*marks):
-        meta = {"description": "Saves attached files into your private OSR Knowledge collection",
+        meta = {"description": "Saves attached files into your private RAG Memory collection",
                 **{mark: True for mark in marks}}
         return json.dumps({"id": ACTION_ID, "name": "Save to my documents", "content": code, "meta": meta}).encode()
 
@@ -162,13 +164,15 @@ def main():
         "type": "mcp", "url": args[3].rstrip("/") + "/mcp", "path": "/mcp", "auth_type": "bearer", "key": key,
         "headers": connection_headers(None),
         "config": {"enable": True},
-        "info": {"id": "osr-rag", "name": "OSR Knowledge", "description": "Search shared and your own documents, and save your own"}}
+        "info": {"id": "osr-rag", "name": NAME, "description": "Search shared and your own documents, and save your own"}}
     existing = [item for item in connections if is_rag(item)]
     if existing:
         # Preserve administrator additions and access grants.
         connection = {**existing[0], **{name: connection[name] for name in ("type", "url", "path", "auth_type", "key")}}
         connection["config"] = dict(connection.get("config") or {"enable": True})
         connection["headers"] = connection_headers(connection.get("headers"))
+        if connection["info"].get("name") == OLD_NAME:
+            connection["info"] = {**connection["info"], "name": NAME}
     if access == "all":
         connection["config"] = open_to_all_users(connection["config"])
     if existing == [connection]:

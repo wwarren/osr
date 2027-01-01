@@ -30,7 +30,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 # Tool server -> its name, and the smallest served context to switch it on for:
 # the descriptions of its tools (Honcho has over 40) go into every request.
-SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("OSR Knowledge", 16384), "osr-memora": ("OSR Memory", 16384), "mem0": ("Mem0 Memory", 16384),
+SERVERS = {"honcho": ("Honcho Memory", 32768), "osr-rag": ("RAG Memory", 16384), "osr-memora": ("Memora Memory", 16384), "mem0": ("Mem0 Memory", 16384),
            "agentic-memora": ("Agentic Memora", 32768)}
 CLOUD = ("openai", "anthropic", "gemini")
 OFFERED = "osr_tools_offered"
@@ -141,7 +141,7 @@ def main():
             print(f"{SERVERS[name][0]} is not registered and enabled in Open WebUI: nothing to switch on.")
     if not servers:
         if not args[2:]:
-            print("None of Honcho Memory, OSR Knowledge, OSR Memory, Mem0 Memory and Agentic Memora is registered and enabled in Open WebUI.")
+            print("None of Honcho Memory, RAG Memory, Memora Memory, Mem0 Memory and Agentic Memora is registered and enabled in Open WebUI.")
         return 0
     known, errors = router_models()
     done, small = {name: [] for name in servers}, {name: [] for name in servers}

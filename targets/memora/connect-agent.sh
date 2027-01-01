@@ -202,7 +202,7 @@ choose_agents() {
   pve_scan_agents
   printf '\n== Agents for Memora CT %s ==\n' "$memora_ct" >&2
   # For information: the provisioner connects it, not this script.
-  webui_status osr-memora 'OSR Memory' "$memora_ct" /usr/local/sbin/memora-clients memora
+  webui_status osr-memora 'Memora Memory' "$memora_ct" /usr/local/sbin/memora-clients memora
   (( ${#PVE_AGENTS[@]} )) || { echo '  No agent CT was found in the cluster.' >&2; return 0; }
   for line in "${PVE_AGENTS[@]}"; do
     [[ $line =~ ^([a-z-]+):\ CT\ ([0-9]+) ]] || continue

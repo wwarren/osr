@@ -297,7 +297,7 @@ connect || true
 assert_contains "so are a restricted one and one that no model starts with" 'connected, for administrators only; on for no model yet: bash tools/webui-model-tools.sh' "$out"
 webui_db 300 osr-rag http://192.0.2.88:8091/mcp web-key false
 connect || true
-assert_contains "one that is switched off" 'connected, but OSR Knowledge is switched off' "$out"
+assert_contains "one that is switched off" 'connected, but RAG Memory is switched off' "$out"
 webui_db 300 osr-rag http://192.0.2.99:8091/mcp web-key
 connect || true
 assert_contains "and one to another address" 'connected to another address, http://192.0.2.99:8091/mcp' "$out"

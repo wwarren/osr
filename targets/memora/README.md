@@ -61,7 +61,7 @@ API (`MEMORA_ROUTER_FIREWALL=false` leaves it alone).
 - Open WebUI holds one key and names its signed-in user with each request; each
   user has a separate memory. Whoever holds that key can name any user, so it
   must stay in Open WebUI.
-- Every Open WebUI user may use the tools (`OSR Memory`) on a new install.
+- Every Open WebUI user may use the tools (`Memora Memory`) on a new install.
   `MEMORA_WEBUI_ACCESS=keep` leaves a new connection admin-only until you grant
   it in Admin Settings > External Tools.
 - The chat model that extracts facts sees the text. With a cloud model as

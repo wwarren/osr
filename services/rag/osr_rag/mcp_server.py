@@ -169,7 +169,7 @@ class McpHandler(Handler):
         if method == "initialize":
             wanted = params.get("protocolVersion")
             result = {"protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0], "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "osr-rag", "title": "OSR Knowledge", "version": __version__}, "instructions": INSTRUCTIONS}
+                      "serverInfo": {"name": "osr-rag", "title": "RAG Memory", "version": __version__}, "instructions": INSTRUCTIONS}
         elif method == "ping":
             result = {}
         elif method == "tools/list":

@@ -458,14 +458,14 @@ pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/integrate-webui.py" "--access
 pct push "$ROUTER_CT_ID" "$root/tools/webui-model-tools.py" "$router_stage/webui-model-tools.py" --perms 0600 &&
   pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/webui-model-tools.py" "http://127.0.0.1:$OPENWEBUI_PORT" \
     "$router_stage/admin-token" osr-memora ||
-  printf 'Warning: the OSR Memory tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
+  printf 'Warning: the Memora Memory tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
 
 # Read by tools/upgrade-all.sh: the router this CT belongs to.
 pct exec "$CT_ID" -- sh -c 'umask 022; printf "ROUTER_URL=%s\n" "$1" > /etc/osr-memora/provision' sh "$router_url" || true
 
 printf '\nMCP: http://%s:8095/mcp; REST: http://%s:8095/osr/v1\n' "$memora_ip" "$memora_ip"
 [[ $MEMORA_WEBUI_ACCESS == all ]] ||
-  printf 'The OSR Memory tools are admin-only in Open WebUI until you grant them (Admin Settings > External Tools), or rerun with MEMORA_WEBUI_ACCESS=all.\n'
+  printf 'The Memora Memory tools are admin-only in Open WebUI until you grant them (Admin Settings > External Tools), or rerun with MEMORA_WEBUI_ACCESS=all.\n'
 printf 'Clients, memories and how to delete them: targets/memora/README.md\n'
 # A new Memora CT: offer it to the agents already in the cluster. The OSR
 # installer does this itself, once every target of its run is installed.

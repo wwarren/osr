@@ -406,7 +406,7 @@ pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/integrate-webui.py" "--access
 pct push "$ROUTER_CT_ID" "$root/tools/webui-model-tools.py" "$router_stage/webui-model-tools.py" --perms 0600 &&
   pct exec "$ROUTER_CT_ID" -- python3 "$router_stage/webui-model-tools.py" "http://127.0.0.1:$OPENWEBUI_PORT" \
     "$router_stage/admin-token" osr-rag ||
-  printf 'Warning: the OSR Knowledge tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
+  printf 'Warning: the RAG Memory tools are available, but not switched on for every model (above). Retry: bash tools/webui-model-tools.sh\n' >&2
 
 # Read by tools/upgrade-all.sh: the router this CT belongs to.
 pct exec "$CT_ID" -- sh -c 'umask 022; printf "ROUTER_URL=http://%s\n" "$1" > /etc/osr-rag/provision' sh "$ROUTER_IP" || true
@@ -414,7 +414,7 @@ pct exec "$CT_ID" -- sh -c 'umask 022; printf "ROUTER_URL=http://%s\n" "$1" > /e
 printf '\nREST API: http://%s:8090; MCP: http://%s:8091/mcp\n' "$rag_ip" "$rag_ip"
 printf 'Administrator key: pct exec %s -- cat /etc/osr-rag/admin-api-key\n' "$CT_ID"
 [[ $RAG_WEBUI_ACCESS == all ]] ||
-  printf 'The OSR Knowledge tools are admin-only in Open WebUI until you grant them (Admin Settings > External Tools), or rerun with RAG_WEBUI_ACCESS=all.\n'
+  printf 'The RAG Memory tools are admin-only in Open WebUI until you grant them (Admin Settings > External Tools), or rerun with RAG_WEBUI_ACCESS=all.\n'
 printf 'Uploading documents and adding Git sources: targets/rag-mcp/README.md\n'
 # A new RAG CT: offer it to the agents already in the cluster. The OSR
 # installer does this itself, once every target of its run is installed.

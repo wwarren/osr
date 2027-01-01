@@ -65,7 +65,7 @@ provisioner says so when it is off.
   each request. The gateway derives a separate principal and private collection
   for each user. MCP sessions are bound to that user. The transport key must
   stay in Open WebUI; its holder can assert any user ID.
-- Every Open WebUI user may use the tools (`OSR Knowledge`) on a new install.
+- Every Open WebUI user may use the tools (`RAG Memory`) on a new install.
   `RAG_WEBUI_ACCESS=keep` leaves a new connection admin-only until you grant it
   in Admin Settings > External Tools, and leaves an existing one as it is. The
   choice is recorded for later upgrades. To open an existing admin-only install,
@@ -94,7 +94,7 @@ icon under the reply). The files attached to the latest message that has any are
 added to that user's collection, and a notice lists what was saved and what was
 not. No model is involved.
 
-- The button follows the access of the OSR Knowledge tools. Open WebUI shows it
+- The button follows the access of the RAG Memory tools. Open WebUI shows it
   under every reply; a user without access is told to ask an administrator.
 - If a file is still indexing, or its status cannot be read, click the button
   again to check. That adds no second copy.

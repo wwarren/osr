@@ -1,6 +1,6 @@
 """
 title: Save to my documents
-description: Saves the files attached to a message into your private OSR Knowledge collection.
+description: Saves the files attached to a message into your private RAG Memory collection.
 version: 1.0.0
 icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODg4IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTE0IDNINnYxOGgxMlY3eiIvPjxwYXRoIGQ9Ik0xMiAxMXY2TTkgMTRoNiIvPjwvc3ZnPg==
 """
@@ -9,7 +9,7 @@ icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAw
 #
 # An Open WebUI Action (the button under a reply). It takes the files attached to
 # the message that reply answers, and sends them to the RAG gateway as the user
-# who clicked. It uses the OSR Knowledge connection's address, key and access
+# who clicked. It uses the RAG Memory connection's address, key and access
 # grants, so whoever may use the tools may use the button, and no one else.
 #
 # It reads Open WebUI's own models, which are not a stable interface: written
@@ -41,13 +41,13 @@ class Refused(Exception):
 
 
 async def rag_connection(user):
-    """(gateway URL, key) of OSR Knowledge, when USER may use it."""
+    """(gateway URL, key) of RAG Memory, when USER may use it."""
     connections = await Config.get("tool_server.connections", []) or []
     found = next((c for c in connections if (c.get("info") or {}).get("id") == "osr-rag"), None)
     if found is None or not found.get("url") or not found.get("key"):
-        raise Refused("OSR Knowledge is not connected. Ask an administrator.")
+        raise Refused("RAG Memory is not connected. Ask an administrator.")
     if not (found.get("config") or {}).get("enable") or not await has_connection_access(user, found):
-        raise Refused("You have not been given access to OSR Knowledge. Ask an administrator.")
+        raise Refused("You have not been given access to RAG Memory. Ask an administrator.")
     return found["url"].rstrip("/").removesuffix("/mcp"), found["key"]
 
 

@@ -234,7 +234,7 @@ choose_agents() {
   pve_scan_agents
   printf '\n== Agents for RAG CT %s ==\n' "$rag_ct" >&2
   # For information: the provisioner connects it, not this script.
-  webui_status osr-rag 'OSR Knowledge' "$rag_ct" /usr/local/sbin/rag-clients rag-mcp
+  webui_status osr-rag 'RAG Memory' "$rag_ct" /usr/local/sbin/rag-clients rag-mcp
   (( ${#PVE_AGENTS[@]} )) || { echo '  No agent CT was found in the cluster.' >&2; return 0; }
   for line in "${PVE_AGENTS[@]}"; do
     [[ $line =~ ^([a-z-]+):\ CT\ ([0-9]+) ]] || continue

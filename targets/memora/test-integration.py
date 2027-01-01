@@ -86,6 +86,14 @@ class Integration(unittest.TestCase):
         self.assertEqual((updated["headers"], updated["config"], updated["info"]),
                          ({"X-A": "b", "X-User-Id": "{{USER_ID}}"}, mine["config"], mine["info"]))
 
+    def test_an_update_renames_the_old_default(self):
+        self.register()
+        info = self.server.connections[2]["info"]
+        self.assertEqual(info["name"], "Memora Memory")
+        self.server.connections[2]["info"] = {**info, "name": "OSR Memory"}
+        self.assertEqual(self.register().returncode, 0)
+        self.assertEqual(self.server.connections[2]["info"], info)
+
     def test_refusals_change_nothing(self):
         self.server.client = "hermes-282"
         self.assertIn("does not belong", self.register().stderr)

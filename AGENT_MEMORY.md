@@ -43,7 +43,7 @@ Memora" is [agentic-box/memora](https://github.com/agentic-box/memora)
 | Database | PostgreSQL with pgvector | Chroma and SQLite | SQLite, one file per user or agent | PostgreSQL with pgvector | PostgreSQL with pgvector |
 | Default size | 4 cores, 8 GiB RAM, 64 GiB disk | 4 cores, 8 GiB RAM, 32 GiB disk | 4 cores, 8 GiB RAM, 32 GiB disk | 4 cores, 8 GiB RAM, 32 GiB disk | 4 cores, 8 GiB RAM, 48 GiB disk |
 | Ports for clients | 8091 (MCP), 8090 (REST, administrators) | 8095 (MCP and REST) | 8096 (MCP and REST) | 8888 (MCP and REST) | 3000 (MCP), 8000 (API) |
-| In Open WebUI | OSR Knowledge | OSR Memory | Agentic Memora | Mem0 Memory | Honcho Memory |
+| In Open WebUI | RAG Memory | Memora Memory | Agentic Memora | Mem0 Memory | Honcho Memory |
 
 **The context must really be served.** A memory target refuses a model whose
 server reports a smaller window in use than the target needs, even when the model

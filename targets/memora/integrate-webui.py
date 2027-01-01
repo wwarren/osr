@@ -28,6 +28,8 @@ def request(url, token, payload=None, method=None):
 # Open WebUI's grant for every signed-in user (what "Public" saves in its
 # access dialog). Without any grant a connection is admin-only.
 ALL_USERS = {"principal_type": "user", "principal_id": "*", "permission": "read"}
+NAME = "Memora Memory"
+OLD_NAME = "OSR Memory"     # an earlier default: renamed, unlike a name an administrator chose
 USER_HEADER = "X-User-Id"
 USER_TEMPLATE = "{{USER_ID}}"
 
@@ -112,13 +114,15 @@ def main():
         "type": "mcp", "url": args[3].rstrip("/") + "/mcp", "path": "/mcp", "auth_type": "bearer", "key": key,
         "headers": connection_headers(None),
         "config": {"enable": True},
-        "info": {"id": "osr-memora", "name": "OSR Memory", "description": "Remember facts about you and your work across chats"}}
+        "info": {"id": "osr-memora", "name": NAME, "description": "Remember facts about you and your work across chats"}}
     existing = [item for item in connections if is_memora(item)]
     if existing:
         # Preserve administrator additions and access grants.
         connection = {**existing[0], **{name: connection[name] for name in ("type", "url", "path", "auth_type", "key")}}
         connection["config"] = dict(connection.get("config") or {"enable": True})
         connection["headers"] = connection_headers(connection.get("headers"))
+        if connection["info"].get("name") == OLD_NAME:
+            connection["info"] = {**connection["info"], "name": NAME}
     if access == "all":
         connection["config"] = open_to_all_users(connection["config"])
     if existing == [connection]:
