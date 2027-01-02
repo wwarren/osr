@@ -103,6 +103,8 @@ Environment:
                                      GLM-5.3-Flash)
   BASALT_ADA_GPUS=0                     (--gpu list as the CT sees it, e.g. 0 or 0,1;
                                      provision-lxc.sh pins the cards by UUID in gpu.env)
+  BASALT_ADA_GPU_MODE=auto              (several cards: peer, split or tensor, as the model takes;
+                                     auto is peer)
   BASALT_ADA_CONTEXT=65536              (maximum context tokens, up to 999999)
   BASALT_ADA_PARALLEL=1                 (most concurrent requests, 1 to 64; 1 leaves it to Basalt)
   BASALT_ADA_MTP=auto                   (drafting: auto uses the pack's drafter (MTP, DFlash2, DSpark or
@@ -143,6 +145,13 @@ basalt_slot_flag() {
     fi
 }
 
+# basalt_has_gpu_mode: whether the checked-out Basalt knows --gpu-mode: a row of
+# data/flags.toml, or before that table the server's own arguments.
+basalt_has_gpu_mode() {
+    grep -qs '^gpu-mode\.flag[[:space:]]*=' "$BASALT_ADA_DIR/data/flags.toml" ||
+        grep -rqs --include='*.py' -- '"--gpu-mode"' "$BASALT_ADA_DIR/serve"
+}
+
 # generate_run_script: the exact launcher the service runs. One line, like
 # Strata's. The API key lives only in this file (0700, owned by the service
 # user), never in the unit, EnvironmentFile or installer output.
@@ -154,6 +163,13 @@ generate_run_script() {
     if [[ -n $BASALT_ADA_ALIAS ]]; then args+=( --alias "$BASALT_ADA_ALIAS" ); fi
     (( BASALT_ADA_PARALLEL == 1 )) || args+=( "$(basalt_slot_flag)" "$BASALT_ADA_PARALLEL" )
     args+=( --gpu "$BASALT_ADA_GPUS" )
+    # Several cards need a mode. An automatic one is left out for a checkout
+    # from before the flag (0.5.7), which picked the cards' roles itself.
+    local gpu_mode
+    gpu_mode=$(basalt_gpu_mode)
+    if [[ -n $gpu_mode ]] && { [[ $BASALT_ADA_GPU_MODE != auto ]] || basalt_has_gpu_mode; }; then
+        args+=( --gpu-mode "$gpu_mode" )
+    fi
     [[ $BASALT_ADA_KV == fp16 ]] || args+=( --kv "$BASALT_ADA_KV" )
     (( BASALT_ADA_KV_RESIDENT == 0 )) || args+=( --kv-resident "$BASALT_ADA_KV_RESIDENT" )
     [[ $BASALT_ADA_VRAM_RESERVE_MIB == 700 ]] || args+=( --vram-reserve-mib "$BASALT_ADA_VRAM_RESERVE_MIB" )
@@ -195,13 +211,17 @@ settings_fingerprint() {
         "$BASALT_ADA_KV" "$BASALT_ADA_KV_RESIDENT" "$BASALT_ADA_VRAM_RESERVE_MIB" "$BASALT_ADA_MTP" "$BASALT_ADA_DRAFTER"
     printf 'port=%s\ndata_dir=%s\ncuda_version=%s\nallow_no_key=%s\nkey_sha256=%s\n' \
         "$BASALT_ADA_PORT" "$BASALT_ADA_DATA_DIR" "$CUDA_VERSION" "$BASALT_ADA_ALLOW_NO_KEY" "$key_hash"
+    # Several cards add their mode, also an automatic one: an install from
+    # before the setting has none in its launcher and is re-applied once.
+    # One card adds nothing and keeps its fingerprint.
+    if [[ $BASALT_ADA_GPUS == *,* ]]; then printf 'gpu_mode=%s\n' "$BASALT_ADA_GPU_MODE"; fi
 }
 
 # The settings that decide how Basalt-Ada is built and launched. save_settings
 # records them after every successful install or upgrade, so a failed upgrade
 # can roll back to what last worked rather than relaunching with the settings
 # that failed (including another model).
-SETTING_KEYS=(BASALT_ADA_MODEL BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_BUILD_MODELS BASALT_ADA_GPUS BASALT_ADA_CONTEXT BASALT_ADA_PARALLEL BASALT_ADA_KV BASALT_ADA_KV_RESIDENT BASALT_ADA_VRAM_RESERVE_MIB BASALT_ADA_MTP BASALT_ADA_DRAFTER BASALT_ADA_PORT BASALT_ADA_ALLOW_NO_KEY CUDA_VERSION)
+SETTING_KEYS=(BASALT_ADA_MODEL BASALT_ADA_HF_REPO BASALT_ADA_ALIAS BASALT_ADA_BUILD_MODELS BASALT_ADA_GPUS BASALT_ADA_GPU_MODE BASALT_ADA_CONTEXT BASALT_ADA_PARALLEL BASALT_ADA_KV BASALT_ADA_KV_RESIDENT BASALT_ADA_VRAM_RESERVE_MIB BASALT_ADA_MTP BASALT_ADA_DRAFTER BASALT_ADA_PORT BASALT_ADA_ALLOW_NO_KEY CUDA_VERSION)
 
 # The pack's architecture and what Basalt-Ada takes for it; model-select.sh
 # holds an identical copy (test-provision.sh checks it).
@@ -280,6 +300,71 @@ basalt_settings_problem() {
         echo "$1 drafts with its pack's own drafter only: set BASALT_ADA_DRAFTER=auto (BASALT_ADA_MTP=off drafts nothing)."
     fi
 }
+
+# basalt_gpu_mode: the --gpu-mode two or more cards start with; nothing for one
+# card, which takes none. Basalt (0.5.7 on) refuses several cards without a mode
+# and never picks one; auto is peer, its replacement for the old automatic use
+# of a second card.
+basalt_gpu_mode() {
+    [[ $BASALT_ADA_GPUS == *,* ]] || return 0
+    if [[ $BASALT_ADA_GPU_MODE == auto ]]; then echo peer; else echo "$BASALT_ADA_GPU_MODE"; fi
+}
+
+# basalt_arch_modes ARCH: the GPU modes ARCH takes and the most cards of each
+# (upstream's docs/configuration/gpus.md, 2026-12-31); nothing when it runs on
+# one card only. Of qwen4exp, only Qwen4-35B-A3B takes tensor.
+basalt_arch_modes() {
+    case $1 in
+        qwen4exp) echo 'peer:4 split:8 tensor:2' ;;
+        qwen35) echo 'peer:2 split:8' ;;
+        deepseek41) echo 'peer:5 split:2' ;;
+        hy4flash) echo 'peer:4 split:2' ;;
+        inkling2) echo 'peer:2 split:2' ;;
+        ernie55) echo 'peer:6 split:2' ;;
+        mistral5) echo 'peer:6 tensor:2' ;;
+        glm5next) echo 'peer:2' ;;
+    esac
+}
+
+# basalt_gpu_mode_problem MODEL: why the cards and GPU mode do not suit MODEL,
+# as one line; nothing when they do. Not part of basalt_settings_problem, which
+# also judges saved records: an old record must still load so it can be changed.
+basalt_gpu_mode_problem() {
+    local arch mode modes entry most='' names='' cards
+    mode=$(basalt_gpu_mode)
+    if [[ -z $mode ]]; then
+        [[ $BASALT_ADA_GPU_MODE == auto ]] ||
+            echo "BASALT_ADA_GPU_MODE=$BASALT_ADA_GPU_MODE needs two or more cards in BASALT_ADA_GPUS: add a card, or set BASALT_ADA_GPU_MODE=auto."
+        return 0
+    fi
+    cards=${BASALT_ADA_GPUS//[^,]/}
+    cards=$(( ${#cards} + 1 ))
+    if [[ $mode == tensor ]] && (( cards != 2 )); then
+        echo "BASALT_ADA_GPU_MODE=tensor takes two cards, not $cards: change BASALT_ADA_GPUS."
+        return 0
+    fi
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    modes=$(basalt_arch_modes "$arch")
+    [[ $arch != qwen4exp || $1 == *Qwen4-35B-A3B* ]] || modes=${modes% tensor:2}
+    if [[ -z $modes ]]; then
+        echo "$1 runs on one GPU: set BASALT_ADA_GPUS to a single card."
+        return 0
+    fi
+    for entry in $modes; do
+        names+="${names:+ or }${entry%:*}"
+        [[ ${entry%:*} != "$mode" ]] || most=${entry#*:}
+    done
+    if [[ -z $most ]]; then
+        echo "$1 takes no BASALT_ADA_GPU_MODE=$mode: use $names."
+    elif (( cards > most )); then
+        echo "$1 takes at most $most cards with BASALT_ADA_GPU_MODE=$mode: list fewer in BASALT_ADA_GPUS."
+    elif [[ $arch == mistral5 && $mode == tensor ]] && (( BASALT_ADA_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time with BASALT_ADA_GPU_MODE=tensor: set BASALT_ADA_PARALLEL=1."
+    elif [[ $mode != peer && ${BASALT_ADA_DRAFTER:-auto} == dmtp ]]; then
+        echo "BASALT_ADA_DRAFTER=dmtp does not run with BASALT_ADA_GPU_MODE=$mode: use peer, or another drafter."
+    fi
+}
 # END shared pack architecture
 
 # validate_settings: die unless every setting has a value this script accepts.
@@ -290,6 +375,7 @@ validate_settings() {
     [[ $BASALT_ADA_BUILD_MODELS =~ ^(all|[a-z0-9]+(;[a-z0-9]+)*)$ ]] ||
         die 'Invalid BASALT_ADA_BUILD_MODELS (Basalt architecture ids such as qwen4exp,qwen35moe, or all).'
     [[ $BASALT_ADA_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'Invalid BASALT_ADA_GPUS (e.g. 0 or 0,1).'
+    [[ $BASALT_ADA_GPU_MODE =~ ^(auto|peer|split|tensor)$ ]] || die 'BASALT_ADA_GPU_MODE must be auto, peer, split or tensor.'
     [[ $BASALT_ADA_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'Invalid BASALT_ADA_CONTEXT (1 to 999999 tokens).'
     [[ $BASALT_ADA_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_ADA_PARALLEL must be 1 to 64.'
     [[ $BASALT_ADA_KV != q4_0 ]] ||
@@ -336,6 +422,8 @@ load_settings() {
         [[ " ${SETTING_KEYS[*]} " == *" ${BASH_REMATCH[1]} "* ]] || continue
         found[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
     done < "$file"
+    # Records from before this setting (2027-01) hold no GPU mode.
+    [[ -v found[BASALT_ADA_GPU_MODE] ]] || found[BASALT_ADA_GPU_MODE]=auto
     for key in "${SETTING_KEYS[@]}"; do [[ -v found[$key] ]] || return 1; done
     # Validate in a subshell first: validate_settings dies on a bad value.
     (
@@ -355,6 +443,7 @@ fingerprint_env() {
         -e 's/^alias=/BASALT_ADA_ALIAS=/p' \
         -e 's/^build_models=/BASALT_ADA_BUILD_MODELS=/p' \
         -e 's/^gpus=/BASALT_ADA_GPUS=/p' \
+        -e 's/^gpu_mode=/BASALT_ADA_GPU_MODE=/p' \
         -e 's/^context=/BASALT_ADA_CONTEXT=/p' \
         -e 's/^parallel=/BASALT_ADA_PARALLEL=/p' \
         -e 's/^kv=/BASALT_ADA_KV=/p' \
@@ -1127,6 +1216,7 @@ BASALT_ADA_BUILD_MODELS=${BASALT_ADA_BUILD_MODELS:-qwen4exp}
 # cmake lists are ;-separated; a comma list is easier to pass through env.
 BASALT_ADA_BUILD_MODELS=${BASALT_ADA_BUILD_MODELS//,/;}
 BASALT_ADA_GPUS=${BASALT_ADA_GPUS:-0}
+BASALT_ADA_GPU_MODE=${BASALT_ADA_GPU_MODE:-auto}
 BASALT_ADA_CONTEXT=${BASALT_ADA_CONTEXT:-65536}
 BASALT_ADA_PARALLEL=${BASALT_ADA_PARALLEL:-1}
 BASALT_ADA_KV=${BASALT_ADA_KV:-int8}
@@ -1142,6 +1232,8 @@ CUDA_VERSION=${CUDA_VERSION:-13.0}
 [[ $BASALT_ADA_URL =~ ^https://[A-Za-z0-9._/-]+$ ]] || die 'Invalid BASALT_ADA_URL (must be an https URL).'
 [[ -z $BASALT_ADA_COMMIT || $BASALT_ADA_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'Invalid BASALT_ADA_COMMIT.'
 validate_settings
+gpu_mode_problem=$(basalt_gpu_mode_problem "$BASALT_ADA_MODEL")
+[[ -z $gpu_mode_problem ]] || die "$gpu_mode_problem"
 [[ $BASALT_ADA_READY_TIMEOUT =~ ^[1-9][0-9]{0,6}$ ]] || die 'Invalid BASALT_ADA_READY_TIMEOUT.'
 for path_var in BASALT_ADA_DIR BASALT_ADA_DATA_DIR BASALT_ADA_ETC_DIR BASALT_ADA_STATE_DIR UNIT_DIR; do
     [[ ${!path_var} =~ ^/[A-Za-z0-9._/-]+$ && ${!path_var} != *..* ]] || die "Invalid $path_var."

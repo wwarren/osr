@@ -157,6 +157,13 @@ reject 'runs on one GPU' BASALT_ADA_MODEL=STQ-12GB BASALT_ADA_GPUS=0,1 GPU_DEVIC
 plan BASALT_ADA_MODEL=NVFP4 BASALT_ADA_GPUS=0,1 GPU_DEVICES='/dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm'
 has 'BASALT_ADA_GPUS=0\,1'
 has 'engine --gpu 0,1'
+# Several cards need a GPU mode: auto is peer.
+has 'BASALT_ADA_GPU_MODE=auto'
+has 'peer on GPUs 0,1'
+plan BASALT_ADA_MODEL=NVFP4 BASALT_ADA_GPUS=0,1 GPU_DEVICES='/dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm' BASALT_ADA_GPU_MODE=split
+has 'BASALT_ADA_GPU_MODE=split'
+reject 'BASALT_ADA_GPU_MODE must be auto, peer, split or tensor' BASALT_ADA_MODEL=NVFP4 BASALT_ADA_GPU_MODE=pool
+reject 'BASALT_ADA_GPU_MODE=split needs two or more cards' BASALT_ADA_MODEL=NVFP4 BASALT_ADA_GPU_MODE=split
 plan BASALT_ADA_MODEL=NVFP4 BASALT_ADA_GPUS=0,1
 has 'path=/dev/nvidia0\,gid=44\,mode=0660'
 has 'path=/dev/nvidia1\,gid=44\,mode=0660'

@@ -92,8 +92,11 @@ Environment:
                                      ids separated by ; or , such as qwen4exp,gemma4,
                                      or all; qwen4exp is Flash-Next and Qwen4-35B-A3B,
                                      deepseek41 DeepSeek-V4.1-Flash, hy4flash Hy4-flash,
-                                     gemma4 Gemma 4, glm5next GLM-5.3-Flash)
+                                     gemma4 Gemma 4, inkling2 Inkling 2 Mini, mistral5
+                                     Mistral 5 Nano, glm5next GLM-5.3-Flash)
   BASALT_GPUS=0                     (--gpu list, e.g. 0 or 0,1)
+  BASALT_GPU_MODE=auto              (several cards: peer, split or tensor, as the model takes;
+                                     auto is peer)
   BASALT_CONTEXT=65536              (maximum context tokens, up to 999999)
   BASALT_PARALLEL=1                  (most concurrent requests, 1 to 64; 1 leaves it to Basalt)
   BASALT_MTP=auto                   (drafting: auto uses the pack's drafter (MTP, DFlash2, DSpark or
@@ -132,6 +135,13 @@ basalt_slot_flag() {
     fi
 }
 
+# basalt_has_gpu_mode: whether the checked-out Basalt knows --gpu-mode: a row of
+# data/flags.toml, or before that table the server's own arguments.
+basalt_has_gpu_mode() {
+    grep -qs '^gpu-mode\.flag[[:space:]]*=' "$BASALT_DIR/data/flags.toml" ||
+        grep -rqs --include='*.py' -- '"--gpu-mode"' "$BASALT_DIR/serve"
+}
+
 # generate_run_script: the exact launcher the service runs. One line, like
 # Strata's. The API key lives only in this file (0700, owned by the service
 # user), never in the unit, EnvironmentFile or installer output.
@@ -143,6 +153,13 @@ generate_run_script() {
     if [[ -n $BASALT_ALIAS ]]; then args+=( --alias "$BASALT_ALIAS" ); fi
     (( BASALT_PARALLEL == 1 )) || args+=( "$(basalt_slot_flag)" "$BASALT_PARALLEL" )
     args+=( --gpu "$BASALT_GPUS" )
+    # Several cards need a mode. An automatic one is left out for a checkout
+    # from before the flag (0.5.7), which picked the cards' roles itself.
+    local gpu_mode
+    gpu_mode=$(basalt_gpu_mode)
+    if [[ -n $gpu_mode ]] && { [[ $BASALT_GPU_MODE != auto ]] || basalt_has_gpu_mode; }; then
+        args+=( --gpu-mode "$gpu_mode" )
+    fi
     [[ $BASALT_KV == fp16 ]] || args+=( --kv "$BASALT_KV" )
     (( BASALT_KV_RESIDENT == 0 )) || args+=( --kv-resident "$BASALT_KV_RESIDENT" )
     [[ $BASALT_VRAM_RESERVE_MIB == 700 ]] || args+=( --vram-reserve-mib "$BASALT_VRAM_RESERVE_MIB" )
@@ -189,6 +206,10 @@ settings_fingerprint() {
     if [[ $BASALT_VRAM_RESERVE_MIB != 700 ]]; then printf 'vram_reserve_mib=%s\n' "$BASALT_VRAM_RESERVE_MIB"; fi
     if [[ $BASALT_MTP != auto ]]; then printf 'mtp=%s\n' "$BASALT_MTP"; fi
     if [[ $BASALT_DRAFTER != auto ]]; then printf 'drafter=%s\n' "$BASALT_DRAFTER"; fi
+    # Several cards add their mode, also an automatic one: an install from
+    # before the setting has none in its launcher and is re-applied once.
+    # One card adds nothing and keeps its fingerprint.
+    if [[ $BASALT_GPUS == *,* ]]; then printf 'gpu_mode=%s\n' "$BASALT_GPU_MODE"; fi
     # The engine build list likewise: installs from before it built qwen4exp.
     if [[ $BASALT_BUILD_MODELS != qwen4exp ]]; then printf 'build_models=%s\n' "$BASALT_BUILD_MODELS"; fi
 }
@@ -197,7 +218,7 @@ settings_fingerprint() {
 # records them after every successful install or upgrade, so a failed upgrade
 # can roll back to what last worked rather than relaunching with the settings
 # that failed (including another model).
-SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASALT_GPUS BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_MTP BASALT_DRAFTER BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
+SETTING_KEYS=(BASALT_MODEL BASALT_HF_REPO BASALT_ALIAS BASALT_BUILD_MODELS BASALT_GPUS BASALT_GPU_MODE BASALT_CONTEXT BASALT_PARALLEL BASALT_KV BASALT_KV_RESIDENT BASALT_VRAM_RESERVE_MIB BASALT_MTP BASALT_DRAFTER BASALT_PORT BASALT_ALLOW_NO_KEY CUDA_VERSION)
 
 # The pack's architecture and what Basalt takes for it; model-select.sh holds
 # an identical copy (test-provision.sh checks it).
@@ -210,20 +231,26 @@ basalt_pack_arch() {
         DeepSeek-V4.1-Flash*) echo deepseek41 ;;
         Hy4-flash*) echo hy4flash ;;
         Gemma-4-*) echo gemma4 ;;
+        Inkling-2-Mini*) echo inkling2 ;;
+        Mistral-5-Nano*) echo mistral5 ;;
         GLM5.3-Flash*|GLM-5.3-Flash*) echo glm5next ;;
     esac
 }
 
-# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12) gives ARCH,
-# as KV formats|KV streaming|several requests|most context tokens (empty: the
-# installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
-# keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12; Inkling 2 Mini
+# and Mistral 5 Nano 2027-01-02) gives ARCH, as KV formats|KV streaming|several
+# requests|most context tokens (empty: the installer's own limit). DeepSeek's and
+# Mistral 5's --kv default is fp8, which BASALT_KV=fp16 keeps by passing no --kv;
+# GLM-5.3-Flash runs one sequence (no --max-running). Mistral 5 streams only as
+# --kv-resident host, not the cell count BASALT_KV_RESIDENT gives.
 basalt_arch_limits() {
     case $1 in
         qwen4exp) echo 'fp16 int8 nvfp4 k8v4 k8v5|yes|yes|' ;;
         deepseek41) echo 'fp16 fp8|no|yes|' ;;
         hy4flash) echo 'fp16 fp8|no|yes|' ;;
         gemma4) echo 'fp16 fp8|no|yes|262144' ;;
+        inkling2) echo 'fp16 fp8 int8 nvfp4|no|yes|' ;;
+        mistral5) echo 'fp16 fp8 int8|no|yes|' ;;
         glm5next) echo 'fp16|no|no|' ;;
     esac
 }
@@ -243,7 +270,7 @@ basalt_settings_problem() {
         # Basalt removed its q4_0 KV cache on 2026-12-12 (nvfp4 replaced it).
         echo "Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory, or one of ${kv// /, }."
     elif [[ " $kv " != *" $BASALT_KV "* ]]; then
-        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
+        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 && $arch != mistral5 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
     elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
         echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
     elif [[ $slots == no ]] && (( BASALT_PARALLEL != 1 )); then
@@ -253,6 +280,69 @@ basalt_settings_problem() {
     elif [[ ${BASALT_DRAFTER:-auto} != auto && $arch != qwen4exp ]]; then
         # Only Qwen4 (qwen4exp) packs can hold several drafters (--drafter).
         echo "$1 drafts with its pack's own drafter only: set BASALT_DRAFTER=auto (BASALT_MTP=off drafts nothing)."
+    fi
+}
+
+# basalt_gpu_mode: the --gpu-mode two or more cards start with; nothing for one
+# card, which takes none. Basalt (0.5.7 on) refuses several cards without a mode
+# and never picks one; auto is peer, its replacement for the old automatic use
+# of a second card.
+basalt_gpu_mode() {
+    [[ $BASALT_GPUS == *,* ]] || return 0
+    if [[ $BASALT_GPU_MODE == auto ]]; then echo peer; else echo "$BASALT_GPU_MODE"; fi
+}
+
+# basalt_arch_modes ARCH: the GPU modes ARCH takes and the most cards of each
+# (upstream's docs/configuration/gpus.md, 2027-01-02); nothing when it runs on
+# one card only. Of qwen4exp, only Qwen4-35B-A3B takes tensor.
+basalt_arch_modes() {
+    case $1 in
+        qwen4exp) echo 'peer:4 split:8 tensor:2' ;;
+        deepseek41) echo 'peer:9 split:2' ;;
+        hy4flash) echo 'peer:4 split:2' ;;
+        inkling2) echo 'peer:2 split:2' ;;
+        mistral5) echo 'peer:6 tensor:2' ;;
+        glm5next) echo 'peer:2' ;;
+    esac
+}
+
+# basalt_gpu_mode_problem MODEL: why the cards and GPU mode do not suit MODEL,
+# as one line; nothing when they do. Not part of basalt_settings_problem, which
+# also judges saved records: an old record must still load so it can be changed.
+basalt_gpu_mode_problem() {
+    local arch mode modes entry most='' names='' cards
+    mode=$(basalt_gpu_mode)
+    if [[ -z $mode ]]; then
+        [[ $BASALT_GPU_MODE == auto ]] ||
+            echo "BASALT_GPU_MODE=$BASALT_GPU_MODE needs two or more cards in BASALT_GPUS: add a card, or set BASALT_GPU_MODE=auto."
+        return 0
+    fi
+    cards=${BASALT_GPUS//[^,]/}
+    cards=$(( ${#cards} + 1 ))
+    if [[ $mode == tensor ]] && (( cards != 2 )); then
+        echo "BASALT_GPU_MODE=tensor takes two cards, not $cards: change BASALT_GPUS."
+        return 0
+    fi
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    modes=$(basalt_arch_modes "$arch")
+    [[ $arch != qwen4exp || $1 == *Qwen4-35B-A3B* ]] || modes=${modes% tensor:2}
+    if [[ -z $modes ]]; then
+        echo "$1 runs on one GPU: set BASALT_GPUS to a single card."
+        return 0
+    fi
+    for entry in $modes; do
+        names+="${names:+ or }${entry%:*}"
+        [[ ${entry%:*} != "$mode" ]] || most=${entry#*:}
+    done
+    if [[ -z $most ]]; then
+        echo "$1 takes no BASALT_GPU_MODE=$mode: use $names."
+    elif (( cards > most )); then
+        echo "$1 takes at most $most cards with BASALT_GPU_MODE=$mode: list fewer in BASALT_GPUS."
+    elif [[ $arch == mistral5 && $mode == tensor ]] && (( BASALT_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time with BASALT_GPU_MODE=tensor: set BASALT_PARALLEL=1."
+    elif [[ $mode != peer && ${BASALT_DRAFTER:-auto} == dmtp ]]; then
+        echo "BASALT_DRAFTER=dmtp does not run with BASALT_GPU_MODE=$mode: use peer, or another drafter."
     fi
 }
 # END shared pack architecture
@@ -265,6 +355,7 @@ validate_settings() {
     [[ $BASALT_BUILD_MODELS =~ ^(all|[a-z0-9]+(;[a-z0-9]+)*)$ ]] ||
         die 'Invalid BASALT_BUILD_MODELS (Basalt architecture ids such as qwen4exp,deepseek41, or all).'
     [[ $BASALT_GPUS =~ ^[0-9]+(,[0-9]+)*$ ]] || die 'Invalid BASALT_GPUS (e.g. 0 or 0,1).'
+    [[ $BASALT_GPU_MODE =~ ^(auto|peer|split|tensor)$ ]] || die 'BASALT_GPU_MODE must be auto, peer, split or tensor.'
     [[ $BASALT_CONTEXT =~ ^[1-9][0-9]{0,5}$ ]] || die 'Invalid BASALT_CONTEXT (1 to 999999 tokens).'
     [[ $BASALT_PARALLEL =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || die 'BASALT_PARALLEL must be 1 to 64.'
     [[ $BASALT_KV != q4_0 ]] ||
@@ -319,6 +410,7 @@ load_settings() {
     [[ -v found[BASALT_BUILD_MODELS] ]] || found[BASALT_BUILD_MODELS]=qwen4exp
     [[ -v found[BASALT_MTP] ]] || found[BASALT_MTP]=auto
     [[ -v found[BASALT_DRAFTER] ]] || found[BASALT_DRAFTER]=auto
+    [[ -v found[BASALT_GPU_MODE] ]] || found[BASALT_GPU_MODE]=auto
     # Basalt removed its q4_0 KV cache on 2026-12-12; nvfp4, the 4-bit cache
     # that replaced it, takes the same memory. A record holding q4_0 moves to
     # it (a changed setting, so the next run re-applies with --kv nvfp4). A
@@ -349,6 +441,7 @@ fingerprint_env() {
         -e 's/^alias=/BASALT_ALIAS=/p' \
         -e 's/^build_models=/BASALT_BUILD_MODELS=/p' \
         -e 's/^gpus=/BASALT_GPUS=/p' \
+        -e 's/^gpu_mode=/BASALT_GPU_MODE=/p' \
         -e 's/^context=/BASALT_CONTEXT=/p' \
         -e 's/^parallel=/BASALT_PARALLEL=/p' \
         -e 's/^kv=/BASALT_KV=/p' \
@@ -1130,6 +1223,7 @@ BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS:-qwen4exp}
 # cmake lists are ;-separated; a comma list is easier to pass through env.
 BASALT_BUILD_MODELS=${BASALT_BUILD_MODELS//,/;}
 BASALT_GPUS=${BASALT_GPUS:-0}
+BASALT_GPU_MODE=${BASALT_GPU_MODE:-auto}
 BASALT_CONTEXT=${BASALT_CONTEXT:-65536}
 BASALT_PARALLEL=${BASALT_PARALLEL:-1}
 BASALT_KV=${BASALT_KV:-fp16}
@@ -1145,6 +1239,8 @@ CUDA_VERSION=${CUDA_VERSION:-13.0}
 [[ $BASALT_URL =~ ^https://[A-Za-z0-9._/-]+$ ]] || die 'Invalid BASALT_URL (must be an https URL).'
 [[ -z $BASALT_COMMIT || $BASALT_COMMIT =~ ^[0-9a-fA-F]{40}$ ]] || die 'Invalid BASALT_COMMIT.'
 validate_settings
+gpu_mode_problem=$(basalt_gpu_mode_problem "$BASALT_MODEL")
+[[ -z $gpu_mode_problem ]] || die "$gpu_mode_problem"
 [[ $BASALT_READY_TIMEOUT =~ ^[1-9][0-9]{0,6}$ ]] || die 'Invalid BASALT_READY_TIMEOUT.'
 for path_var in BASALT_DIR BASALT_DATA_DIR BASALT_ETC_DIR BASALT_STATE_DIR UNIT_DIR; do
     [[ ${!path_var} =~ ^/[A-Za-z0-9._/-]+$ && ${!path_var} != *..* ]] || die "Invalid $path_var."

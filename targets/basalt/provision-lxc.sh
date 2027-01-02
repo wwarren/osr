@@ -55,12 +55,16 @@ Optional: CT_HOSTNAME=basalt-target, BRIDGE=vmbr0, CORES=8,
           BASALT_HF_REPO=https://huggingface.co/jesdga/Qwen3.8-Flash-Next-Basalt,
           BASALT_MODEL=<pack file; overrides the recommended model>,
           BASALT_ALIAS=qwen3.8-flash-next, BASALT_GPUS=0 (or "0,1"),
+          BASALT_GPU_MODE=auto (several cards: peer, split or tensor, as the
+                    model takes; auto is peer),
           BASALT_BUILD_MODELS=qwen4exp (engine architectures: qwen4exp,
-                    deepseek41, hy4flash, gemma4, glm5next, or all),
+                    deepseek41, hy4flash, gemma4, inkling2, mistral5,
+                    glm5next, or all),
           BASALT_CONTEXT=65536, BASALT_PARALLEL=1 (1 to 64),
           BASALT_KV=fp16 (fp16 passes no --kv; int8, nvfp4, k8v4 or k8v5
                     for Qwen3.8-Flash-Next and Qwen4; fp8 for DeepSeek,
-                    Hy4-flash and Gemma 4), BASALT_KV_RESIDENT=0,
+                    Hy4-flash and Gemma 4; fp8, int8 or nvfp4 for
+                    Inkling 2 Mini; fp8 or int8 for Mistral 5 Nano), BASALT_KV_RESIDENT=0,
           BASALT_VRAM_RESERVE_MIB=700,
           BASALT_MTP=auto (drafting with the pack's drafter; off passes
                     --spec 0, frees its VRAM, at the price of speed),
@@ -150,6 +154,7 @@ BASALT_KV_RESIDENT=${BASALT_KV_RESIDENT:-0}
 BASALT_VRAM_RESERVE_MIB=${BASALT_VRAM_RESERVE_MIB:-700}
 BASALT_MTP=${BASALT_MTP:-auto}
 BASALT_DRAFTER=${BASALT_DRAFTER:-auto}
+BASALT_GPU_MODE=${BASALT_GPU_MODE:-auto}
 BASALT_PORT=${BASALT_PORT:-8080}
 BASALT_READY_TIMEOUT=${BASALT_READY_TIMEOUT:-3600}
 BASALT_ALLOW_NO_KEY=${BASALT_ALLOW_NO_KEY:-false}
@@ -210,6 +215,7 @@ fi
     die 'BASALT_VRAM_RESERVE_MIB must be at least 128 MiB (Linux minimum).'
 [[ $BASALT_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_PORT <= 65535 )) || die 'BASALT_PORT must be 1..65535.'
 [[ $BASALT_MTP =~ ^(auto|off)$ ]] || die 'BASALT_MTP must be auto or off.'
+[[ $BASALT_GPU_MODE =~ ^(auto|peer|split|tensor)$ ]] || die 'BASALT_GPU_MODE must be auto, peer, split or tensor.'
 [[ $BASALT_DRAFTER =~ ^(auto|mtp|dflash2|dmtp)$ ]] || die 'BASALT_DRAFTER must be auto, mtp, dflash2 or dmtp.'
 [[ $BASALT_MTP != off || $BASALT_DRAFTER == auto ]] ||
     die "BASALT_DRAFTER=$BASALT_DRAFTER needs drafting: BASALT_MTP=off drafts nothing."
@@ -298,6 +304,8 @@ fi
 # (KV format, streaming, several requests, context): model-select.sh.
 pack_problem=$(basalt_settings_problem "$BASALT_MODEL")
 [[ -z $pack_problem ]] || die "$pack_problem"
+pack_problem=$(basalt_gpu_mode_problem "$BASALT_MODEL")
+[[ -z $pack_problem ]] || die "$pack_problem"
 pack_gib=$(basalt_pack_file_gib "$BASALT_MODEL")
 
 ostype=debian
@@ -348,6 +356,7 @@ pve_row 'Template' "$TEMPLATE"
 pve_row 'Network' "$IP_CIDR${GATEWAY:+ via $GATEWAY} on $BRIDGE${VLAN_TAG:+ (VLAN $VLAN_TAG)}"
 pve_row 'Model' "${BASALT_MODEL} (context ${BASALT_CONTEXT}, parallel ${BASALT_PARALLEL}, KV ${BASALT_KV}, resident ${BASALT_KV_RESIDENT}, VRAM reserve ${BASALT_VRAM_RESERVE_MIB} MiB, port ${BASALT_PORT})"
 pve_row 'Engine models' "${BASALT_BUILD_MODELS//;/, }"
+[[ $BASALT_GPUS != *,* ]] || pve_row 'GPU mode' "$(basalt_gpu_mode) on GPUs $BASALT_GPUS"
 pve_row 'Drafting' "draft layer $BASALT_MTP, drafter $BASALT_DRAFTER"
 # 30 GiB beside the pack for the OS, CUDA, the source and the build (the model
 # recommendation's budget). A warning: the pack may be placed by hand.
@@ -418,7 +427,7 @@ run pct exec "$CT_ID" -- env \
     "BASALT_URL=$BASALT_URL" "BASALT_REF=$BASALT_REF" "BASALT_COMMIT=$BASALT_COMMIT" \
     "BASALT_BUILD_MODELS=$BASALT_BUILD_MODELS" \
     "BASALT_HF_REPO=$BASALT_HF_REPO" "BASALT_MODEL=$BASALT_MODEL" "BASALT_ALIAS=$BASALT_ALIAS" \
-    "BASALT_GPUS=$BASALT_GPUS" "BASALT_CONTEXT=$BASALT_CONTEXT" "BASALT_PARALLEL=$BASALT_PARALLEL" \
+    "BASALT_GPUS=$BASALT_GPUS" "BASALT_GPU_MODE=$BASALT_GPU_MODE" "BASALT_CONTEXT=$BASALT_CONTEXT" "BASALT_PARALLEL=$BASALT_PARALLEL" \
     "BASALT_KV=$BASALT_KV" "BASALT_KV_RESIDENT=$BASALT_KV_RESIDENT" \
     "BASALT_VRAM_RESERVE_MIB=$BASALT_VRAM_RESERVE_MIB" "BASALT_MTP=$BASALT_MTP" "BASALT_DRAFTER=$BASALT_DRAFTER" \
     "BASALT_PORT=$BASALT_PORT" \

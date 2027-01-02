@@ -248,6 +248,71 @@ basalt_settings_problem() {
         echo "$1 drafts with its pack's own drafter only: set BASALT_ADA_DRAFTER=auto (BASALT_ADA_MTP=off drafts nothing)."
     fi
 }
+
+# basalt_gpu_mode: the --gpu-mode two or more cards start with; nothing for one
+# card, which takes none. Basalt (0.5.7 on) refuses several cards without a mode
+# and never picks one; auto is peer, its replacement for the old automatic use
+# of a second card.
+basalt_gpu_mode() {
+    [[ $BASALT_ADA_GPUS == *,* ]] || return 0
+    if [[ $BASALT_ADA_GPU_MODE == auto ]]; then echo peer; else echo "$BASALT_ADA_GPU_MODE"; fi
+}
+
+# basalt_arch_modes ARCH: the GPU modes ARCH takes and the most cards of each
+# (upstream's docs/configuration/gpus.md, 2026-12-31); nothing when it runs on
+# one card only. Of qwen4exp, only Qwen4-35B-A3B takes tensor.
+basalt_arch_modes() {
+    case $1 in
+        qwen4exp) echo 'peer:4 split:8 tensor:2' ;;
+        qwen35) echo 'peer:2 split:8' ;;
+        deepseek41) echo 'peer:5 split:2' ;;
+        hy4flash) echo 'peer:4 split:2' ;;
+        inkling2) echo 'peer:2 split:2' ;;
+        ernie55) echo 'peer:6 split:2' ;;
+        mistral5) echo 'peer:6 tensor:2' ;;
+        glm5next) echo 'peer:2' ;;
+    esac
+}
+
+# basalt_gpu_mode_problem MODEL: why the cards and GPU mode do not suit MODEL,
+# as one line; nothing when they do. Not part of basalt_settings_problem, which
+# also judges saved records: an old record must still load so it can be changed.
+basalt_gpu_mode_problem() {
+    local arch mode modes entry most='' names='' cards
+    mode=$(basalt_gpu_mode)
+    if [[ -z $mode ]]; then
+        [[ $BASALT_ADA_GPU_MODE == auto ]] ||
+            echo "BASALT_ADA_GPU_MODE=$BASALT_ADA_GPU_MODE needs two or more cards in BASALT_ADA_GPUS: add a card, or set BASALT_ADA_GPU_MODE=auto."
+        return 0
+    fi
+    cards=${BASALT_ADA_GPUS//[^,]/}
+    cards=$(( ${#cards} + 1 ))
+    if [[ $mode == tensor ]] && (( cards != 2 )); then
+        echo "BASALT_ADA_GPU_MODE=tensor takes two cards, not $cards: change BASALT_ADA_GPUS."
+        return 0
+    fi
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    modes=$(basalt_arch_modes "$arch")
+    [[ $arch != qwen4exp || $1 == *Qwen4-35B-A3B* ]] || modes=${modes% tensor:2}
+    if [[ -z $modes ]]; then
+        echo "$1 runs on one GPU: set BASALT_ADA_GPUS to a single card."
+        return 0
+    fi
+    for entry in $modes; do
+        names+="${names:+ or }${entry%:*}"
+        [[ ${entry%:*} != "$mode" ]] || most=${entry#*:}
+    done
+    if [[ -z $most ]]; then
+        echo "$1 takes no BASALT_ADA_GPU_MODE=$mode: use $names."
+    elif (( cards > most )); then
+        echo "$1 takes at most $most cards with BASALT_ADA_GPU_MODE=$mode: list fewer in BASALT_ADA_GPUS."
+    elif [[ $arch == mistral5 && $mode == tensor ]] && (( BASALT_ADA_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time with BASALT_ADA_GPU_MODE=tensor: set BASALT_ADA_PARALLEL=1."
+    elif [[ $mode != peer && ${BASALT_ADA_DRAFTER:-auto} == dmtp ]]; then
+        echo "BASALT_ADA_DRAFTER=dmtp does not run with BASALT_ADA_GPU_MODE=$mode: use peer, or another drafter."
+    fi
+}
 # END shared pack architecture
 
 # basalt_pack_file_gib MODEL: the pack file's size in GiB, rounded up, for a

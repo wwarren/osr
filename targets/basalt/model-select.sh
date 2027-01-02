@@ -109,20 +109,26 @@ basalt_pack_arch() {
         DeepSeek-V4.1-Flash*) echo deepseek41 ;;
         Hy4-flash*) echo hy4flash ;;
         Gemma-4-*) echo gemma4 ;;
+        Inkling-2-Mini*) echo inkling2 ;;
+        Mistral-5-Nano*) echo mistral5 ;;
         GLM5.3-Flash*|GLM-5.3-Flash*) echo glm5next ;;
     esac
 }
 
-# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12) gives ARCH,
-# as KV formats|KV streaming|several requests|most context tokens (empty: the
-# installer's own limit). DeepSeek's --kv default is fp8, which BASALT_KV=fp16
-# keeps by passing no --kv; GLM-5.3-Flash runs one sequence (no --max-running).
+# basalt_arch_limits ARCH: what Basalt's model table (2026-12-12; Inkling 2 Mini
+# and Mistral 5 Nano 2027-01-02) gives ARCH, as KV formats|KV streaming|several
+# requests|most context tokens (empty: the installer's own limit). DeepSeek's and
+# Mistral 5's --kv default is fp8, which BASALT_KV=fp16 keeps by passing no --kv;
+# GLM-5.3-Flash runs one sequence (no --max-running). Mistral 5 streams only as
+# --kv-resident host, not the cell count BASALT_KV_RESIDENT gives.
 basalt_arch_limits() {
     case $1 in
         qwen4exp) echo 'fp16 int8 nvfp4 k8v4 k8v5|yes|yes|' ;;
         deepseek41) echo 'fp16 fp8|no|yes|' ;;
         hy4flash) echo 'fp16 fp8|no|yes|' ;;
         gemma4) echo 'fp16 fp8|no|yes|262144' ;;
+        inkling2) echo 'fp16 fp8 int8 nvfp4|no|yes|' ;;
+        mistral5) echo 'fp16 fp8 int8|no|yes|' ;;
         glm5next) echo 'fp16|no|no|' ;;
     esac
 }
@@ -142,7 +148,7 @@ basalt_settings_problem() {
         # Basalt removed its q4_0 KV cache on 2026-12-12 (nvfp4 replaced it).
         echo "Basalt no longer has a q4_0 KV cache (removed 2026-12-12): set BASALT_KV=nvfp4, which takes the same memory, or one of ${kv// /, }."
     elif [[ " $kv " != *" $BASALT_KV "* ]]; then
-        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
+        echo "$1 takes no BASALT_KV=$BASALT_KV: use ${kv// / or }$( [[ $arch != deepseek41 && $arch != mistral5 ]] || printf ' (fp16 passes no --kv, which keeps its own fp8 cache)' )."
     elif [[ $stream == no ]] && (( BASALT_KV_RESIDENT > 0 )); then
         echo "$1 does not stream its KV cache: set BASALT_KV_RESIDENT=0."
     elif [[ $slots == no ]] && (( BASALT_PARALLEL != 1 )); then
@@ -154,13 +160,77 @@ basalt_settings_problem() {
         echo "$1 drafts with its pack's own drafter only: set BASALT_DRAFTER=auto (BASALT_MTP=off drafts nothing)."
     fi
 }
+
+# basalt_gpu_mode: the --gpu-mode two or more cards start with; nothing for one
+# card, which takes none. Basalt (0.5.7 on) refuses several cards without a mode
+# and never picks one; auto is peer, its replacement for the old automatic use
+# of a second card.
+basalt_gpu_mode() {
+    [[ $BASALT_GPUS == *,* ]] || return 0
+    if [[ $BASALT_GPU_MODE == auto ]]; then echo peer; else echo "$BASALT_GPU_MODE"; fi
+}
+
+# basalt_arch_modes ARCH: the GPU modes ARCH takes and the most cards of each
+# (upstream's docs/configuration/gpus.md, 2027-01-02); nothing when it runs on
+# one card only. Of qwen4exp, only Qwen4-35B-A3B takes tensor.
+basalt_arch_modes() {
+    case $1 in
+        qwen4exp) echo 'peer:4 split:8 tensor:2' ;;
+        deepseek41) echo 'peer:9 split:2' ;;
+        hy4flash) echo 'peer:4 split:2' ;;
+        inkling2) echo 'peer:2 split:2' ;;
+        mistral5) echo 'peer:6 tensor:2' ;;
+        glm5next) echo 'peer:2' ;;
+    esac
+}
+
+# basalt_gpu_mode_problem MODEL: why the cards and GPU mode do not suit MODEL,
+# as one line; nothing when they do. Not part of basalt_settings_problem, which
+# also judges saved records: an old record must still load so it can be changed.
+basalt_gpu_mode_problem() {
+    local arch mode modes entry most='' names='' cards
+    mode=$(basalt_gpu_mode)
+    if [[ -z $mode ]]; then
+        [[ $BASALT_GPU_MODE == auto ]] ||
+            echo "BASALT_GPU_MODE=$BASALT_GPU_MODE needs two or more cards in BASALT_GPUS: add a card, or set BASALT_GPU_MODE=auto."
+        return 0
+    fi
+    cards=${BASALT_GPUS//[^,]/}
+    cards=$(( ${#cards} + 1 ))
+    if [[ $mode == tensor ]] && (( cards != 2 )); then
+        echo "BASALT_GPU_MODE=tensor takes two cards, not $cards: change BASALT_GPUS."
+        return 0
+    fi
+    arch=$(basalt_pack_arch "$1")
+    [[ -n $arch ]] || return 0
+    modes=$(basalt_arch_modes "$arch")
+    [[ $arch != qwen4exp || $1 == *Qwen4-35B-A3B* ]] || modes=${modes% tensor:2}
+    if [[ -z $modes ]]; then
+        echo "$1 runs on one GPU: set BASALT_GPUS to a single card."
+        return 0
+    fi
+    for entry in $modes; do
+        names+="${names:+ or }${entry%:*}"
+        [[ ${entry%:*} != "$mode" ]] || most=${entry#*:}
+    done
+    if [[ -z $most ]]; then
+        echo "$1 takes no BASALT_GPU_MODE=$mode: use $names."
+    elif (( cards > most )); then
+        echo "$1 takes at most $most cards with BASALT_GPU_MODE=$mode: list fewer in BASALT_GPUS."
+    elif [[ $arch == mistral5 && $mode == tensor ]] && (( BASALT_PARALLEL != 1 )); then
+        echo "$1 runs one request at a time with BASALT_GPU_MODE=tensor: set BASALT_PARALLEL=1."
+    elif [[ $mode != peer && ${BASALT_DRAFTER:-auto} == dmtp ]]; then
+        echo "BASALT_DRAFTER=dmtp does not run with BASALT_GPU_MODE=$mode: use peer, or another drafter."
+    fi
+}
 # END shared pack architecture
 
 # basalt_pack_file_gib MODEL: the pack file's size in GiB, rounded up, for a
 # listed Flash-Next pack or a published pack of another model (Hugging Face
 # sizes: DeepSeek UD-IQ1_M 260 GB, UD-IQ2_XXS 285 GB, NVFP4 428 GB, the
 # community STQ packs 254.1 and 278.7 GiB; Hy4-flash-NVFP4 158.7 GB; Gemma 4
-# 26B A4B 18.4 GB, 31B 26.1 GB, 12B 14.4 GB; GLM-5.3-Flash, built locally:
+# 26B A4B 18.4 GB, 31B 26.1 GB, 12B 14.4 GB; Inkling-2-Mini-NVFP4-MX8 19.6 GB;
+# Mistral-5-Nano-Preview-MXFP4 59.2 GB; GLM-5.3-Flash, built locally:
 # UD-IQ1_S 93.3 GB as its GGUF, NVFP4 170.1 GiB); nothing for another file.
 basalt_pack_file_gib() {
     local suffix file experts
@@ -176,6 +246,8 @@ basalt_pack_file_gib() {
         Gemma-4-26B-A4B-it-NVFP4-F8.basalt) echo 18; return 0 ;;
         Gemma-4-31B-it-NVFP4-F8.basalt) echo 25; return 0 ;;
         Gemma-4-12B-it-F8.basalt) echo 14; return 0 ;;
+        Inkling-2-Mini-NVFP4-MX8.basalt) echo 19; return 0 ;;
+        Mistral-5-Nano-Preview-MXFP4.basalt) echo 56; return 0 ;;
         GLM-5.3-Flash-NVFP4.basalt) echo 171; return 0 ;;
         GLM5.3-Flash-UD-IQ1_S.basalt) echo 87; return 0 ;;
     esac

@@ -351,6 +351,24 @@ saved_upgrade BASALT_MTP=auto > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; f
 grep -Eq -- '--spec |--drafter' "$launcher" && fail "auto drafting left a flag: $(cat "$launcher")"
 cmp -s "$record" "$tmp_root/expected-settings" || fail 'drafting back to auto did not restore the record'
 pass 'drafting settings are saved, fingerprinted and reach the launcher'
+# Several cards: the GPU mode is saved and reaches the launcher. A two-card
+# install from before the setting is re-applied once; one card adds nothing.
+settings=$tree/etc/basalt-target/installed-settings
+grep -q '^gpu_mode=' "$settings" && fail 'one card recorded a GPU mode'
+saved_upgrade BASALT_GPUS=0,1 BASALT_GPU_MODE=split > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'two cards'; }
+contains '--gpu-mode split' "$launcher"
+contains 'BASALT_GPU_MODE=split' "$record"
+contains 'gpu_mode=split' "$settings"
+sed -i '/^BASALT_GPU_MODE=/d' "$record"
+sed -i '/^gpu_mode=/d' "$settings"
+saved_upgrade > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'a two-card record without a GPU mode'; }
+contains 'Re-applying' "$tmp_root/out"
+contains 'BASALT_GPU_MODE=auto' "$record"
+contains 'gpu_mode=auto' "$settings"
+saved_upgrade BASALT_GPUS=0 > "$tmp_root/out" 2>&1 || { cat "$tmp_root/out"; fail 'back to one card'; }
+grep -q -- '--gpu-mode' "$launcher" && fail 'one card kept a GPU mode'
+cmp -s "$record" "$tmp_root/expected-settings" || fail 'going back to one card did not restore the record'
+pass 'a GPU mode is saved, re-applied to an older two-card install and dropped for one card'
 # Basalt removed its q4_0 KV cache on 2026-12-12: a record that holds it moves
 # to nvfp4 (the same memory), which re-applies with --kv nvfp4; asking for
 # q4_0 is refused before anything stops.

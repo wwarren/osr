@@ -118,6 +118,7 @@ the next run.
 
 Settings: `BASALT_PORT`, `BASALT_MODEL`, `BASALT_HF_REPO`, `BASALT_ALIAS`,
 `BASALT_GPUS` (for `0,1` also add `/dev/nvidia1` to `GPU_DEVICES`),
+`BASALT_GPU_MODE` ([several GPUs](#several-gpus)),
 `BASALT_CONTEXT` (at most 999999), `BASALT_PARALLEL` (1 to 64),
 `BASALT_KV`, `BASALT_KV_RESIDENT`,
 `BASALT_VRAM_RESERVE_MIB`,
@@ -211,20 +212,26 @@ existing installs are unaffected.
 | DeepSeek-V4.1-Flash | `deepseek41` | [jesdga/DeepSeek-V4.1-Flash-1017-Basalt](https://huggingface.co/jesdga/DeepSeek-V4.1-Flash-1017-Basalt): `-UD-IQ1_M` 260 GB, `-UD-IQ2_XXS` 285 GB, `-NVFP4` 428 GB | its own fp8 (`fp16` passes none), `fp8` | yes | up to 999999 here |
 | Hy4-flash | `hy4flash` | [jesdga/Hy4-flash-Basalt](https://huggingface.co/jesdga/Hy4-flash-Basalt): `Hy4-flash-NVFP4.basalt` 158.7 GB | `fp16`, `fp8` | yes | up to 999999 here |
 | Gemma 4 | `gemma4` | [jesdga/Gemma-4-Basalt](https://huggingface.co/jesdga/Gemma-4-Basalt): `Gemma-4-26B-A4B-it-NVFP4-F8` 18.4 GB, `Gemma-4-31B-it-NVFP4-F8` 26.1 GB, `Gemma-4-12B-it-F8` 14.4 GB | `fp16`, `fp8` | yes | up to 262144 |
+| Inkling 2 Mini | `inkling2` | [jesdga/Inkling-2-Mini-Basalt](https://huggingface.co/jesdga/Inkling-2-Mini-Basalt): `Inkling-2-Mini-NVFP4-MX8` 19.6 GB | `fp16`, `fp8`, `int8`, `nvfp4` | yes | up to 999999 here |
+| Mistral 5 Nano (95B) | `mistral5` | [jesdga/Mistral-5-Nano-Basalt](https://huggingface.co/jesdga/Mistral-5-Nano-Basalt): `Mistral-5-Nano-Preview-MXFP4` 59.2 GB | its own fp8 (`fp16` passes none), `fp8`, `int8` | yes | up to 999999 here |
 | GLM-5.3-Flash | `glm5next` | none: converted from [unsloth/GLM-5.3-Flash-GGUF](https://huggingface.co/unsloth/GLM-5.3-Flash-GGUF) (UD-IQ1_S 93.3 GB) | `fp16` | no (`BASALT_PARALLEL=1`) | the pack's own |
 
 The installer recognises these pack names (`Qwen3.8-FN-*`, `Qwen4-35B-A3B*`,
-`Swift-Qwen4-35B-A3B*`, `DeepSeek-V4.1-Flash*`, `Hy4-flash*`, `Gemma-4-*`, `GLM5.3-Flash*` and
-`GLM-5.3-Flash*`) and refuses, before changing anything, a build list that
+`Swift-Qwen4-35B-A3B*`, `DeepSeek-V4.1-Flash*`, `Hy4-flash*`, `Gemma-4-*`, `Inkling-2-Mini*`,
+`Mistral-5-Nano*`, `GLM5.3-Flash*` and `GLM-5.3-Flash*`) and refuses, before changing anything, a build list that
 lacks the pack's architecture or a setting the model does not take. KV
-streaming (`BASALT_KV_RESIDENT`) is for the Qwen packs only; `fp8` is for the
+streaming (`BASALT_KV_RESIDENT`) is for the Qwen packs only (Basalt's
+`--kv-resident host` for Mistral 5 Nano has no setting here); `fp8` is for the
 models above that list it. A pack with another name is not checked.
 
 Memory, from Basalt's guides: DeepSeek's community STQ packs (254 and 279 GiB,
 about 121 and 146 GiB loaded) suit 128 to 192 GB of RAM; Hy4-flash-NVFP4
 loads about 78 GiB of experts into RAM (128 GB of system RAM, 96 GB tight);
 Gemma 4 runs on the card (the 31B needs a 32 GB card), with the 26B A4B's
-experts in RAM when the card cannot hold them; GLM-5.3-Flash keeps its 78 GiB
+experts in RAM when the card cannot hold them; Inkling 2 Mini wants about 17
+GiB of VRAM for its weights and drafter, plus the cache, and moves its least
+used experts to RAM when the card is short; Mistral 5 Nano is meant for a 32 GB
+card with about the pack's size (55 GiB) in free RAM for its experts; GLM-5.3-Flash keeps its 78 GiB
 of routed experts in RAM. Experts that fit neither the card nor RAM are read
 from the pack, which is slow. The provisioner warns when `ROOTFS_GB` is
 smaller than a known pack plus 30 GiB.
@@ -241,6 +248,17 @@ BASALT_MODEL=Hy4-flash-NVFP4.basalt BASALT_ALIAS=hy4-flash BASALT_KV=fp8 \
 ROOTFS_GB=200 MEMORY_MB=131072 BASALT_READY_TIMEOUT=7200 \
     bash targets/basalt/provision-lxc.sh
 ```
+
+For the two smaller ones, use these values in the same command (the aliases are
+ones the router can size by itself):
+
+| Model | `BASALT_BUILD_MODELS` | `BASALT_HF_REPO` | `BASALT_MODEL` | `BASALT_ALIAS` |
+| --- | --- | --- | --- | --- |
+| Inkling 2 Mini | `qwen4exp,inkling2` | `https://huggingface.co/jesdga/Inkling-2-Mini-Basalt` | `Inkling-2-Mini-NVFP4-MX8.basalt` | `inkling-2-mini` |
+| Mistral 5 Nano | `qwen4exp,mistral5` | `https://huggingface.co/jesdga/Mistral-5-Nano-Basalt` | `Mistral-5-Nano-Preview-MXFP4.basalt` | `mistral-5-nano-95b` |
+
+Mistral 5 Nano's licence (Mistral 5 Ecosystem Open-Weight License) asks some
+businesses for a commercial licence; read it before commercial use.
 
 GLM-5.3-Flash has no download: convert the pack inside the CT and place it in
 `/var/lib/basalt/models` before the installer runs (it then skips the
@@ -263,6 +281,40 @@ running model keeps serving, then rerun `install-target.sh` with the new
 settings. Router registration is the same as for any Basalt CT; add a
 `[model_sizes]` line for the alias.
 
+## Several GPUs
+
+Basalt (0.5.7 on) refuses several cards without a mode. `BASALT_GPU_MODE` sets
+it; the default, `auto`, is `peer` for two or more cards and nothing for one.
+The first card in `BASALT_GPUS` is the main one.
+
+| Mode | What the cards do |
+| --- | --- |
+| `peer` | the main card runs every layer; the others hold experts or help with long prompts |
+| `split` | the layers are divided between the cards |
+| `tensor` | two cards share every layer; not with `BASALT_DRAFTER=dmtp` (nor is `split`) |
+
+| Model | `peer` | `split` | `tensor` |
+| --- | --- | --- | --- |
+| Qwen3.8-Flash-Next | up to 4 cards | up to 8 | no |
+| Qwen4-35B-A3B, Swift | up to 4 | up to 8 | 2 |
+| DeepSeek-V4.1-Flash | up to 9 | 2 | no |
+| Hy4-flash | up to 4 | 2 | no |
+| Inkling 2 Mini | 2 | 2 | no |
+| Mistral 5 Nano | up to 6 | no | 2, one request at a time |
+| GLM-5.3-Flash | 2 | no | no |
+| Gemma 4 | no | no | no |
+
+The provisioner and installer refuse a combination outside this table for the
+packs they recognise. An install that already names several cards gets its mode
+on the next rerun of `install-target.sh`, which restarts it once; one-card
+installs are unaffected. For example, for a CT with both cards passed through:
+
+```bash
+pct exec <id> -- env BASALT_GPUS=0,1 BASALT_GPU_MODE=split bash /root/basalt-target-deploy/install-target.sh
+```
+
+Going back to one card needs `BASALT_GPU_MODE=auto` too if a mode was named.
+
 ## Drafting
 
 Basalt drafts with the pack's own drafter by default. Two settings change it;
@@ -273,7 +325,8 @@ both default to `auto`, which passes nothing:
 | `BASALT_MTP` | `auto`, `off` | `off` passes `--spec 0`: no draft tokens, on every pack architecture. It saves the drafter's VRAM, at the price of speed |
 | `BASALT_DRAFTER` | `auto`, `mtp`, `dflash2`, `dmtp` | Qwen4 (`qwen4exp`) packs only: which of the pack's drafters guesses (`--drafter`). The pack must hold it. Not with `BASALT_MTP=off` |
 
-The other architectures (DeepSeek V4.1, Hy4-flash, Gemma 4, GLM-5.3-Flash)
+The other architectures (DeepSeek V4.1, Hy4-flash, Gemma 4, Inkling 2 Mini,
+Mistral 5 Nano, GLM-5.3-Flash)
 have one drafter each, so the provisioner and installer refuse a
 `BASALT_DRAFTER` for them. A rerun with any new pack resets a saved drafter
 to `auto`, since even two Qwen4 packs may hold different drafters. Change

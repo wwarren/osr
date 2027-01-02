@@ -18,6 +18,7 @@ trap cleanup EXIT
 source <(sed -n '/^download_model() {/,/^}/p' "$target")
 source <(sed -n '/^generate_run_script() {/,/^}/p' "$target")
 source <(sed -n '/^basalt_slot_flag() {/,/^}/p' "$target")
+source <(sed -n '/^basalt_has_gpu_mode() {/,/^}/p; /^basalt_gpu_mode() {/,/^}/p; /^settings_fingerprint() {/,/^}/p; /^fingerprint_env() {/,/^}/p' "$target")
 source <(sed -n '/^start_env() {/,/^}/p' "$target")
 source <(sed -n '/^saved_settings() {/,/^}/p' "$target")
 source <(sed -n '/^ensure_service_user() {/,/^}/p' "$target")
@@ -37,7 +38,7 @@ SERVICE_USER=basalt
 dry_run=0
 mkdir -p "$BASALT_DATA_DIR/models" "$tmp/bin"
 BASALT_DIR=$tmp/source
-BASALT_PORT=8080 BASALT_ALIAS=qwen3.8-flash-next BASALT_GPUS=0
+BASALT_PORT=8080 BASALT_ALIAS=qwen3.8-flash-next BASALT_GPUS=0 BASALT_GPU_MODE=auto
 BASALT_CONTEXT=32768 BASALT_PARALLEL=1 BASALT_KV=fp16 BASALT_KV_RESIDENT=0 BASALT_VRAM_RESERVE_MIB=700 BASALT_MTP=auto BASALT_DRAFTER=auto BASALT_ALLOW_NO_KEY=false api_key=secret-for-test
 
 # A named drafter is a choice for one pack, even when another pack has the
@@ -151,6 +152,56 @@ grep -q -- '--drafter dflash2' "$run_script" || { echo 'FAIL BASALT_DRAFTER did 
 ! grep -q -- '--spec ' "$run_script" || { echo 'FAIL a named drafter passed --spec' >&2; exit 1; }
 sh -n "$run_script"
 BASALT_DRAFTER=auto
+# Several cards: Basalt refuses them without --gpu-mode, so auto passes peer. A
+# checkout from before the flag gets none, unless a mode is named.
+mode_case() { # cards mode expected
+    BASALT_GPUS=$1 BASALT_GPU_MODE=$2
+    generate_run_script
+    if [[ -n $3 ]]; then
+        grep -Fq -- "--gpu $(printf %q "$1") --gpu-mode $3" "$run_script"
+    else
+        ! grep -q -- '--gpu-mode' "$run_script"
+    fi || { printf 'FAIL launcher for GPUs %s, mode %s\n%s\n' "$1" "$2" "$(cat "$run_script")" >&2; exit 1; }
+}
+mode_case 0,1 auto ''
+mode_case 0,1 split split
+mkdir -p "$BASALT_DIR/serve"
+printf 'p.add_argument("--gpu-mode")\n' > "$BASALT_DIR/serve/server.py"
+mode_case 0,1 auto peer
+rm -rf "$BASALT_DIR/serve"
+mkdir -p "$BASALT_DIR/data"
+printf 'gpu-mode.flag = {value = "MODE", type = "string"}\n' > "$BASALT_DIR/data/flags.toml"
+mode_case 0 auto ''
+mode_case 0,1 auto peer
+mode_case 0,1,2 split split
+mode_case 0,1 tensor tensor
+rm -rf "$BASALT_DIR/data"
+# One card keeps its fingerprint; several add the mode, so an install from
+# before the setting is re-applied. The mode survives the record.
+(
+    CUDA_VERSION=13.0 BASALT_BUILD_MODELS=qwen4exp
+    BASALT_GPUS=0 BASALT_GPU_MODE=auto
+    settings_fingerprint > "$tmp/fingerprint"
+    ! grep -q '^gpu_mode=' "$tmp/fingerprint" || { echo 'FAIL one card recorded a GPU mode' >&2; exit 1; }
+    BASALT_GPUS=0,1
+    settings_fingerprint > "$tmp/fingerprint"
+    grep -qx 'gpu_mode=auto' "$tmp/fingerprint" || { echo 'FAIL two cards kept the old fingerprint' >&2; exit 1; }
+    BASALT_GPU_MODE=split
+    settings_fingerprint > "$tmp/fingerprint"
+    fingerprint_env "$tmp/fingerprint" | grep -qx 'BASALT_GPU_MODE=split' || { echo 'FAIL the GPU mode was lost from the record' >&2; exit 1; }
+)
+# A record from before the setting still loads, as auto.
+(
+    source <(sed -n '/^load_settings() {/,/^}/p; /^SETTING_KEYS=(/p' "$target")
+    validate_settings() { :; }
+    for key in "${SETTING_KEYS[@]}"; do
+        [[ $key == BASALT_GPU_MODE ]] || printf '%s=x\n' "$key"
+    done > "$tmp/old-record"
+    BASALT_GPU_MODE=unset
+    load_settings "$tmp/old-record" && [[ $BASALT_GPU_MODE == auto ]] ||
+        { echo 'FAIL a record without a GPU mode did not load as auto' >&2; exit 1; }
+)
+BASALT_GPUS=0 BASALT_GPU_MODE=auto
 BASALT_CONTEXT=32768
 if [[ $(uname -s) == Linux ]]; then
     [[ $(stat -c %a "$run_script") == 700 ]] || { echo 'FAIL launcher permissions' >&2; exit 1; }

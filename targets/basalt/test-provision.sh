@@ -133,6 +133,35 @@ has 'BASALT_CONTEXT=262144'
 has 'BASALT_BUILD_MODELS=gemma4'
 reject 'takes at most 262144 context tokens' "${gemma[@]}" BASALT_CONTEXT=262145
 reject 'takes no BASALT_KV=k8v5' "${gemma[@]}" BASALT_KV=k8v5
+# Inkling 2 Mini: fp16, fp8, int8 or nvfp4, several requests, no streaming.
+inkling=(BASALT_HF_REPO=https://huggingface.co/jesdga/Inkling-2-Mini-Basalt BASALT_MODEL=Inkling-2-Mini-NVFP4-MX8.basalt
+         BASALT_ALIAS=inkling-2-mini BASALT_BUILD_MODELS=inkling2)
+plan "${inkling[@]}" BASALT_KV=nvfp4 BASALT_PARALLEL=4 BASALT_CONTEXT=999999
+has 'BASALT_BUILD_MODELS=inkling2'
+has 'BASALT_MODEL=Inkling-2-Mini-NVFP4-MX8.basalt'
+has 'BASALT_KV=nvfp4'
+has 'BASALT_PARALLEL=4'
+lacks 'Warning: Inkling'
+plan "${inkling[@]}" BASALT_KV=int8
+plan "${inkling[@]}" BASALT_KV=fp8
+reject 'takes no BASALT_KV=k8v4: use fp16 or fp8 or int8 or nvfp4' "${inkling[@]}" BASALT_KV=k8v4
+reject 'does not stream its KV cache' "${inkling[@]}" BASALT_KV_RESIDENT=32768
+reject 'needs the inkling2 architecture' "${inkling[@]}" BASALT_BUILD_MODELS=qwen4exp
+reject "drafts with its pack's own drafter only" "${inkling[@]}" BASALT_DRAFTER=dflash2
+# Mistral 5 Nano: its own fp8 (BASALT_KV=fp16 passes none), fp8 or int8; it has
+# no fp16 or nvfp4 cache and streams only as --kv-resident host.
+mistral=(BASALT_HF_REPO=https://huggingface.co/jesdga/Mistral-5-Nano-Basalt BASALT_MODEL=Mistral-5-Nano-Preview-MXFP4.basalt
+         BASALT_ALIAS=mistral-5-nano-95b BASALT_BUILD_MODELS=mistral5)
+plan "${mistral[@]}" BASALT_PARALLEL=4 BASALT_MTP=off
+has 'BASALT_BUILD_MODELS=mistral5'
+has 'BASALT_MODEL=Mistral-5-Nano-Preview-MXFP4.basalt'
+has 'BASALT_MTP=off'
+lacks 'Warning: Mistral'
+plan "${mistral[@]}" BASALT_KV=int8
+has 'BASALT_KV=int8'
+reject 'takes no BASALT_KV=nvfp4: use fp16 or fp8 or int8 (fp16 passes no --kv, which keeps its own fp8 cache)' "${mistral[@]}" BASALT_KV=nvfp4
+reject 'does not stream its KV cache' "${mistral[@]}" BASALT_KV_RESIDENT=32768
+reject 'needs the mistral5 architecture' "${mistral[@]}" BASALT_BUILD_MODELS=qwen4exp
 # Drafting: auto by default; off for any pack; a named drafter for Qwen4 packs only.
 plan
 has 'draft layer auto, drafter auto'
@@ -204,6 +233,27 @@ reject 'Duplicate GPU device' GPU_DEVICES='/dev/nvidia0 /dev/nvidiactl /dev/nvid
 reject 'does not pass through /dev/nvidia1' BASALT_GPUS=0,1
 plan BASALT_GPUS=0,1 GPU_DEVICES='/dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm'
 has 'BASALT_GPUS=0\,1'
+# Several cards need a GPU mode: auto is peer; the others as the model takes them.
+has 'BASALT_GPU_MODE=auto'
+has 'peer on GPUs 0,1'
+two=(BASALT_GPUS=0,1 GPU_DEVICES='/dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm')
+three=(BASALT_GPUS=0,1,2 GPU_DEVICES='/dev/nvidia0 /dev/nvidia1 /dev/nvidia2 /dev/nvidiactl /dev/nvidia-uvm')
+plan "${three[@]}" BASALT_GPU_MODE=split
+has 'split on GPUs 0,1,2'
+has 'BASALT_GPU_MODE=split'
+plan "${mistral[@]}" "${two[@]}" BASALT_GPU_MODE=tensor
+has 'BASALT_GPU_MODE=tensor'
+plan "${inkling[@]}" "${two[@]}"
+plan BASALT_MODEL=Qwen4-35B-A3B-NVFP4.basalt "${two[@]}" BASALT_GPU_MODE=tensor
+reject 'BASALT_GPU_MODE must be auto, peer, split or tensor' "${two[@]}" BASALT_GPU_MODE=pool
+reject 'BASALT_GPU_MODE=peer needs two or more cards' BASALT_GPU_MODE=peer
+reject 'takes no BASALT_GPU_MODE=tensor: use peer or split' "${two[@]}" BASALT_GPU_MODE=tensor
+reject 'takes no BASALT_GPU_MODE=split: use peer or tensor' "${mistral[@]}" "${two[@]}" BASALT_GPU_MODE=split
+reject 'BASALT_GPU_MODE=tensor takes two cards, not 3' "${mistral[@]}" "${three[@]}" BASALT_GPU_MODE=tensor
+reject 'one request at a time with BASALT_GPU_MODE=tensor' "${mistral[@]}" "${two[@]}" BASALT_GPU_MODE=tensor BASALT_PARALLEL=2
+reject 'takes at most 2 cards with BASALT_GPU_MODE=peer' "${inkling[@]}" "${three[@]}"
+reject 'runs on one GPU: set BASALT_GPUS to a single card' "${gemma[@]}" "${two[@]}"
+reject 'BASALT_DRAFTER=dmtp does not run with BASALT_GPU_MODE=split' "${two[@]}" BASALT_GPU_MODE=split BASALT_DRAFTER=dmtp
 
 # The recommendation uses GPU VRAM, available host RAM and planned CT RAM/disk.
 nvidia-smi() { case $2 in 0) echo 16384 ;; 1) echo 24576 ;; *) return 1 ;; esac; }
@@ -233,12 +283,15 @@ for case in 'Qwen3.8-FN-UD-IQ3_XXS.basalt qwen4exp' 'Qwen4-35B-A3B.basalt qwen4e
             'DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt deepseek41' 'Hy4-flash-NVFP4.basalt hy4flash' \
             'Hy4-flash-Hybrid-Q5_K-Q4_K.basalt hy4flash' 'Gemma-4-26B-A4B-it-NVFP4-F8.basalt gemma4' \
             'Gemma-4-12B-it-F8.basalt gemma4' 'GLM5.3-Flash-UD-IQ1_S.basalt glm5next' \
+            'Inkling-2-Mini-NVFP4-MX8.basalt inkling2' 'Mistral-5-Nano-Preview-MXFP4.basalt mistral5' \
             'GLM-5.3-Flash-NVFP4.basalt glm5next' 'custom.basalt '; do
     [[ $(basalt_pack_arch "${case%% *}") == "${case#* }" ]] || { echo "FAIL architecture of ${case%% *}" >&2; exit 1; }
 done
 [[ $(basalt_pack_file_gib UD-IQ3_XXS) == 82 && $(basalt_pack_file_gib Qwen3.8-FN-Q8_0.basalt) == 179 &&
    $(basalt_pack_file_gib DeepSeek-V4.1-Flash-1017-NVFP4.basalt) == 399 && $(basalt_pack_file_gib Hy4-flash-NVFP4.basalt) == 148 &&
    $(basalt_pack_file_gib Swift-Qwen4-35B-A3B-NVFP4.basalt) == 33 &&
+   $(basalt_pack_file_gib Inkling-2-Mini-NVFP4-MX8.basalt) == 19 &&
+   $(basalt_pack_file_gib Mistral-5-Nano-Preview-MXFP4.basalt) == 56 &&
    $(basalt_pack_file_gib Gemma-4-31B-it-NVFP4-F8.basalt) == 25 && -z $(basalt_pack_file_gib custom.basalt) ]] ||
     { echo 'FAIL pack file sizes' >&2; exit 1; }
 [[ -n $(shared_block "$here/model-select.sh") && $(shared_block "$here/model-select.sh") == "$(shared_block "$guest")" ]] ||
@@ -328,6 +381,20 @@ if output=$(env -i "PATH=$PATH" BASALT_MODEL=GLM5.3-Flash-UD-IQ1_S.basalt BASALT
     printf 'FAIL the guest accepted GLM with BASALT_PARALLEL=2\n%s\n' "$output" >&2; exit 1
 fi
 has 'runs one request at a time'
+
+output=$(env -i "PATH=$PATH" BASALT_MODEL=Inkling-2-Mini-NVFP4-MX8.basalt BASALT_BUILD_MODELS=inkling2 BASALT_KV=nvfp4 bash "$guest" --dry-run 2>&1)
+has 'cmake build of inkling2 for sm_120'
+output=$(env -i "PATH=$PATH" BASALT_MODEL=Mistral-5-Nano-Preview-MXFP4.basalt BASALT_BUILD_MODELS=mistral5 BASALT_KV=int8 bash "$guest" --dry-run 2>&1)
+has 'cmake build of mistral5 for sm_120'
+if output=$(env -i "PATH=$PATH" BASALT_MODEL=Mistral-5-Nano-Preview-MXFP4.basalt BASALT_BUILD_MODELS=mistral5 BASALT_KV=nvfp4 bash "$guest" --dry-run 2>&1); then
+    printf 'FAIL the guest accepted Mistral 5 Nano with BASALT_KV=nvfp4\n%s\n' "$output" >&2; exit 1
+fi
+has 'takes no BASALT_KV=nvfp4'
+
+if output=$(env -i "PATH=$PATH" BASALT_MODEL=Gemma-4-12B-it-F8.basalt BASALT_BUILD_MODELS=gemma4 BASALT_GPUS=0,1 bash "$guest" --dry-run 2>&1); then
+    printf 'FAIL the guest accepted Gemma 4 on two cards\n%s\n' "$output" >&2; exit 1
+fi
+has 'runs on one GPU'
 
 # The CT installer builds the list it is given and checks DeepSeek's limits.
 output=$(env -i "PATH=$PATH" BASALT_MODEL=DeepSeek-V4.1-Flash-1017-UD-IQ1_M.basalt BASALT_BUILD_MODELS=qwen4exp,deepseek41 bash "$guest" --dry-run 2>&1)

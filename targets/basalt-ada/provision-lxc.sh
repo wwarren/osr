@@ -68,6 +68,8 @@ Optional: CT_HOSTNAME=basalt-ada-target, BRIDGE=vmbr0, CORES=8,
           BASALT_ADA_GPUS=<GPU_CARD's /dev/nvidia number> (host device
                     numbers, e.g. 0 or "0,1"; every card must be Ada. The CT's
                     service sees only these cards, pinned by UUID),
+          BASALT_ADA_GPU_MODE=auto (several cards: peer, split or tensor, as
+                    the model takes; auto is peer),
           BASALT_ADA_BUILD_MODELS=qwen4exp (engine architectures: qwen4exp,
                     qwen35moe, qwen35, gemma4, inkling2, mistral5, ernie55,
                     deepseek41, hy4flash, glm5next, or all; a listed pack adds
@@ -170,6 +172,7 @@ BASALT_ADA_KV_RESIDENT=${BASALT_ADA_KV_RESIDENT:-0}
 BASALT_ADA_VRAM_RESERVE_MIB=${BASALT_ADA_VRAM_RESERVE_MIB:-700}
 BASALT_ADA_MTP=${BASALT_ADA_MTP:-auto}
 BASALT_ADA_DRAFTER=${BASALT_ADA_DRAFTER:-auto}
+BASALT_ADA_GPU_MODE=${BASALT_ADA_GPU_MODE:-auto}
 BASALT_ADA_PORT=${BASALT_ADA_PORT:-8080}
 BASALT_ADA_READY_TIMEOUT=${BASALT_ADA_READY_TIMEOUT:-3600}
 BASALT_ADA_ALLOW_NO_KEY=${BASALT_ADA_ALLOW_NO_KEY:-false}
@@ -238,6 +241,7 @@ fi
     die 'BASALT_ADA_VRAM_RESERVE_MIB must be at least 128 MiB (Linux minimum).'
 [[ $BASALT_ADA_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( BASALT_ADA_PORT <= 65535 )) || die 'BASALT_ADA_PORT must be 1..65535.'
 [[ $BASALT_ADA_MTP =~ ^(auto|off)$ ]] || die 'BASALT_ADA_MTP must be auto or off.'
+[[ $BASALT_ADA_GPU_MODE =~ ^(auto|peer|split|tensor)$ ]] || die 'BASALT_ADA_GPU_MODE must be auto, peer, split or tensor.'
 [[ $BASALT_ADA_DRAFTER =~ ^(auto|mtp|dflash2|dmtp)$ ]] || die 'BASALT_ADA_DRAFTER must be auto, mtp, dflash2 or dmtp.'
 [[ $BASALT_ADA_MTP != off || $BASALT_ADA_DRAFTER == auto ]] ||
     die "BASALT_ADA_DRAFTER=$BASALT_ADA_DRAFTER needs drafting: BASALT_ADA_MTP=off drafts nothing."
@@ -395,6 +399,8 @@ fi
 # (KV format, streaming, several requests, context, cards): model-select.sh.
 pack_problem=$(basalt_settings_problem "$BASALT_ADA_MODEL")
 [[ -z $pack_problem ]] || die "$pack_problem"
+pack_problem=$(basalt_gpu_mode_problem "$BASALT_ADA_MODEL")
+[[ -z $pack_problem ]] || die "$pack_problem"
 pack_gib=$(basalt_pack_file_gib "$BASALT_ADA_MODEL")
 
 ostype=debian
@@ -447,6 +453,7 @@ pve_row 'GPU' "${gpu_labels[*]}"
 pve_row 'Model' "${BASALT_ADA_MODEL} as ${BASALT_ADA_ALIAS} from ${BASALT_ADA_HF_REPO}"
 pve_row 'Settings' "(context ${BASALT_ADA_CONTEXT}, parallel ${BASALT_ADA_PARALLEL}, KV ${BASALT_ADA_KV}, resident ${BASALT_ADA_KV_RESIDENT}, VRAM reserve ${BASALT_ADA_VRAM_RESERVE_MIB} MiB, port ${BASALT_ADA_PORT})"
 pve_row 'Engine models' "${BASALT_ADA_BUILD_MODELS//;/, }"
+[[ $BASALT_ADA_GPUS != *,* ]] || pve_row 'GPU mode' "$(basalt_gpu_mode) on GPUs $BASALT_ADA_GPUS"
 pve_row 'Drafting' "draft layer $BASALT_ADA_MTP, drafter $BASALT_ADA_DRAFTER"
 if [[ $BASALT_ADA_ALLOW_NO_KEY == true ]]; then key_source='none (BASALT_ADA_ALLOW_NO_KEY=true)'
 elif [[ -n $BASALT_ADA_API_KEY ]]; then key_source='the given BASALT_ADA_API_KEY'
@@ -532,7 +539,7 @@ run pct exec "$CT_ID" -- env \
     "BASALT_ADA_URL=$BASALT_ADA_URL" "BASALT_ADA_REF=$BASALT_ADA_REF" "BASALT_ADA_COMMIT=$BASALT_ADA_COMMIT" \
     "BASALT_ADA_BUILD_MODELS=$BASALT_ADA_BUILD_MODELS" \
     "BASALT_ADA_HF_REPO=$BASALT_ADA_HF_REPO" "BASALT_ADA_MODEL=$BASALT_ADA_MODEL" "BASALT_ADA_ALIAS=$BASALT_ADA_ALIAS" \
-    "BASALT_ADA_GPUS=$engine_gpus" "BASALT_ADA_CONTEXT=$BASALT_ADA_CONTEXT" "BASALT_ADA_PARALLEL=$BASALT_ADA_PARALLEL" \
+    "BASALT_ADA_GPUS=$engine_gpus" "BASALT_ADA_GPU_MODE=$BASALT_ADA_GPU_MODE" "BASALT_ADA_CONTEXT=$BASALT_ADA_CONTEXT" "BASALT_ADA_PARALLEL=$BASALT_ADA_PARALLEL" \
     "BASALT_ADA_KV=$BASALT_ADA_KV" "BASALT_ADA_KV_RESIDENT=$BASALT_ADA_KV_RESIDENT" \
     "BASALT_ADA_VRAM_RESERVE_MIB=$BASALT_ADA_VRAM_RESERVE_MIB" "BASALT_ADA_MTP=$BASALT_ADA_MTP" "BASALT_ADA_DRAFTER=$BASALT_ADA_DRAFTER" \
     "BASALT_ADA_PORT=$BASALT_ADA_PORT" \

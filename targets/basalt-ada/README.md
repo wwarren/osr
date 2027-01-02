@@ -170,7 +170,8 @@ settings of the [Basalt target](../basalt/README.md), with these differences:
   stream `fp16` and `int8` only. Both scripts warn when the pinned cache, the
   pack's routed experts and 16 GiB exceed the CT's (or host's) RAM.
 - **No legacy records.** Every setting is in `installed-env` and in the
-  `installed-settings` fingerprint, and a record that lacks one is refused.
+  `installed-settings` fingerprint, and a record that lacks one is refused. Only
+  `BASALT_ADA_GPU_MODE`, added later, may be missing (it is then `auto`).
 - **Drafting.** `BASALT_ADA_MTP=off` passes `--spec 0` on every pack;
   `BASALT_ADA_DRAFTER` (`mtp`, `dflash2`, `dmtp`) is for Qwen4 packs that
   hold that drafter. The STQ packs keep the published pack's DFlash 2 and MTP
@@ -183,6 +184,17 @@ For example, a 12 GB card with a long context, streaming the cache:
 pct exec 251 -- env BASALT_ADA_CONTEXT=131072 BASALT_ADA_KV=k8v4 BASALT_ADA_KV_RESIDENT=32768 \
     bash /root/basalt-ada-target-deploy/install-target.sh
 ```
+
+## Several GPUs
+
+Two or more Ada cards (`BASALT_ADA_GPUS=0,1`) need a mode, which Basalt-Ada
+does not pick itself: `BASALT_ADA_GPU_MODE=auto` (the default) is `peer`, and
+`split` or `tensor` can be named (its docs describe `tensor` for Blackwell
+cards only, so expect less there). The modes and the models that take them are
+in the [Basalt README](../basalt/README.md#several-gpus); here
+DeepSeek-V4.1-Flash takes up to 5 cards as peers, Qwen3.8-27B takes `peer` (2)
+or `split` (up to 8), and ERNIE-5.5-Flash `peer` (up to 6) or `split` (2). The
+STQ packs, Qwen3.6-35B-A3B and Gemma 4 run on one card.
 
 ## Router registration
 
