@@ -168,6 +168,8 @@ describe dsh_provision_refusals
 assert_fail "an invalid firewall source is refused" env "${common[@]}" DSH_ACCESS_CIDR=bad bash "$provision" --dry-run
 assert_fail "the router CT cannot be reused" env "${common[@]}" CT_ID=250 bash "$provision" --dry-run
 assert_fail "output tokens cannot equal the context" env "${common[@]}" DSH_CONTEXT_WINDOW=32768 DSH_MAX_TOKENS=32768 bash "$provision" --dry-run
+plan=$(env "${common[@]}" PVE_INTERACTIVE=true DSH_CONTEXT_WINDOW=32768 DSH_MODEL=auto bash "$provision" --dry-run 2>&1 <<< $'32768\n16384\n\n\n\n\n\n\n\n\n\n\n')
+assert_contains "asked, such a reply limit is asked again" 'DSH_MAX_TOKENS=16384' "$plan"
 assert_fail "a context that is neither auto nor a number is refused" env "${common[@]}" DSH_CONTEXT_WINDOW=automatic bash "$provision" --dry-run
 plan=$(env "${common[@]}" bash "$provision" --dry-run 2>&1)
 assert_contains "a new CT follows the served context" 'DSH_CONTEXT_WINDOW=auto' "$plan"

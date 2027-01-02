@@ -279,6 +279,21 @@ reject '--integrate-only needs OPENWEBUI=true' --integrate-only OPENWEBUI=false
 reject 'Use only one of' --reconfigure --integrate-only
 pass 'invalid CT, context, releases, network, ports, access range, Honcho and Open WebUI settings are refused before any Proxmox call'
 
+# ask_tokens ANSWERS VAR=value...: an interactive plan that asks for the reply limit.
+mkdir -p "$tmp_root/no-cts"
+ask_tokens() {
+  local answers=$1; shift
+  output=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$tmp_root/no-cts" "${common[@]}" OPENCODE_MODEL=auto OPENWEBUI=false "$@" \
+    bash "$provision" --dry-run 2>&1 <<< "$answers"$'\n\n\n\n\n\n\n\n\n\n\n\n') || fail "interactive plan: $output"
+}
+ask_tokens $'32768\n16384' OPENCODE_CONTEXT_LENGTH=auto
+has 'Max reply tokens (256 to 16384) [8192]'; has 'Use 256 to 16384: at most half the context window'; has 'OPENCODE_MAX_TOKENS=16384'
+ask_tokens $'100\n' OPENCODE_CONTEXT_LENGTH=auto
+has 'Use 256 to 16384'; has 'OPENCODE_MAX_TOKENS=8192'
+ask_tokens 32768 OPENCODE_CONTEXT_LENGTH=65536
+has 'Max reply tokens (256 to 32768)'; lacks 'Use 256 to'; has 'OPENCODE_MAX_TOKENS=32768'
+pass 'a reply limit that does not fit the context window is asked again, with the limit in the question'
+
 # --- whole runs against a fake Proxmox host ----------------------------------------
 bin=$tmp_root/bin; mkdir -p "$bin"
 log=$tmp_root/calls.log

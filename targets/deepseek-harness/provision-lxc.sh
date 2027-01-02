@@ -249,6 +249,8 @@ valid_template() { [[ $1 =~ $template_re ]]; }
 valid_storage() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 valid_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]]; }
 valid_tokens() { [[ $1 =~ ^[1-9][0-9]{3,8}$ ]]; }
+# valid_reply: a reply limit below the context window, where that is a number.
+valid_reply() { valid_tokens "$1" && { ! valid_tokens "$DSH_CONTEXT_WINDOW" || (( $1 < DSH_CONTEXT_WINDOW )); }; }
 valid_window() { [[ $1 == auto ]] || valid_tokens "$1"; }
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
 valid_version() { [[ $1 =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?)$ ]]; }
@@ -316,7 +318,7 @@ if [[ $mode != integrate ]]; then
   pve_note '262144 tokens gets 262144), read again on every reconfigure; a number pins it.'
   pve_ask DSH_CONTEXT_WINDOW 'Context window (auto, or tokens)' \
     "$(recorded_or DSH_CONTEXT_WINDOW "${dsh_default[CONTEXT_WINDOW]}")" valid_window 'Use auto, or a whole number of tokens, 1000 or more.'
-  pve_ask DSH_MAX_TOKENS 'Max reply tokens' "$(recorded_or DSH_MAX_TOKENS "${dsh_default[MAX_TOKENS]}")" valid_tokens \
+  pve_ask DSH_MAX_TOKENS 'Max reply tokens' "$(recorded_or DSH_MAX_TOKENS "${dsh_default[MAX_TOKENS]}")" valid_reply \
     'Use a whole number of tokens, 1000 or more (less than the context window).'
   pve_ask DSH_PORT 'Web UI port' "$(recorded_or DSH_PORT "${dsh_default[PORT]}")" valid_port 'Use a port from 1 to 65535.'
   access_default=''

@@ -568,8 +568,9 @@ valid_router() { classify_router "$1" >/dev/null; }
 valid_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]]; }
 valid_context() { [[ $1 == auto ]] || { [[ $1 =~ ^[1-9][0-9]{4,6}$ ]] && (( $1 >= 32768 )); }; }
 # context_floor: the least context a model must serve under VIBE_CONTEXT_LENGTH.
-context_floor() { if [[ $VIBE_CONTEXT_LENGTH == auto ]]; then echo 32768; else echo "$VIBE_CONTEXT_LENGTH"; fi; }
-valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]]; }
+context_floor() { if [[ $VIBE_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]]; then echo "$VIBE_CONTEXT_LENGTH"; else echo 32768; fi; }
+# valid_tokens: a reply limit that leaves half of that context for the prompt.
+valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]] && (( $1 >= 256 && $1 * 2 <= $(context_floor) )); }
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 && $1 != 8765 )); }
 valid_version() { [[ $1 == latest || $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc|\.post)[0-9]+)?$ ]]; }
 valid_honcho_url() { [[ -z $1 || $1 =~ ^https?://[A-Za-z0-9][A-Za-z0-9._-]*:[0-9]{1,5}/?$ ]]; }
@@ -667,7 +668,12 @@ if [[ $mode != integrate ]]; then
   pve_note 'tokens gets 131072); a number pins that window for every model.'
   pve_ask VIBE_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or VIBE_CONTEXT_LENGTH auto)" valid_context \
     'Use auto, or a whole number of tokens, 32768 or more.'
-  pve_ask VIBE_MAX_TOKENS 'Max reply tokens' "$(recorded_or VIBE_MAX_TOKENS 8192)" valid_tokens 'Use a whole number of tokens.'
+  tokens_max=$(( $(context_floor) / 2 ))
+  tokens_default=$(recorded_or VIBE_MAX_TOKENS 8192)
+  # A recorded limit can be too large for the window just chosen.
+  if pve_asks && ! valid_tokens "$tokens_default"; then tokens_default=$tokens_max; fi
+  pve_ask VIBE_MAX_TOKENS "Max reply tokens (256 to $tokens_max)" "$tokens_default" valid_tokens \
+    "Use 256 to $tokens_max: at most half the context window (auto counts as 32768). For longer replies, set the window to a number."
   pve_ask VIBE_VERSION 'Vibe release (exact, or latest)' "$(recorded_or VIBE_VERSION "$DEFAULT_VIBE_VERSION")" valid_version \
     'Use an exact Vibe release (e.g. 3.2.10) or latest.'
   if [[ $VIBE_VERSION != "$DEFAULT_VIBE_VERSION" && $VIBE_VERSION != latest ]]; then
@@ -842,7 +848,7 @@ valid_model "$VIBE_MODEL" || die 'Invalid VIBE_MODEL.'
 [[ $VIBE_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid VIBE_SUBAGENT_MODEL.'
 valid_context "$VIBE_CONTEXT_LENGTH" ||
   die 'VIBE_CONTEXT_LENGTH must be auto or at least 32768 (Vibe needs room for its prompt, tools and history).'
-[[ $VIBE_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( VIBE_MAX_TOKENS >= 256 && VIBE_MAX_TOKENS * 2 <= $(context_floor) )) ||
+valid_tokens "$VIBE_MAX_TOKENS" ||
   die 'VIBE_MAX_TOKENS must be at least 256 and at most half of VIBE_CONTEXT_LENGTH (of 32768 with auto).'
 valid_version "$VIBE_VERSION" || die 'VIBE_VERSION must be latest or an exact Vibe release such as 3.2.10.'
 if [[ $mode == create ]]; then

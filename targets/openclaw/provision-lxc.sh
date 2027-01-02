@@ -462,8 +462,9 @@ valid_router() { classify_router "$1" >/dev/null; }
 valid_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]]; }
 valid_context() { [[ $1 == auto ]] || { [[ $1 =~ ^[1-9][0-9]{4,6}$ ]] && (( $1 >= 32768 )); }; }
 # context_floor: the least context a model must serve under OPENCLAW_CONTEXT_LENGTH.
-context_floor() { if [[ $OPENCLAW_CONTEXT_LENGTH == auto ]]; then echo 32768; else echo "$OPENCLAW_CONTEXT_LENGTH"; fi; }
-valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]]; }
+context_floor() { if [[ $OPENCLAW_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]]; then echo "$OPENCLAW_CONTEXT_LENGTH"; else echo 32768; fi; }
+# valid_tokens: a reply limit that leaves half of that context for the prompt.
+valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]] && (( $1 >= 256 && $1 * 2 <= $(context_floor) )); }
 valid_honcho_url() { [[ -z $1 || $1 =~ ^https?://[A-Za-z0-9][A-Za-z0-9._-]*:[0-9]{1,5}/?$ ]]; }
 # recorded_or KEY DEFAULT: the CT's recorded KEY (a reconfigure), else DEFAULT.
 openclaw_recorded=''
@@ -543,7 +544,12 @@ if [[ $mode != integrate ]]; then
   pve_note 'tokens gets 131072); a number pins that window for every model.'
   pve_ask OPENCLAW_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or OPENCLAW_CONTEXT_LENGTH auto)" valid_context \
     'Use auto, or a whole number of tokens, 32768 or more.'
-  pve_ask OPENCLAW_MAX_TOKENS 'Max reply tokens' "$(recorded_or OPENCLAW_MAX_TOKENS 8192)" valid_tokens 'Use a whole number of tokens.'
+  tokens_max=$(( $(context_floor) / 2 ))
+  tokens_default=$(recorded_or OPENCLAW_MAX_TOKENS 8192)
+  # A recorded limit can be too large for the window just chosen.
+  if pve_asks && ! valid_tokens "$tokens_default"; then tokens_default=$tokens_max; fi
+  pve_ask OPENCLAW_MAX_TOKENS "Max reply tokens (256 to $tokens_max)" "$tokens_default" valid_tokens \
+    "Use 256 to $tokens_max: at most half the context window (auto counts as 32768). For longer replies, set the window to a number."
   pve_ask_yes_no OPENWEBUI 'Offer OpenClaw in Open WebUI (as openclaw)?' "$(recorded_or OPENCLAW_API true)"
   pve_ask_yes_no OPENCLAW_DASHBOARD 'Run the OpenClaw Control UI?' "$(recorded_or OPENCLAW_DASHBOARD true)"
   # Honcho memory: on a reconfigure the recorded one ("none" turns it off); on
@@ -641,7 +647,7 @@ fi
 [[ $OPENCLAW_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid OPENCLAW_SUBAGENT_MODEL.'
 valid_context "$OPENCLAW_CONTEXT_LENGTH" ||
   die 'OPENCLAW_CONTEXT_LENGTH must be auto or at least 32768 (OpenClaw needs room for its prompt, tools and history).'
-[[ $OPENCLAW_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( OPENCLAW_MAX_TOKENS >= 256 && OPENCLAW_MAX_TOKENS * 2 <= $(context_floor) )) ||
+valid_tokens "$OPENCLAW_MAX_TOKENS" ||
   die 'OPENCLAW_MAX_TOKENS must be at least 256 and at most half of OPENCLAW_CONTEXT_LENGTH (of 32768 with auto).'
 [[ $OPENCLAW_VERSION =~ ^([a-z][a-z0-9-]{0,31}|[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?)$ ]] ||
   die 'OPENCLAW_VERSION must be an npm dist-tag (latest, beta) or an exact version such as 2026.10.9.'

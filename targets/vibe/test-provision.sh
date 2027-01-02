@@ -227,6 +227,21 @@ reject '--integrate-only needs OPENWEBUI=true' --integrate-only OPENWEBUI=false
 reject 'Use only one of' --reconfigure --integrate-only
 pass 'invalid CT, context, releases, network, ports, Honcho and Open WebUI settings are refused before any Proxmox call'
 
+# ask_tokens ANSWERS VAR=value...: an interactive plan that asks for the reply limit.
+mkdir -p "$tmp_root/no-cts"
+ask_tokens() {
+  local answers=$1; shift
+  output=$(env -i "PATH=$PATH" PVE_INTERACTIVE=true PVE_LXC_DIR="$tmp_root/no-cts" "${common[@]}" VIBE_MODEL=auto OPENWEBUI=false "$@" \
+    bash "$provision" --dry-run 2>&1 <<< "$answers"$'\n\n\n\n\n\n\n\n\n\n\n\n') || fail "interactive plan: $output"
+}
+ask_tokens $'32768\n16384' VIBE_CONTEXT_LENGTH=auto
+has 'Max reply tokens (256 to 16384) [8192]'; has 'Use 256 to 16384: at most half the context window'; has 'VIBE_MAX_TOKENS=16384'
+ask_tokens $'100\n' VIBE_CONTEXT_LENGTH=auto
+has 'Use 256 to 16384'; has 'VIBE_MAX_TOKENS=8192'
+ask_tokens 32768 VIBE_CONTEXT_LENGTH=65536
+has 'Max reply tokens (256 to 32768)'; lacks 'Use 256 to'; has 'VIBE_MAX_TOKENS=32768'
+pass 'a reply limit that does not fit the context window is asked again, with the limit in the question'
+
 # --- whole runs against a fake Proxmox host ----------------------------------------
 bin=$tmp_root/bin; mkdir -p "$bin"
 log=$tmp_root/calls.log
@@ -469,6 +484,13 @@ out=$(real --reconfigure VIBE_MAX_TOKENS=4096 VIBE_API_PERMISSIONS=reject) || fa
 out=$(real --reconfigure) || fail "plain reconfigure: $out"
 [[ $(< "$fake/guest-env") == *VIBE_MAX_TOKENS=4096* && $(< "$fake/guest-env") == *VIBE_API_PERMISSIONS=reject* ]] ||
   fail 'the recorded settings were not the defaults of the reconfigure'
+# A recorded limit above half of the window chosen now: Enter takes the largest that fits.
+cp -- "$fake/ct284/settings" "$tmp_root/settings-before"
+sed -i 's/^VIBE_MAX_TOKENS=.*/VIBE_MAX_TOKENS=32768/' "$fake/ct284/settings"
+grep -qx 'VIBE_MAX_TOKENS=32768' "$fake/ct284/settings" || fail 'no recorded reply limit to change'
+out=$(real --reconfigure PVE_INTERACTIVE=true PVE_CONFIRM=false VIBE_CONTEXT_LENGTH=auto <<< $'\n\n\n\n\n\n\n\n\n\n\n\n\n\n') || fail "recorded limit too large: $out"
+[[ $out == *'(256 to 16384) [16384]'* && $(< "$fake/guest-env") == *VIBE_MAX_TOKENS=16384* ]] || fail "a recorded limit that no longer fits: $out"
+cp -- "$tmp_root/settings-before" "$fake/ct284/settings"
 pass 'reconfigure keeps the settings the CT records'
 
 reset_fake

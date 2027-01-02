@@ -589,8 +589,9 @@ valid_router() { classify_router "$1" >/dev/null; }
 valid_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]]; }
 valid_context() { [[ $1 == auto ]] || { [[ $1 =~ ^[1-9][0-9]{4,6}$ ]] && (( $1 >= 32768 )); }; }
 # context_floor: the least context a model must serve under PITHAGORAS_CONTEXT_LENGTH.
-context_floor() { if [[ $PITHAGORAS_CONTEXT_LENGTH == auto ]]; then echo 32768; else echo "$PITHAGORAS_CONTEXT_LENGTH"; fi; }
-valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]]; }
+context_floor() { if [[ $PITHAGORAS_CONTEXT_LENGTH =~ ^[1-9][0-9]{4,6}$ ]]; then echo "$PITHAGORAS_CONTEXT_LENGTH"; else echo 32768; fi; }
+# valid_tokens: a reply limit that leaves half of that context for the prompt.
+valid_tokens() { [[ $1 =~ ^[1-9][0-9]{2,6}$ ]] && (( $1 >= 256 && $1 * 2 <= $(context_floor) )); }
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 && $1 != 8765 )); }
 valid_version() { [[ $1 == latest || $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; }
 valid_extensions() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$ ]]; }
@@ -689,7 +690,12 @@ if [[ $mode != integrate ]]; then
   pve_note 'tokens gets 131072); a number pins that window for every model.'
   pve_ask PITHAGORAS_CONTEXT_LENGTH 'Context window (auto, or tokens)' "$(recorded_or PITHAGORAS_CONTEXT_LENGTH auto)" valid_context \
     'Use auto, or a whole number of tokens, 32768 or more.'
-  pve_ask PITHAGORAS_MAX_TOKENS 'Max reply tokens' "$(recorded_or PITHAGORAS_MAX_TOKENS 8192)" valid_tokens 'Use a whole number of tokens.'
+  tokens_max=$(( $(context_floor) / 2 ))
+  tokens_default=$(recorded_or PITHAGORAS_MAX_TOKENS 8192)
+  # A recorded limit can be too large for the window just chosen.
+  if pve_asks && ! valid_tokens "$tokens_default"; then tokens_default=$tokens_max; fi
+  pve_ask PITHAGORAS_MAX_TOKENS "Max reply tokens (256 to $tokens_max)" "$tokens_default" valid_tokens \
+    "Use 256 to $tokens_max: at most half the context window (auto counts as 32768). For longer replies, set the window to a number."
   pve_ask PITHAGORAS_VERSION 'Pithagoras release (exact, or latest)' "$(recorded_or PITHAGORAS_VERSION "$DEFAULT_PITHAGORAS_VERSION")" valid_version \
     'Use an exact Pithagoras release (e.g. 0.3.0) or latest.'
   if [[ $PITHAGORAS_VERSION != "$DEFAULT_PITHAGORAS_VERSION" && $PITHAGORAS_VERSION != latest ]]; then
@@ -887,7 +893,7 @@ valid_model "$PITHAGORAS_MODEL" || die 'Invalid PITHAGORAS_MODEL.'
 [[ $PITHAGORAS_SUBAGENT_MODEL =~ ^[A-Za-z0-9][A-Za-z0-9._:/+-]*$ ]] || die 'Invalid PITHAGORAS_SUBAGENT_MODEL.'
 valid_context "$PITHAGORAS_CONTEXT_LENGTH" ||
   die 'PITHAGORAS_CONTEXT_LENGTH must be auto or at least 32768 (Pithagoras needs room for its prompt, tools and history).'
-[[ $PITHAGORAS_MAX_TOKENS =~ ^[1-9][0-9]{2,6}$ ]] && (( PITHAGORAS_MAX_TOKENS >= 256 && PITHAGORAS_MAX_TOKENS * 2 <= $(context_floor) )) ||
+valid_tokens "$PITHAGORAS_MAX_TOKENS" ||
   die 'PITHAGORAS_MAX_TOKENS must be at least 256 and at most half of PITHAGORAS_CONTEXT_LENGTH (of 32768 with auto).'
 valid_version "$PITHAGORAS_VERSION" || die 'PITHAGORAS_VERSION must be latest or an exact Pithagoras release such as 0.3.0.'
 if [[ $mode == create ]]; then
