@@ -1,7 +1,7 @@
 # Agent memory and knowledge
 
 Five optional targets give Open WebUI users and the agents (Hermes, OpenClaw,
-OpenCode, Pithagoras and DeepSeek Harness) something to look things up in:
+OpenCode, Pithagoras, Vibe and DeepSeek Harness) something to look things up in:
 
 - **[RAG](targets/rag-mcp/README.md)** searches documents you give it.
 - **[Memora](targets/memora/README.md)**, **[Agentic Memora](targets/agentic-memora/README.md)**,
@@ -95,12 +95,13 @@ bash targets/mem0/connect-agent.sh --disconnect   # what is stored stays
 
 The agent provisioners also take `RAG_CT_ID`, `MEMORA_CT_ID`,
 `AGENTIC_MEMORA_CT_ID`, `MEM0_CT_ID`, and `HONCHO_URL` with `HONCHO_CT_ID`.
-Pithagoras's finds these targets by their tags and connects them without asking
-([how](targets/pithagoras/README.md#services-it-finds)).
+Pithagoras's and Vibe's find these targets by their tags and connect them without
+asking ([Pithagoras](targets/pithagoras/README.md#services-it-finds),
+[Vibe](targets/vibe/README.md#services-it-finds)).
 
 RAG, Memora, Agentic Memora and Mem0 reach every agent as MCP tools. Honcho reaches Hermes,
 OpenClaw and OpenCode through their memory plugins, which capture conversations,
-and DeepSeek Harness and Pithagoras through MCP tools.
+and DeepSeek Harness, Pithagoras and Vibe through MCP tools.
 
 ## Who sees what
 

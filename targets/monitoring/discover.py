@@ -100,6 +100,8 @@ CATALOG = {
         ("pithagoras-web", "http_alive", 4100, "/", True),
         ("pithagoras-api", "http_alive", 4101, "/", False),
     ],
+    # No web UI, only the optional chat endpoint.
+    "vibe": [("vibe-api", "http_alive", 4111, "/", False)],
     "mqtt": [
         ("mqtt", "tcp_connect", 1883, "", False),
         ("mqtts", "tcp_connect", 8883, "", False),

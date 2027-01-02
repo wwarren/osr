@@ -86,6 +86,8 @@ assert_ne 'Honcho pin' '' "$(tables repo_default honcho)"
 assert_eq 'OpenCode pin' "$(sed -n 's/^DEFAULT_OPENCODE_VERSION=//p' "$ROOT/targets/opencode/install-target.sh")" "$(tables repo_default opencode)"
 assert_eq 'Pithagoras pin' "$(sed -n 's/^DEFAULT_PITHAGORAS_VERSION=//p' "$ROOT/targets/pithagoras/install-target.sh")" "$(tables repo_default pithagoras)"
 assert_ne 'which is set' '' "$(tables repo_default pithagoras)"
+assert_eq 'Vibe pin' "$(sed -n 's/^DEFAULT_VIBE_VERSION=//p' "$ROOT/targets/vibe/install-target.sh")" "$(tables repo_default vibe)"
+assert_ne 'also set' '' "$(tables repo_default vibe)"
 assert_ne 'LiteLLM pin (the router row)' '' "$(tables pinned_release router)"
 assert_ne 'AirLLM pin' '' "$(tables pinned_release airllm)"
 assert_ne 'hcom pin' '' "$(tables pinned_release hcom)"
@@ -674,6 +676,8 @@ state 287 opencode; listen 287 4096 4097 8765 8888
 assert_eq 'OpenCode' '22 4096 4097 8765' "$(ports_of opencode 287)"
 state 289 pithagoras; listen 289 4100 4101 8765 8888
 assert_eq 'Pithagoras' '22 4100 4101 8765' "$(ports_of pithagoras 289)"
+state 285 vibe-api; listen 285 4111 8765 8888
+assert_eq 'Vibe' '22 4111 8765' "$(ports_of vibe 285)"
 state 288 deepseek-harness; listen 288 3080 3081 8888
 echo DSH_API_PORT=3082 > "$tmp/mock/288.ports"; listen 288 3082
 assert_eq 'DeepSeek Harness' '22 3080 3082' "$(ports_of deepseek-harness 288)"
@@ -752,6 +756,13 @@ pithagoras_pin_case() {
     echo "${I_INFO[0]}|${I_NOTE[0]}"
 }
 assert_contains 'an older Pithagoras pin moves' 'PITHAGORAS_VERSION=0.3.0' "$(in_tool pithagoras_pin_case 0.2.0)"
+vibe_pin_case() {
+    add_item vibe 284
+    decide_pin 0 VIBE_VERSION "$1" 3.2.10
+    echo "${I_INFO[0]}|${I_NOTE[0]}"
+}
+assert_contains 'an older Vibe pin moves' 'VIBE_VERSION=3.2.10' "$(in_tool vibe_pin_case 3.2.9)"
+assert_contains 'Vibe on latest stays there' 'keeps VIBE_VERSION=latest' "$(in_tool vibe_pin_case latest)"
 latest_pin_case() {  # latest_pin_case RECORDED KEEP_PINS: the latest upstream 0.3.0 was chosen
     # shellcheck disable=SC2034  # read by decide_pin
     KEEP_PINS=${2:-false}
@@ -1068,6 +1079,11 @@ upstream 'https://api.github.com/repos/thecodacus/pithagoras/releases?per_page=5
 conf 288 'ai;ai-tools;osr-target;pithagoras'; state 288 pithagoras
 run_tool '' --dry-run --only pithagoras --latest pithagoras
 assert_contains 'Pithagoras moves to the latest GitHub release' 'PITHAGORAS_VERSION=9.1.0 targets/pithagoras/provision-lxc.sh --reconfigure' "$out"
+# Vibe is a PyPI package.
+upstream 'https://pypi.org/pypi/mistral-vibe/json' '{"info": {"version": "9.2.0"}}'
+conf 285 'ai;ai-tools;osr-target;vibe'; state 285 vibe-direct
+run_tool '' --dry-run --only vibe --latest vibe
+assert_contains 'Vibe moves to the latest PyPI release' 'VIBE_VERSION=9.2.0 targets/vibe/provision-lxc.sh --reconfigure' "$out"
 # Hermes: no pin here; the choice is hermes update.
 reset_mock
 conf 282 'ai;ai-tools;osr-target;hermes'; state 282 hermes-gateway
@@ -1187,6 +1203,12 @@ mkdir -p "$probe_root/home/pithagoras/.pi/agent"
 printf '<!-- osr-hcom:start -->\nblock\n<!-- osr-hcom:end -->\n' > "$probe_root/home/pithagoras/.pi/agent/AGENTS.md"
 assert_not_contains 'whose global AGENTS.md is its default too' 'instructions=' "$(probe osr-hcom-relay pithagoras)"
 reset_probe
+assert_contains 'and a Vibe CT, by its dispatcher' 'target=vibe' "$(probe osr-hcom-relay vibe-direct)"
+echo vibe > "$probe_root/etc/osr-hcom/target"
+mkdir -p "$probe_root/home/vibe/.vibe"
+printf '<!-- osr-hcom:start -->\nblock\n<!-- osr-hcom:end -->\n' > "$probe_root/home/vibe/.vibe/AGENTS.md"
+assert_not_contains 'its global AGENTS.md is the default there' 'instructions=' "$(probe osr-hcom-relay vibe-direct)"
+reset_probe
 echo observer > "$probe_root/etc/osr-hcom/target"; touch "$probe_root/etc/osr-hcom/mattermost-webhook"
 out=$(probe osr-hcom-relay)
 assert_contains 'an observer' 'target=observer' "$out"
@@ -1214,6 +1236,10 @@ conf 288 'ai;ai-tools;osr-target;pithagoras'; state 288 pithagoras pithagoras-di
 touch "$tmp/mock/288.webui-api"
 run_tool '' --dry-run --only pithagoras
 assert_contains 'Pithagoras with its chat endpoint on needs the token too' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
+conf 285 'ai;ai-tools;osr-target;vibe'; state 285 vibe-direct vibe-api
+touch "$tmp/mock/285.webui-api"
+run_tool '' --dry-run --only vibe
+assert_contains 'so does Vibe' 'not-run: set OPENWEBUI_ADMIN_TOKEN' "$out"
 conf 286 'ai;ai-tools;osr-target;deepseek-harness'; state 286 deepseek-harness deepseek-harness-api
 touch "$tmp/mock/286.webui-api"
 run_tool '' --dry-run --only deepseek-harness

@@ -1,0 +1,44 @@
+[Unit]
+Description=Mistral Vibe ACP server for the OpenAI-compatible endpoint (connection %i)
+Documentation=https://github.com/mistralai/mistral-vibe
+After=network-online.target vibe-direct.service
+Wants=network-online.target vibe-direct.service
+
+[Service]
+Type=simple
+# The same account, home, configuration and workspace as the `vibe` command, so
+# its chats and tools are the same. ACP speaks on the connection (stdin and
+# stdout), logs go to the journal. The keys of the MCP servers are in
+# /home/vibe/.vibe/.env, which Vibe reads itself.
+User=vibe
+Group=vibe
+WorkingDirectory=/home/vibe/workspace
+Environment=HOME=/home/vibe
+Environment=LANG=C.UTF-8
+# Tools the agent installs for itself go in ~/.local/bin; it comes last, so
+# nothing there stands in for git, python3 or uv.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:/home/vibe/.local/bin
+# Vibe needs pipes: it takes the next request on a socket that is also its stdout
+# for a closed connection. The two cats end with it (KillMode=control-group), so
+# the endpoint sees the connection close when Vibe stops.
+ExecStart=/bin/bash -c 'exec /opt/vibe/current/bin/vibe-acp < <(exec cat) > >(exec cat)'
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStopSec=30
+# --- sandboxing (same model as the other target units) ---
+# The agent's shell and file tools run inside this sandbox too: they can write
+# only to the vibe home and a private /tmp. No MemoryDenyWriteExecute: the agent
+# runs TypeScript in V8, whose JIT needs writable executable memory.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/vibe
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+UMask=0077

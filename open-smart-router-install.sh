@@ -118,7 +118,7 @@ INSTALL_GITEA="${INSTALL_GITEA:-false}"
 INSTALL_METRICS="${INSTALL_METRICS:-true}"
 INSTALL_MATTERMOST="${INSTALL_MATTERMOST:-false}"
 # Optional targets from targets/ (the Gitea and Mattermost services, model
-# servers, Honcho, Memora, Mem0 and Agentic Memora memory, RAG document search, the Hermes / OpenClaw / DeepSeek / OpenCode / Pithagoras agents and the
+# servers, Honcho, Memora, Mem0 and Agentic Memora memory, RAG document search, the Hermes / OpenClaw / DeepSeek / OpenCode / Pithagoras / Vibe agents and the
 # Open Terminal / ComfyUI tools), each in its own LXC. Interactive installs ask which to create
 # (names or menu numbers). INSTALL_TARGETS pre-fills the answer with target
 # names, comma-separated, e.g. INSTALL_TARGETS=ollama,hermes; menu numbers are
@@ -1063,6 +1063,7 @@ target_table() {
     'deepseek-harness|companion|DeepSeek Harness: agent Web UI in its own LXC, using OSR models|||' \
     'opencode|companion|OpenCode: coding agent with its own web UI, also offered in Open WebUI as the model opencode|||' \
     'pithagoras|companion|Pithagoras: the pi coding agent in its own web portal, also offered in Open WebUI as the model pithagoras|||' \
+    'vibe|companion|Mistral Vibe: coding agent for the terminal, offered in Open WebUI as the model vibe|||' \
     'open-terminal|companion|Open Terminal: a private workspace per user, for Open WebUI and the agents|||' \
     'rag-mcp|companion|RAG: search your documents and Git repositories from Open WebUI and the agents (MCP), with its own database and embedding model|||' \
     'memora|companion|Memora: long-term memory for Open WebUI users and the agents (MCP), by Microsoft Research; facts extracted by an OSR model|||' \
@@ -1708,7 +1709,7 @@ target_category() {
   case "$1" in
     ollama|airllm|kindi|colibri|magnitude|trashcanai|llamacpp|strata|strata-avx|polystrata|basalt|basalt-ada|maya|xolotl|avalon|comfyui|freellmapi)
       echo inference-engines ;;
-    hermes|openclaw|deepseek-harness|opencode|pithagoras) echo agent-harnesses ;;
+    hermes|openclaw|deepseek-harness|opencode|pithagoras|vibe) echo agent-harnesses ;;
     gitea|mattermost|honcho|open-terminal|rag-mcp|memora|mem0|agentic-memora) echo accessories ;;
     *) return 1 ;;
   esac
@@ -1770,7 +1771,7 @@ prompt_target_selection() {
     prev_group="$group"
   done < <(target_menu_table)
   echo "Monitoring, Circuit Breaker, MQTT, and hcom are accessories installed separately; see INFERENCE_TARGETS.md."
-  echo "Target-specific settings (GPU_DEVICES, BACKEND, STRATA_MODEL, BASALT_MODEL, HERMES_MODEL, OPENCLAW_MODEL, OPENCODE_MODEL, PITHAGORAS_MODEL, COMFYUI_MODEL_URL, ...) are read"
+  echo "Target-specific settings (GPU_DEVICES, BACKEND, STRATA_MODEL, BASALT_MODEL, HERMES_MODEL, OPENCLAW_MODEL, OPENCODE_MODEL, PITHAGORAS_MODEL, VIBE_MODEL, COMFYUI_MODEL_URL, ...) are read"
   echo "from the environment as each target's README describes."
   prompt_until_valid "Targets to create (numbers or names, comma-separated; none)" \
     INSTALL_TARGETS "${INSTALL_TARGETS:-none}" valid_target_selection || return 1
@@ -2037,6 +2038,11 @@ prompt_target_settings() {
       echo "    Pithagoras runs its own tools, so its model must support tool calls. auto is recommended;"
       echo "    a model name pins that one model."
       prompt_until_valid "    Model or tier" PITHAGORAS_MODEL "${PITHAGORAS_MODEL:-auto}" valid_honcho_model || return 1
+    fi
+    if [[ $name == vibe ]]; then
+      echo "    Vibe runs its own tools, so its model must support tool calls. auto is recommended;"
+      echo "    a model name pins that one model."
+      prompt_until_valid "    Model or tier" VIBE_MODEL "${VIBE_MODEL:-auto}" valid_honcho_model || return 1
     fi
     if [[ $name == comfyui ]]; then
       echo "    Image model; the CT install downloads its diffusion model, text encoder and VAE:"
@@ -2381,6 +2387,7 @@ context_agent_needs() {
       deepseek-harness) echo "  DeepSeek Harness needs 16384 tokens or more." ;;
       opencode) echo "  OpenCode needs 32768 tokens or more (65536 by default); it does not use a server with less." ;;
       pithagoras) echo "  Pithagoras needs 32768 tokens or more (65536 by default); it does not use a server with less." ;;
+      vibe) echo "  Vibe needs 32768 tokens or more (65536 by default); it does not use a server with less." ;;
     esac
   done
 }
@@ -2397,6 +2404,9 @@ context_shortfall() {
   fi
   if [[ " ${TARGETS:-} " == *" pithagoras "* ]] && (( $1 < 32768 )); then
     echo "    Note: Pithagoras will not use this server (it needs 32768 tokens or more)."
+  fi
+  if [[ " ${TARGETS:-} " == *" vibe "* ]] && (( $1 < 32768 )); then
+    echo "    Note: Vibe will not use this server (it needs 32768 tokens or more)."
   fi
   return 0
 }
@@ -2847,7 +2857,7 @@ run_target_provisioner() {
   # Only ComfyUI's gated klein-9b weights need the Hugging Face token.
   if [[ $name == comfyui && $image_variant == klein-9b ]]; then hf_token="${TARGET_HF_TOKEN:-}"; fi
   if [[ $name == honcho || $name == rag-mcp || $name == memora || $name == mem0 || $name == agentic-memora ]]; then
-    for client in hermes openclaw deepseek-harness opencode pithagoras; do
+    for client in hermes openclaw deepseek-harness opencode pithagoras vibe; do
       if [[ " ${TARGETS:-} " == *" ${client} "* ]]; then
         client_ips+="${client_ips:+ }$(target_setting "$client" IP_CIDR | cut -d/ -f1)"
       fi
@@ -2857,7 +2867,7 @@ run_target_provisioner() {
   case "$name" in
     ollama|airllm) flags=(--install-target) ;;
     llamacpp) if llamacpp_model_given; then flags=(--install-target); fi ;;
-    open-terminal|hermes|openclaw|deepseek-harness|opencode|pithagoras) template="${template:-${TEMPLATE_REF:-}}" ;;
+    open-terminal|hermes|openclaw|deepseek-harness|opencode|pithagoras|vibe) template="${template:-${TEMPLATE_REF:-}}" ;;
     honcho|rag-mcp|memora|mem0|agentic-memora)
       if [[ -z $template && ${TEMPLATE_REF:-} == *:vztmpl/debian-13-* ]]; then
         template=$TEMPLATE_REF
@@ -3029,34 +3039,34 @@ run_target_provisioner() {
         [[ -z ${AGENTIC_MEMORA_ROOTFS_GB:-} ]] || export ROOTFS_GB="$AGENTIC_MEMORA_ROOTFS_GB"
       fi
       # Only the agents use Honcho, and only once its CT was provisioned.
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${HONCHO_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${HONCHO_READY:-false}" == true ]]; then
         local honcho_ct
         honcho_ct="$(target_setting honcho CT_ID)"
         export HONCHO_URL="http://${HONCHO_IP_CIDR%/*}:8000" HONCHO_CT_ID="$honcho_ct"
       fi
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${RAG_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${RAG_READY:-false}" == true ]]; then
         local rag_ct
         rag_ct="$(target_setting rag-mcp CT_ID)"
         export RAG_CT_ID="$rag_ct"
       fi
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${MEMORA_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${MEMORA_READY:-false}" == true ]]; then
         local memora_ct
         memora_ct="$(target_setting memora CT_ID)"
         export MEMORA_CT_ID="$memora_ct"
       fi
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${MEM0_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${MEM0_READY:-false}" == true ]]; then
         local mem0_ct
         mem0_ct="$(target_setting mem0 CT_ID)"
         export MEM0_CT_ID="$mem0_ct"
       fi
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${AGENTIC_MEMORA_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${AGENTIC_MEMORA_READY:-false}" == true ]]; then
         local agentic_memora_ct
         agentic_memora_ct="$(target_setting agentic-memora CT_ID)"
         export AGENTIC_MEMORA_CT_ID="$agentic_memora_ct"
       fi
       # The same for Open Terminal: each agent gets its own workspace there,
       # with a client key the terminal CT issues.
-      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${OPEN_TERMINAL_READY:-false}" == true ]]; then
+      if [[ ( "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${OPEN_TERMINAL_READY:-false}" == true ]]; then
         local ot_ct ot_ip
         ot_ct="$(target_setting open-terminal CT_ID)"
         ot_ip="$(target_setting open-terminal IP_CIDR)"
@@ -3084,6 +3094,10 @@ run_target_provisioner() {
       if [[ "$name" == pithagoras ]]; then
         export PITHAGORAS_MODEL="${PITHAGORAS_MODEL:-auto}"
         export PITHAGORAS_ACCESS_CIDR="${PITHAGORAS_ACCESS_CIDR:-${API_ALLOW_CIDR:-$ip}}"
+      fi
+      # Vibe has no web UI: only its chat endpoint, for the router.
+      if [[ "$name" == vibe ]]; then
+        export VIBE_MODEL="${VIBE_MODEL:-auto}"
       fi
       OPENWEBUI_ADMIN_TOKEN="$admin_token" exec bash "$script" "${flags[@]}"
     fi
@@ -3413,7 +3427,7 @@ provision_selected_targets() {
       status=1
       if [[ "${result[$name]}" == "failed (OSR key apply)" ]]; then
         echo "                 run pct exec ${CT_ID} -- /usr/local/bin/manage-model-servers apply"
-      elif [[ ( "$name" == honcho || "$name" == rag-mcp || "$name" == memora || "$name" == mem0 || "$name" == agentic-memora || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras ) && "${result[$name]}" == failed ]]; then
+      elif [[ ( "$name" == honcho || "$name" == rag-mcp || "$name" == memora || "$name" == mem0 || "$name" == agentic-memora || "$name" == hermes || "$name" == openclaw || "$name" == deepseek-harness || "$name" == opencode || "$name" == pithagoras || "$name" == vibe ) && "${result[$name]}" == failed ]]; then
         echo "                 see targets/${name}/README.md; if CT ${id} exists, resume on the Proxmox host with:"
         local rag_setting=""
         if [[ "$name" != honcho && "$name" != rag-mcp && "$name" != memora && "$name" != mem0 && "$name" != agentic-memora ]]; then

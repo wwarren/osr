@@ -114,7 +114,7 @@ bash targets/agentic-memora/connect-agent.sh --disconnect   # pick which to disc
 It admits the agent's address, issues its key, adds the `osr_agentic_memora` MCP
 server (`osr-agentic-memora` in OpenClaw) to its configuration and checks the
 connection from inside the agent CT. The provisioners of Hermes, OpenClaw,
-OpenCode, Pithagoras and DeepSeek Harness do the same when given `AGENTIC_MEMORA_CT_ID`.
+OpenCode, Pithagoras, Vibe and DeepSeek Harness do the same when given `AGENTIC_MEMORA_CT_ID`.
 Disconnecting revokes the key and keeps the memories.
 
 ## Tools and REST API

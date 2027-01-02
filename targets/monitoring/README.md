@@ -269,7 +269,7 @@ install. It proves the path Grafana uses.
     IPSet).
   - Reconfiguring an existing CT also requires `firewall=1` on its `net0`.
   - Prometheus, the exporters and ntfy's metrics listen on loopback only.
-- **Probe rules in other CTs.** Hermes, OpenClaw, OpenCode, Pithagoras, Honcho, MQTT and
+- **Probe rules in other CTs.** Hermes, OpenClaw, OpenCode, Pithagoras, Vibe, Honcho, MQTT and
   others drop inbound traffic by default. With
   `MONITORING_PROBE_FIREWALL=true`, the provisioner adds one rule per probed
   port to each such CT's firewall:

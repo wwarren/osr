@@ -13,7 +13,7 @@ The router gives clients one OpenAI-compatible endpoint for 1–20 configured
 model hosts. It inventories their models and picks a host per request by size,
 capabilities and a load-spreading score. The router CT also runs Open WebUI,
 a LiteLLM fallback, health monitoring, and local Prometheus and Grafana. Optional `targets/` LXCs provide model
-servers, Gitea, Mattermost, Honcho memory, the Hermes, OpenClaw, OpenCode, Pithagoras and DeepSeek
+servers, Gitea, Mattermost, Honcho memory, the Hermes, OpenClaw, OpenCode, Pithagoras, Vibe and DeepSeek
 Harness agent frameworks, Open Terminal and ComfyUI. Standalone MQTT and hcom tool
 targets coordinate the agent CTs, with optional Mattermost handoffs (§17.7), and a
 standalone monitoring target watches all of them (§17.10).
@@ -56,6 +56,7 @@ flowchart LR
     deepseek["DeepSeek Harness LXC<br/>Web UI :3080, chat endpoint :3081"]
     opencode["OpenCode LXC<br/>web UI and API :4096, chat endpoint :4097"]
     pithagoras["Pithagoras LXC<br/>portal :4100, chat endpoint :4101"]
+    vibe["Vibe LXC<br/>terminal agent, chat endpoint :4111"]
     honcho["Honcho LXC<br/>gateway :8000 API, :3000 MCP; a memory per user"]
     comfy["ComfyUI LXC<br/>:8188"]
     gitea["Gitea"]
@@ -74,6 +75,7 @@ flowchart LR
     webui -->|"OpenAI API (openclaw)"| openclaw
     webui -->|"OpenAI API (opencode)"| opencode
     webui -->|"OpenAI API (pithagoras)"| pithagoras
+    webui -->|"OpenAI API (vibe)"| vibe
     webui -->|"OpenAI API (deepseek-harness)"| deepseek
     webui -->|"image generation (OpenAI images API)"| router
     router -->|"Klein workflow"| comfy
@@ -92,6 +94,9 @@ flowchart LR
     pithagoras -.->|inventory and ranking :8000| router
     pithagoras -->|direct inference| pool
     pithagoras -.->|"MCP memory (optional)"| honcho
+    vibe -.->|inventory and ranking :8000| router
+    vibe -->|direct inference| pool
+    vibe -.->|"MCP memory (optional)"| honcho
     hermes -.->|"memory plugin (optional)"| honcho
     openclaw -.->|"memory plugin (optional)"| honcho
     webui -.->|"MCP tools (optional)"| honcho
@@ -106,6 +111,7 @@ flowchart LR
     deepseek <-->|hcom relay| mqtt
     opencode <-->|hcom relay| mqtt
     pithagoras <-->|hcom relay| mqtt
+    vibe <-->|hcom relay| mqtt
     observer <-->|hcom relay| mqtt
     observer -->|handoff webhook: agent-handoffs| mm
     gitea -.->|clone at provisioning| ct
@@ -122,6 +128,7 @@ flowchart LR
 | DeepSeek Harness Web UI (`:3080`), chat endpoint (`:3081`) | Optional | Its agent UI, and `deepseek-harness` in Open WebUI, are unavailable |
 | OpenCode server (`:4096`), chat endpoint (`:4097`) | Optional | Its web UI and API, and `opencode` in Open WebUI, are unavailable |
 | Pithagoras portal (`:4100`), chat endpoint (`:4101`) | Optional | Its portal, and `pithagoras` in Open WebUI, are unavailable |
+| Vibe chat endpoint (`:4111`) | Optional | `vibe` unavailable in Open WebUI; the `vibe` command in its CT still works |
 | Honcho (`:8000`, `:3000`) | Optional | Agent memory and Open WebUI MCP tools unavailable; chat unaffected |
 | ComfyUI (`:8188`) | Optional | The image alias fails forward to a Colibri image model, else 503; chat unaffected |
 | Cloud provider APIs (HTTPS) | Optional | Only explicitly chosen cloud models fail |
@@ -603,7 +610,7 @@ Addresses are never chosen automatically.
 Selected model targets become the first server entries and are provisioned
 after the router starts; Strata-style keys are passed on stdin to
 `set-<kind>-token`, followed by one `apply`. Honcho is provisioned before the
-agents; companions that register with Open WebUI (OpenCode, Pithagoras and DeepSeek
+agents; companions that register with Open WebUI (OpenCode, Pithagoras, Vibe and DeepSeek
 Harness included, for their chat endpoints) wait for its admin API key; without
 one DeepSeek Harness is installed without its endpoint. Each target uses its own CT settings; a target
 failure leaves the router running with a retry summary.
@@ -611,7 +618,7 @@ failure leaves the router running with a retry summary.
 
 MQTT and hcom are standalone follow-ups: `tools/install-mqtt.sh` provisions the
 broker, then `tools/install-hcom.sh` attaches each existing agent CT
-(`HCOM_TARGET` = `hermes`, `openclaw`, `deepseek-harness`, `opencode`, `pithagoras` or `observer`;
+(`HCOM_TARGET` = `hermes`, `openclaw`, `deepseek-harness`, `opencode`, `pithagoras`, `vibe` or `observer`;
 creates no CT). The observer can share the broker CT and needs a configured
 Mattermost CT. All offer a dry run; the broker bundle moves through private
 `pct` files; reruns keep credentials, repair drift and restore managed files on
@@ -648,6 +655,7 @@ service account before its venv is built.
 | 3080 / 3081 | DeepSeek Harness Web UI / chat endpoint | CT IPv4 address / CT IPv4 address when Open WebUI is on | Browser UI, inbound limited by `DSH_ACCESS_CIDR`; Open WebUI (bearer key) → chat endpoint → Harness's ACP server on a local socket, inbound from the router only |
 | 4096 / 4097 / 8765 | OpenCode server (web UI, API) / chat endpoint / dispatcher | `0.0.0.0` (loopback with `OPENCODE_WEB=false`) / `0.0.0.0` when Open WebUI is on / `127.0.0.1` | Browsers (Basic auth) → OpenCode, inbound limited by `OPENCODE_ACCESS_CIDR`; Open WebUI (bearer key) → chat endpoint → OpenCode on loopback, inbound from the router only; dispatcher as for Hermes |
 | 4100 / 4101 / 8765 | Pithagoras portal / chat endpoint / dispatcher | `0.0.0.0` / `0.0.0.0` when Open WebUI is on / `127.0.0.1` | Browsers (password) → portal, inbound limited by `PITHAGORAS_ACCESS_CIDR`; Open WebUI (bearer key) → chat endpoint → portal on loopback, inbound from the router only; dispatcher as for Hermes |
+| 4111 / 8765 | Vibe chat endpoint / dispatcher | `0.0.0.0` when Open WebUI is on / `127.0.0.1` | Open WebUI (bearer key) → chat endpoint → Vibe's ACP server on a local socket, inbound from the router only; dispatcher as for Hermes. Vibe has no web UI |
 | 8000 / 3000 / 8010, 3010 / 8765, 8766 | Honcho gateway (API / MCP) / Honcho API, MCP / proxy, embeddings | In its CT / in its CT / `127.0.0.1` / `127.0.0.1` | Open WebUI and selected agents → gateway (own keys; a workspace per Open WebUI user) → Honcho; source-restricted firewall |
 | 8090 / 8091 / 8092, 8766, 5432 | RAG REST API / MCP gateway / MCP server, embeddings, PostgreSQL | In its CT / in its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys) → gateway → MCP server; administrators (`RAG_ADMIN_CIDRS`) and agents with an upload key → API; source-restricted firewall. The url connector reads public hosts only |
 | 8095 / 8765, 8766 | Memora service (MCP, REST) / chat proxy, embeddings | In its CT / `127.0.0.1` | Open WebUI and admitted agents (own keys; a memory per Open WebUI user) → Memora; its proxy → router inventory and model servers; source-restricted firewall |
@@ -669,17 +677,17 @@ provisioner); Hermes, OpenClaw and ComfyUI admit only the router's address (Comf
 OpenClaw's Control UI anyone); Honcho admits the router and selected agents, as do Memora, Mem0 and Agentic Memora; RAG
 the same, and administrators to its API;
 DeepSeek Harness `DSH_ACCESS_CIDR`, OpenCode `OPENCODE_ACCESS_CIDR` and Pithagoras `PITHAGORAS_ACCESS_CIDR` (and
-each the router to its chat endpoint); FreeLLMAPI the router and
+each the router to its chat endpoint); Vibe only the router, to its chat endpoint; FreeLLMAPI the router and
 `FREELLMAPI_ACCESS_CIDR` to its one port; model
-targets leave rules to the operator. Hermes, OpenClaw, OpenCode and Pithagoras also restrict egress by default to the router API, the
+targets leave rules to the operator. Hermes, OpenClaw, OpenCode, Pithagoras and Vibe also restrict egress by default to the router API, the
 registered model servers, Honcho and Open Terminal when set, DNS and internet
-HTTP(S) (§17.1, §17.4, §17.8, §17.15). Honcho, Memora, Mem0, Agentic Memora and
+HTTP(S) (§17.1, §17.4, §17.8, §17.15, §17.16). Honcho, Memora, Mem0, Agentic Memora and
 DeepSeek Harness keep one tagged rule each in the router CT's firewall file so
 they can reach its API. hcom adds owned outbound rules to the broker (and, for
 an observer, Mattermost) before an agent's private-address drops. The MQTT
 target installs its own inbound allowlist, effective only with the host or
 datacenter firewall enabled. Provisioners that rewrite an existing firewall
-file (Hermes, OpenClaw, OpenCode, Pithagoras, Honcho, RAG, Memora, Mem0, Agentic Memora, DeepSeek Harness, hcom, MQTT, and the agents'
+file (Hermes, OpenClaw, OpenCode, Pithagoras, Vibe, Honcho, RAG, Memora, Mem0, Agentic Memora, DeepSeek Harness, hcom, MQTT, and the agents'
 rule in the Open Terminal CT's file) go through
 `targets/pve-firewall-swap.pl`, under the CT's lock and only if the file is
 unchanged. No agent coordination API is added to the router.
@@ -705,7 +713,7 @@ unchanged. No agent coordination API is added to the router.
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | `secrets.env` | `set-cloud-key`; never forwarded to clients |
 | Codex/Claude Code logins, gateway virtual keys | Not kept by OSR | Sent per request and passed through to the subscription gateway |
 | Target API keys | `/etc/<target>-target/api-key` (0600) in each target CT; also Xolotl's `/etc/xolotl/xolotl-ds41.json`, Avalon's `/etc/avalon/api-key`, Kindi's `/etc/kindi/kindi.conf` (0640, service group) and Colibri's `/etc/colibri-target/secrets.env` (0600, read by systemd as `COLI_API_KEY`) | Generated in the CT; never in a unit, log or the router's process list |
-| Open Terminal client keys | Open WebUI's: `/etc/open-terminal/api-key` (0600) and the Open WebUI connection; each agent's: its CT (`~hermes/.hermes/.env`, `~openclaw/.openclaw/.env`, `/etc/deepseek-harness/` and service env, `/etc/opencode-target/opencode.env`, `/etc/pithagoras-target/pithagoras.env`); the terminal keeps only SHA-256 hashes (`clients.json`, 0640 root:ot-gateway) | Open WebUI's generated by the terminal provisioner; agents' issued by `open-terminal-clients` and kept while valid |
+| Open Terminal client keys | Open WebUI's: `/etc/open-terminal/api-key` (0600) and the Open WebUI connection; each agent's: its CT (`~hermes/.hermes/.env`, `~openclaw/.openclaw/.env`, `/etc/deepseek-harness/` and service env, `/etc/opencode-target/opencode.env`, `/etc/pithagoras-target/pithagoras.env`, `~vibe/.vibe/.env`); the terminal keeps only SHA-256 hashes (`clients.json`, 0640 root:ot-gateway) | Open WebUI's generated by the terminal provisioner; agents' issued by `open-terminal-clients` and kept while valid |
 | Open Terminal workspace keys | `/etc/open-terminal/ws/<id>.env` (0600 root) | One per workspace, generated by the spawner; reaches only that workspace |
 | Hermes API server key | `/etc/hermes-target/api-key` (0600), `~hermes/.hermes/.env` (0600); Open WebUI connection | Generated in the Hermes CT |
 | Router and backend keys in the Hermes CT | `~hermes/.hermes/.env` (router key); `/etc/hermes-target/backend-keys` (0640) | Pushed as 0600 files; `--reconfigure` after rotation |
@@ -725,6 +733,8 @@ unchanged. No agent coordination API is added to the router.
 | Pithagoras portal password | `/etc/pithagoras-target/password` (0600), `/etc/pithagoras-target/api.env` (root-only, read by systemd); the portal keeps a hash | Portal login; not in the agent's environment |
 | Router and backend keys in the Pithagoras CT | `/etc/pithagoras-target/router.env`, `backend-keys` (0640 root:pithagoras-direct) | Readable only by the dispatcher's account |
 | Pithagoras chat endpoint key | `/etc/pithagoras-target/api-key` (0600), `api.env`; Open WebUI connection | Generated once in the CT; the endpoint runs as `pithagoras-api` |
+| Router and backend keys in the Vibe CT | `/etc/vibe-target/router.env`, `backend-keys` (0640 root:vibe-direct) | Readable only by the dispatcher's account |
+| Vibe chat endpoint key | `/etc/vibe-target/api-key` (0600), `api.env` (root-only, read by systemd); Open WebUI connection | Generated once in the CT and kept while the endpoint is off; the endpoint runs as `vibe-api` |
 | Hugging Face token (ComfyUI `klein-9b`) | Not kept: installer memory, a 0600 stage file and, during the guest step only, `/root/comfyui-target-deploy/hf-token` (0600) | Never in argv or the CT's environment; removed also on failure |
 | MQTT password and hcom relay key/group | `/etc/mqtt-target/relay.json` (0600 root); each CT's `/var/lib/osr-hcom/.osr-hcom/config.toml` (0600 `osr-hcom`; `hermes` in native mode) | Per-group topic ACL; private `pct` transfer; never committed |
 | Monitoring: Proxmox API token, router key, sensor token, ntfy and Grafana logins | `/etc/monitoring-target/pve.yml` (0600 root, `LoadCredential`), `/etc/monitoring-target/prometheus/` (0640 root:prometheus), `/etc/monitoring-target/secrets/` (0600), Grafana's contact point (0640 root:grafana) | Token `osr-monitoring@pve!prometheus` is `PVEAuditor` only, with privilege separation; ntfy denies anonymous access and Grafana's token may only publish to the alert topic |
@@ -749,6 +759,7 @@ unchanged. No agent coordination API is added to the router.
 | OpenCode's web UI is one shared account; its tools can read the server password, Open Terminal and Honcho keys | `OPENCODE_ACCESS_CIDR` narrow, plain HTTP only on a trusted LAN or VPN; router and backend keys are out of the agent's reach |
 | Open WebUI chats with `opencode` run tools unattended (permission requests allowed once) in the shared workspace | Keep `opencode` admin-only or one group; `OPENCODE_API_PERMISSIONS=reject`; the endpoint admits only the router and its bearer key |
 | Pithagoras runs commands without asking, for everyone who can sign in to its portal or chat with `pithagoras` in Open WebUI; its tools can read its memory and Open Terminal keys | `PITHAGORAS_ACCESS_CIDR` narrow, plain HTTP only on a trusted LAN or VPN, `pithagoras` admin-only or one group; router and backend keys are out of the agent's reach, and the unit confines writes to its home |
+| Open WebUI chats with `vibe` run tools unattended (permission requests allowed once) in the shared workspace; its tools can read its memory and Open Terminal keys | Keep `vibe` admin-only or one group; `VIBE_API_PERMISSIONS=reject`; router and backend keys are out of the agent's reach, and the unit confines writes to its home |
 | Open WebUI's one RAG key can assert any user's ID | The key stays server-side in Open WebUI; `RAG_WEBUI_ACCESS=keep` limits the tools to admins and those granted; grant the group `openwebui-users` only collections every user may read (§17.11) |
 | The "Save to my documents" button runs inside Open WebUI and reads its stored chats and files | Admin-managed code from this repository; sends only the clicking user's own files, to their own collection, and only when they pass the tools' access grants. No per-user size quota |
 | A model in an Open WebUI chat can save text to its user's RAG collection | It only adds, only there: no replace, delete or other collection; the tool's description limits it to what the user asks (§17.11) |
@@ -1077,7 +1088,7 @@ its servers serve (`served_context_length`; a server that reports none counts
 as 65536, or the model's limit if smaller, or as the pinned number). With
 `HERMES_CONTEXT_LENGTH=auto` Hermes pins no window and takes it from there, so
 it follows, for example, an LM Studio model loaded with 262144 tokens. The
-other agents (OpenClaw, OpenCode, Pithagoras, Honcho, DeepSeek Harness) take the same `auto`
+other agents (OpenClaw, OpenCode, Pithagoras, Vibe, Honcho, DeepSeek Harness) take the same `auto`
 setting, applied each time they are configured. Backend and router keys are pushed as private files;
 `--reconfigure` refreshes them. By default inbound API access is limited to the
 router and egress to the router, registered model hosts, DNS and public
@@ -1146,7 +1157,7 @@ connection sends `X-User-Id: {{USER_ID}}`, Open WebUI fills it in, and the
 gateway forwards with a Honcho JWT for `openwebui-u-<hash of client and user>`
 alone, so Honcho itself refuses every other workspace (it also binds an MCP
 session to its key, and tool calls' `workspace_id` is pinned). Hermes, OpenClaw,
-DeepSeek Harness, OpenCode and Pithagoras each get their own key (`<agent>-<CT>`, issued by their
+DeepSeek Harness, OpenCode, Pithagoras and Vibe each get their own key (`<agent>-<CT>`, issued by their
 provisioners via `targets/honcho/client-lib.sh`) pinned to a workspace of its
 own named after the client, as with Open Terminal; the guest learns it from
 the gateway's `/osr/v1/whoami` (`osr`, or `HONCHO_WORKSPACE`, for a Honcho
@@ -1229,17 +1240,17 @@ keeps its own database and event IDs.
 
 `osr-bus` sends short JSON envelopes with hcom's `send --from ... --go --intent
 request -- ...`, addressing stable OSR target names (`hermes`, `openclaw`,
-`deepseek-harness`, `opencode`, `pithagoras`, `all`) without native hcom identities. `inbox` filters
+`deepseek-harness`, `opencode`, `pithagoras`, `vibe`, `all`) without native hcom identities. `inbox` filters
 recent envelopes for this target and shows native messages; `follow` streams
 new events from a local `--after-id` cursor. The 2,000-character limit and
 recent-event inbox suit handoffs, not transcript archival or durable task
 acknowledgements.
 
-**Framework integration.** Hermes, OpenClaw, DeepSeek Harness, OpenCode and Pithagoras poll
+**Framework integration.** Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras and Vibe poll
 `osr-bus inbox` through their terminal tools, as managed instruction blocks tell
 them (Hermes reads `/home/hermes/AGENTS.md`, its working directory's; OpenCode
-its global `~/.config/opencode/AGENTS.md`, Pithagoras pi's `~/.pi/agent/AGENTS.md`). hcom 0.7.31 has no native hooks or
-wakeups for OpenClaw, DeepSeek, OpenCode and Pithagoras. Hermes's native plugin
+its global `~/.config/opencode/AGENTS.md`, Pithagoras pi's `~/.pi/agent/AGENTS.md`, Vibe `~/.vibe/AGENTS.md`). hcom 0.7.31 has no native hooks or
+wakeups for OpenClaw, DeepSeek, OpenCode, Pithagoras and Vibe. Hermes's native plugin
 is opt-in (`HCOM_HERMES_NATIVE=true`): the relay then runs as `hermes`, which
 holds the key, and `/hcom start hermes` works only in messaging-platform chats
 (the plugin treats Open WebUI's API-server sessions as not a chat). Tool use
@@ -1515,6 +1526,31 @@ Confirmations its prompt-injection guard asks for are answered with
 `PITHAGORAS_API_PERMISSIONS` (reject by default). Honcho, Open Terminal and the
 memory targets are MCP servers in `~/.pi/agent/mcp.json`, whose keys pi
 substitutes from the portal's environment.
+
+### 17.16 Mistral Vibe (`targets/vibe/`)
+
+[Mistral Vibe](targets/vibe/README.md) (`mistral-vibe` on PyPI, pinned to
+3.2.10) is a coding agent for the terminal, without a web UI. `uv` installs each
+release in an environment of its own under `/opt/vibe/releases/`, wheels only and,
+for the pinned release, every file by the SHA-256 in `requirements.lock`;
+`/opt/vibe/current` names the running one and the one before it is kept. A failed
+run puts back the release, the configuration and the units.
+
+It runs the Hermes dispatcher as a separate account (`vibe-direct`), with one
+Vibe provider per dispatcher endpoint (`osr`, and one per model server). The
+target writes `~/.vibe/config.d/osr.toml` and leaves the user's own
+`config.toml`, which wins over it, alone. Honcho, Open Terminal and the memory
+targets are MCP servers in that directory, whose keys Vibe reads from
+`~/.vibe/.env`.
+
+Vibe has no OpenAI-compatible endpoint; `openai-proxy.py` (`vibe-api.service`,
+4111) maps chat requests to sessions of its ACP server (Agent Client Protocol),
+keyed by a hash of the conversation as for OpenCode (§17.8). The proxy's account
+cannot start a program as the agent, so systemd does: each connection to
+`vibe-acp.socket` runs one `vibe-acp@.service` as `vibe`, inside the sandbox that
+confines its writes to its home. Vibe edits files in its workspace unasked and asks
+before it runs a command; the endpoint answers with `VIBE_API_PERMISSIONS` (allow by
+default; with `reject` it also has Vibe ask about edits, and refuses them).
 
 ## 18. Verification and CI
 

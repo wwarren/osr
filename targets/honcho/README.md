@@ -394,9 +394,10 @@ tool server in Open WebUI (enabled for all users unless
 `HONCHO_WEBUI_ACCESS=keep`; it does not make every conversation a memory
 session). Selected Hermes, OpenClaw and OpenCode get
 their native Honcho integrations
-([OpenCode's plugin](../opencode/README.md#honcho-memory)) and DeepSeek Harness
-and Pithagoras an MCP connection ([DeepSeek Harness](../deepseek-harness/README.md#honcho-memory),
-[Pithagoras](../pithagoras/README.md#memory-and-tools)), each with its own key
+([OpenCode's plugin](../opencode/README.md#honcho-memory)) and DeepSeek Harness,
+Pithagoras and Vibe an MCP connection ([DeepSeek Harness](../deepseek-harness/README.md#honcho-memory),
+[Pithagoras](../pithagoras/README.md#memory-and-tools),
+[Vibe](../vibe/README.md#memory-and-tools)), each with its own key
 and workspace (its memory of the `user` peer); every Open WebUI user gets a
 workspace of their own.
 
@@ -465,7 +466,7 @@ and is upgraded on the first reconfigure after it moves. Agent firewall
 allowances are kept unless `HONCHO_CLIENT_IPS` is set, which replaces the list
 (include every agent). `HONCHO_CLIENT_IPS=auto` instead adds every agent CT
 found in the cluster (tagged `hermes`, `openclaw`, `deepseek-harness`,
-`opencode` or `pithagoras`), and a `--reconfigure` at a terminal offers the new ones.
+`opencode`, `pithagoras` or `vibe`), and a `--reconfigure` at a terminal offers the new ones.
 
 **Connect an agent.** On any Proxmox node, as root, from a full checkout:
 

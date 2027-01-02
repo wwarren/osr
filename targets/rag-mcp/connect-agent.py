@@ -29,6 +29,7 @@ INSTRUCTIONS = {"hermes": "/home/hermes/AGENTS.md",
                 "openclaw": "/home/openclaw/.openclaw/workspace/AGENTS.md",
                 "opencode": "/home/opencode/.config/opencode/AGENTS.md",
                 "pithagoras": "/home/pithagoras/.pi/agent/AGENTS.md",
+                "vibe": "/home/vibe/.vibe/AGENTS.md",
                 "deepseek-harness": "/var/lib/deepseek-harness/home/AGENTS.md"}
 START, END = "<!-- osr-rag-upload:start -->", "<!-- osr-rag-upload:end -->"
 
@@ -80,6 +81,39 @@ def pithagoras_config(config, url):
     config.setdefault("mcpServers", {})["osr-rag"] = {"url": url + "/mcp", "timeout": 120,
                                                  "headers": {"Authorization": "Bearer ${OSR_RAG_KEY}"}}
     return config
+
+
+VIBE_SERVER = pathlib.Path("/home/vibe/.vibe/config.d/osr-rag.toml")
+
+
+def vibe_server(url):
+    """Vibe's entry for the RAG MCP server at URL, a file of its own in config.d;
+    Vibe reads the key from ~/.vibe/.env. None removes it."""
+    if url is None:
+        VIBE_SERVER.unlink(missing_ok=True)
+    else:
+        content = f"""# Written by Open Smart Router (targets/rag-mcp/connect-agent.sh).
+[[mcp_servers]]
+name = "osr-rag"
+transport = "streamable-http"
+url = {json.dumps(url + "/mcp")}
+tool_timeout_sec = 120
+auth = {{ type = "static", api_key_env = "OSR_RAG_KEY" }}
+"""
+        # The agent owns this directory: a new file, never one written through a link.
+        owner = VIBE_SERVER.parent.stat()
+        fd, temp = tempfile.mkstemp(prefix="osr-", dir=VIBE_SERVER.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(content)
+                if hasattr(os, "fchown"):
+                    os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+            os.replace(temp, VIBE_SERVER)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
+    # Its chat endpoint starts Vibe again, with the new configuration, when needed.
+    subprocess.run(["systemctl", "stop", "vibe-acp@*.service"], check=True)
 
 
 def deepseek_overlay(content, url):
@@ -275,7 +309,7 @@ def remove(kind):
     remove_upload(kind)
     env_files = {"hermes": "/home/hermes/.hermes/.env", "openclaw": "/home/openclaw/.openclaw/.env",
                  "opencode": "/etc/opencode-target/opencode.env", "deepseek-harness": "/etc/deepseek-harness/service.env",
-                 "pithagoras": "/etc/pithagoras-target/pithagoras.env"}
+                 "pithagoras": "/etc/pithagoras-target/pithagoras.env", "vibe": "/home/vibe/.vibe/.env"}
     env = env_files[kind]
     if os.path.exists(env):
         environment(env, None)
@@ -300,6 +334,9 @@ def remove(kind):
             config.get("mcpServers", {}).pop("osr-rag", None)
             replace(path, json.dumps(config, indent=2) + "\n")
         unit = "pithagoras.service"
+    elif kind == "vibe":
+        vibe_server(None)
+        return
     else:
         path = pathlib.Path("/etc/deepseek-harness/osr.patch.yml")
         if path.exists():
@@ -366,6 +403,10 @@ def configure(kind, url, key):
         config = json.loads(path.read_text(encoding="utf-8"))
         replace(path, json.dumps(pithagoras_config(config, url), indent=2) + "\n")
         unit = "pithagoras.service"
+    elif kind == "vibe":
+        environment("/home/vibe/.vibe/.env", key)
+        vibe_server(url)
+        return
     else:
         raise ValueError("unknown agent kind")
     subprocess.run(["systemctl", "try-restart", unit], check=True)

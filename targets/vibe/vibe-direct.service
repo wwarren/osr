@@ -1,0 +1,36 @@
+[Unit]
+Description=Vibe direct model dispatch (router inventory, model servers called directly)
+Documentation=https://github.com/mistralai/mistral-vibe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A separate account from the agent: the router and backend keys it reads
+# (root:vibe-direct, 0640) are not readable by Vibe's tools.
+User=vibe-direct
+Group=vibe-direct
+# The Hermes target's dispatcher, run with this target's files.
+Environment=DIRECT_ETC=/etc/vibe-target
+Environment=DIRECT_SECRETS_FILE=/etc/vibe-target/router.env
+Environment=DIRECT_CONTEXT_SETTING=VIBE_CONTEXT_LENGTH
+# VIBE_CONTEXT_LENGTH=auto: the least context a model must serve to be used.
+Environment=DIRECT_AUTO_MIN_CONTEXT=32768
+EnvironmentFile=-/etc/vibe-target/settings
+ExecStart=/usr/bin/python3 /usr/local/lib/vibe-direct.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

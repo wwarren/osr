@@ -107,6 +107,8 @@ add_suite opencode-integration      python "${ROOT}/targets/opencode/test-integr
 add_suite opencode-openai-proxy     python "${ROOT}/targets/opencode/test-openai-proxy.py"     python3
 add_suite pithagoras-integration    python "${ROOT}/targets/pithagoras/test-integration.py"    python3
 add_suite pithagoras-openai-proxy   python "${ROOT}/targets/pithagoras/test-openai-proxy.py"   python3
+add_suite vibe-integration          python "${ROOT}/targets/vibe/test-integration.py"          python3
+add_suite vibe-openai-proxy         python "${ROOT}/targets/vibe/test-openai-proxy.py"         python3
 add_suite deepseek-harness-integration  python "${ROOT}/targets/deepseek-harness/test-integration.py"  python3
 add_suite deepseek-harness-openai-proxy python "${ROOT}/targets/deepseek-harness/test-openai-proxy.py" python3
 add_suite comfyui-integration       python "${ROOT}/targets/comfyui/test-integration.py"       python3

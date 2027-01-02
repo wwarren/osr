@@ -42,6 +42,7 @@ Agent harnesses use OSR models and run in separate CTs:
 | [OpenClaw](targets/openclaw/README.md) | Open WebUI agent `openclaw` and Control UI on :18789; same dispatcher. Reconfigure after key rotation or host changes |
 | [DeepSeek Harness](targets/deepseek-harness/README.md) | Agent Web UI on :3080 using OSR as provider, also offered in Open WebUI as `deepseek-harness` through an OpenAI-compatible chat endpoint (:3081) over Harness's ACP server; installed without Open WebUI when no admin key is given |
 | [Pithagoras](targets/pithagoras/README.md) | The pi coding agent in its own web portal on :4100 (password-protected), also offered in Open WebUI as `pithagoras` through an OpenAI-compatible chat endpoint (:4101); built from source at a pinned release. Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
+| [Mistral Vibe](targets/vibe/README.md) | Mistral's coding agent for the terminal (`pct exec <CT> -- vibe`; no web UI), also offered in Open WebUI as `vibe` through an OpenAI-compatible chat endpoint (:4111); installed from PyPI at a pinned release. Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
 | [OpenCode](targets/opencode/README.md) | Coding agent with its own web UI on :4096 (password-protected), also offered in Open WebUI as `opencode` through an OpenAI-compatible chat endpoint (:4097); Hermes's dispatcher, needs tools and 32K context. Reconfigure after key rotation or host changes |
 
 ## Accessories
@@ -78,7 +79,7 @@ alongside the router; the last tag is the target's directory name under
 |---|---|
 | Router | `ai`, `ai-tools`, `osr-router`, `openwebui` |
 | Ollama, llama.cpp, AirLLM, Strata, strata-avx, PolyStrata, Basalt, Basalt-Ada, Maya, Xolotl, Avalon, Kindi, Colibri, Magnitude, TrashCanAI, ComfyUI, FreeLLMAPI | `ai`, `ai-model`, `osr-target`, `<target>` |
-| Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Memora, Mem0, Agentic Memora (`agentic-memora`), Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
+| Gitea, Mattermost, Honcho, RAG (`rag-mcp`), Memora, Mem0, Agentic Memora (`agentic-memora`), Open Terminal, Hermes, OpenClaw, DeepSeek Harness, OpenCode, Pithagoras, Vibe, MQTT, Monitoring | `ai`, `ai-tools`, `osr-target`, `<target>` |
 
 `tools/upgrade-all.sh` finds CTs only by these tags (`osr-router`, and
 `osr-target` plus the target's name), so every provisioner makes sure they are
@@ -89,7 +90,7 @@ there:
   `community-script`. Because the script's menus can change or drop the tags it
   was given, the provisioner adds any that are missing once the script is done.
 - `--reconfigure` (Gitea, Mattermost, Honcho, RAG, Memora, Mem0, Agentic Memora, Hermes, OpenClaw, DeepSeek Harness,
-  OpenCode, Pithagoras, MQTT, Monitoring, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
+  OpenCode, Pithagoras, Vibe, MQTT, Monitoring, llama.cpp) adds any missing tags to the existing CT, so a CT made by hand or by an
   older version becomes visible to the upgrade.
 
 Missing tags are added and the CT's other tags are kept (`pve_ensure_tags` in
@@ -159,7 +160,7 @@ Create Hermes CT 282? [Y/n]:
   Optional settings accept `none`.
 - **Agent addresses come from the cluster.** The RAG, Memora, Mem0, Agentic Memora, Honcho and MQTT
   provisioners read every node's CT configurations for CTs tagged `hermes`,
-  `openclaw`, `deepseek-harness`, `opencode` or `pithagoras` (a DHCP address is asked of the
+  `openclaw`, `deepseek-harness`, `opencode`, `pithagoras` or `vibe` (a DHCP address is asked of the
   running CT's node). A person is shown each one; RAG, Memora, Mem0, Agentic Memora and Honcho offer their
   addresses, and on `--reconfigure` add the new ones to the current list, so
   Enter admits them. Unattended runs and upgrades admit none by themselves:

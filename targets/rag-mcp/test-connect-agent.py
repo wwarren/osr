@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -35,6 +36,23 @@ class Connector(unittest.TestCase):
         self.assertEqual(updated["note"], 1)
         self.assertEqual(updated["mcpServers"]["osr-rag"]["url"], "http://192.0.2.70:9/mcp")
         self.assertEqual(updated["mcpServers"]["osr-rag"]["headers"]["Authorization"], "Bearer ${OSR_RAG_KEY}")
+
+    def test_vibe_gets_a_file_of_its_own_without_the_key(self):
+        with tempfile.TemporaryDirectory() as folder:
+            server = pathlib.Path(folder, "osr-rag.toml")
+            with mock.patch.object(module, "VIBE_SERVER", server), mock.patch.object(module.subprocess, "run") as run:
+                module.vibe_server("http://192.0.2.70:9")
+                entry = tomllib.loads(server.read_text())["mcp_servers"][0]
+                self.assertEqual((entry["name"], entry["url"]), ("osr-rag", "http://192.0.2.70:9/mcp"))
+                self.assertEqual(entry["auth"], {"type": "static", "api_key_env": "OSR_RAG_KEY"})
+                if os.name != "nt":
+                    self.assertEqual(server.stat().st_mode & 0o777, 0o600)
+                module.vibe_server("http://192.0.2.71:9")
+                self.assertIn("192.0.2.71", server.read_text())
+                module.vibe_server(None)
+                self.assertFalse(server.exists())
+                module.vibe_server(None)
+                self.assertEqual(run.call_args.args[0], ["systemctl", "stop", "vibe-acp@*.service"])
 
     def test_opencode_preserves_other_mcp_servers(self):
         config = {"mcp": {"servers": {"open-terminal": {"url": "old"}}}, "model": "osr/test"}
@@ -131,7 +149,7 @@ class Connector(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(folder)), ["workspace"])
 
     def test_every_agent_has_an_instructions_file(self):
-        self.assertEqual(set(module.INSTRUCTIONS), {"hermes", "openclaw", "opencode", "pithagoras", "deepseek-harness"})
+        self.assertEqual(set(module.INSTRUCTIONS), {"hermes", "openclaw", "opencode", "pithagoras", "vibe", "deepseek-harness"})
 
     def test_the_guide_leaves_other_instructions_alone(self):
         block = module.guide(["shared"])

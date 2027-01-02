@@ -3,7 +3,7 @@
 [MQTT](targets/mqtt/README.md) provides an authenticated Mosquitto broker in its
 own CPU-only Debian LXC (1 core, 512 MB, 4 GB). [hcom](targets/hcom/README.md)
 installs the checksum-pinned 0.7.31 CLI into existing Hermes, OpenClaw,
-DeepSeek Harness, OpenCode and Pithagoras CTs; each keeps its own SQLite state and MQTT relays encrypted
+DeepSeek Harness, OpenCode, Pithagoras and Vibe CTs; each keeps its own SQLite state and MQTT relays encrypted
 events between them. Neither joins the model pool or needs an Open WebUI token.
 Install the agents first, then the broker, then hcom in each agent; the
 optional Mattermost observer also needs a configured Mattermost CT. From a full
@@ -39,6 +39,7 @@ certificate.
 | DeepSeek Harness | Managed `AGENTS.md` block, same `osr-bus`; polling depends on the model |
 | OpenCode | Managed block in its global `~/.config/opencode/AGENTS.md`, same `osr-bus` through its shell tool |
 | Pithagoras | Managed block in pi's global `~/.pi/agent/AGENTS.md`, same `osr-bus` through its shell tool |
+| Vibe | Managed block in its global `~/.vibe/AGENTS.md`, same `osr-bus` through its shell tool |
 | Mattermost | One observer posts short handoffs to a dedicated `agent-handoffs` webhook, separate from health alerts |
 
 ```bash
