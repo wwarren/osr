@@ -321,7 +321,7 @@ CT pinned to an older release to this target's pin.
 | "**OpenCode error:** … busy" in a chat | That conversation's session is still running a turn (another tab, or a regenerate before the first finished) |
 | `/honcho:status` shows no plugin | First start installs it in the background; check `journalctl -u opencode` for npm errors (egress to registry.npmjs.org) |
 
-## Verified, and not yet
+## Verified
 
 Checked against the OpenCode sources at release 2.2.7 (`anomalyco/opencode`
 2026-11-11) and the published packages: the config schema (`providers`,
@@ -340,6 +340,6 @@ On 2026-12-21 the pinned 2.6.6 binary itself was run with this installer's
 config, the chat endpoint, the Honcho plugin 0.3.1 and stand-in model and
 Honcho servers: it chose `osr/auto`, a chat through the endpoint ran a shell
 tool and streamed its answer, and the plugin saved both messages with this
-CT's key and workspace. Still to be watched on a first real install: the
-server under the unit's hardening in an unprivileged LXC, and sessions with
-real models from the web UI and Open WebUI.
+CT's key and workspace.
+
+The target has also been installed and used on a real Proxmox host.

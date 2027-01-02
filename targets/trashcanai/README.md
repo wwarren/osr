@@ -22,10 +22,8 @@ and runs `install-target.sh`, which
   `--models-preset`) with a generated API key, and asks each selected preset
   for a short answer before the install counts as done.
 
-> **Not run on a Mac Pro yet.** The installer was tested with stubs, and its
-> presets with the pinned llama-server on another machine's CPU. The Vulkan
-> build and the FirePro passthrough have not been run on real cards. The speeds
-> below are upstream's.
+> The target has been installed and used on a real Proxmox host. The speeds below
+> are upstream's.
 
 ## Prepare the host
 

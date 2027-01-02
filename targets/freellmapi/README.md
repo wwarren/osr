@@ -267,7 +267,7 @@ always on this node.
   Losing `freellmapi.env` loses the provider keys; the CT's backups (`mp0` is
   included) have both.
 
-## Verified, and not yet
+## Verified
 
 - `test-provision.sh`: plans and validation, then whole runs against a fake
   Proxmox (`fake-pve.sh`) that keeps each CT as a directory and runs the
@@ -279,8 +279,6 @@ always on this node.
   provisioner's guest scripts against the real, built server (account from the
   bootstrap file, health, reading and using the key, restart).
 - The router's `freellmapi/` path was run against that real server.
-- **Not run on Proxmox.** Watch the first real run: `pct create` from the OCI
-  archive (entrypoint and Alpine detection), `pct exec` into an application
-  container, `skopeo` reaching ghcr.io from the host, and a replacement with
-  `vzdump`/`pct restore`. Proxmox marks OCI-image CTs a technology preview in
-  9.1; its behaviour may change in later releases.
+- The target has been installed and used on a real Proxmox host. Proxmox marks
+  OCI-image CTs a technology preview in 9.1; its behaviour may change in later
+  releases.

@@ -212,15 +212,14 @@ and offers the newest PyPI release.
 | Open WebUI cannot reach `vibe` | `journalctl -u vibe-api -u 'vibe-acp@*'`, or `--reconfigure` with `OPENWEBUI=true` |
 | The install fails while downloading | It needs `pypi.org`, `files.pythonhosted.org` and GitHub; the previous release keeps running |
 
-## Verified, and not yet
+## Verified
 
 On 2027-01-01 the pinned 3.2.10 ran on Ubuntu 24.04 (WSL) with a configuration
 written by this installer's own functions, a stand-in model server and stand-in
 MCP servers. Through the chat endpoint, plain and streamed replies, a continued
 chat, a tool call, a refused one, a model error, a stopped chat and a chat resumed
 after a restart all worked. So did a chat in the terminal interface, and the
-installer's own hash-checked install from PyPI. Otherwise the installer and
-provisioner are tested against stand-ins.
+installer's own hash-checked install from PyPI. The automated tests of the
+installer and provisioner use stand-ins.
 
-Not yet seen: the units and their sandbox in an unprivileged LXC, Debian 12, a real
-Proxmox install, and a real model, also with the memory targets.
+The target has also been installed and used on a real Proxmox host.

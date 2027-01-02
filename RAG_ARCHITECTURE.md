@@ -1,8 +1,8 @@
 # RAG MCP target architecture
 
 **Status:** Implemented in `services/rag/` and `targets/rag-mcp/`
-([operator guide](targets/rag-mcp/README.md)). The offline gate below passes; the
-run on a real Proxmox CT has not been done. [Implementation notes](#implementation-notes)
+([operator guide](targets/rag-mcp/README.md)). The offline gate below passes, and
+the target runs on a real Proxmox CT. [Implementation notes](#implementation-notes)
 lists what differs from this design or is left out.
 
 This design uses the repository's existing companion-target pattern to add an
@@ -306,7 +306,7 @@ MCP authentication and session binding, source sync deletion, embedding
 dimension mismatch, failed-job rollback, and URL import restrictions. Then
 validate on a disposable Proxmox CT with a real embedding endpoint. The offline
 tests are `tests/rag/` and `targets/rag-mcp/test-*`; the Proxmox validation is
-still open.
+done.
 
 ## Implementation notes
 

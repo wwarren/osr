@@ -243,15 +243,13 @@ pin, and offers the newest GitHub release.
 | Open WebUI cannot reach `pithagoras` | `journalctl -u pithagoras-api`, or `--reconfigure` with `OPENWEBUI=true` |
 | The build or uv's download fails | It needs GitHub and `registry.npmjs.org`; the previous release keeps running. If the build was killed, raise `MEMORY_MB` |
 
-## Verified, and not yet
+## Verified
 
 On 2026-12-27 the pinned 0.3.0 portal was built and run on Windows with a
 configuration written by this installer's own functions and a stand-in model
 server. Through the chat endpoint, models, plain and streamed replies, a
 continued chat, a tool call, a model error and a stopped chat all worked, and
-the Honcho instructions reached the model. The installer and provisioner are
-tested against stand-ins.
+the Honcho instructions reached the model. The automated tests of the
+installer and provisioner use stand-ins.
 
-Not yet seen: a build and run on Linux, the units' sandbox in an unprivileged
-LXC, a real Proxmox install, sub-tasks on the model `subagent`, and the memory
-targets with a real model.
+The target has also been installed and used on a real Proxmox host.

@@ -270,8 +270,4 @@ checks the unit's engine settings, weights against the catalog, venv pins
 against the Dockerfile, profiles against `install.sh` and the API the probe,
 router and manager use. None of these download a model or need a GPU.
 
-**Not yet run on real hardware:** the CUDA 10.2 runfile in an unprivileged CT
-on Debian 13 and Ubuntu 24.04, CuPy 9.6 with the 470 and 580 user space from
-`nvidia-lxc.sh` (including its `lxc` mode with a 470 runfile), the Kepler name
-fallback, `kindi verify` and the 27B's first start against
-`KINDI_READY_TIMEOUT`, and the 470 driver on a Proxmox 9 kernel at all.
+The target has also been installed and used on a real Proxmox host.

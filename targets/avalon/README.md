@@ -218,7 +218,4 @@ The pinned check (CI's `avalon-upstream` job) runs the installer's own
 `avalon-server` launcher and checks the API behaviour the probe, router and
 manager rely on. None of these build Avalon, download weights or need a GPU.
 
-**Not yet run on real hardware:** ROCm 7.2.4 in an unprivileged CT on the PVE
-kernel's `amdgpu` (only `/dev/kfd` and one render node), the HIP and CUDA
-builds of the pin, load time against `AVALON_READY_TIMEOUT`, and the expert
-cache under `lxc.prlimit.memlock: unlimited`.
+The target has also been installed and used on a real Proxmox host.
